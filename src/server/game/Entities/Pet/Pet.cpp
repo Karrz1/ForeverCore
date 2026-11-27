@@ -480,6 +480,12 @@ bool Pet::LoadPetFromDB(Player* owner, uint32 petEntry, uint32 petnumber, bool c
                 SetPower(POWER_MANA, savedmana);
         }
 
+        // Focus is never persisted (the save slots carry health and mana/happiness only), so a
+        // focus-using pet would arrive empty and visibly climb on every login or teleport. It is
+        // a fast out-of-combat regen resource: the pet arrives combat-ready instead.
+        if (GetPowerType() == POWER_FOCUS)
+            SetFullPower(POWER_FOCUS);
+
         TC_LOG_DEBUG("entities.pet", "New Pet has {}", GetGUID().ToString());
 
         uint16 specId = specializationId;
