@@ -9,7 +9,7 @@ std::vector<Name> const& GermanSurnames()
 {
     static std::vector<Name> const names = {
         // ---- food and drink -------------------------------------------------------------------------------------------
-        { "Bierbauch", kAny }, { "Hopfenberg", kAny }, { "von Bierfurt", kAny }, { "Schnitzelmeier", kAny }, { "Wurstbrot", kAny },
+        { "Bierbauch", kAny }, { "Hopfenberg", kAny }, { "Bierfurt", kAny }, { "Schnitzelmeier", kAny }, { "Wurstbrot", kAny },
         { "Kartoffelpuffer", kAny }, { "Sauerkraut", kAny }, { "Leberkäs", kAny }, { "Weißwurst", kAny }, { "Currywurst", kAny },
         { "Spätzle", kAny }, { "Knödelkönig", kAny }, { "Apfelstrudel", kAny }, { "Pfefferkorn", kAny }, { "Salzstange", kAny },
         { "Brezelbäck", kAny }, { "Kuchenkrümel", kAny }, { "Kaffeeklatsch", kAny }, { "Dosenbier", kAny }, { "Feierabendbier", kAny },

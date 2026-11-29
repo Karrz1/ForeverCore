@@ -161,7 +161,8 @@ surname list (`Fleet/Names/BotSurnames<Xx>.cpp`, 65–105 each: food, everyday h
 Russian in male and female form; Korean and Chinese as epithets in their script). A list name gets a surname from its own
 language ("Haudruff Bierbauch", "Нагибатор Пивоваров", "가즈아 치킨러버"); an English list name half the time from the English
 list and otherwise from the race surnames of the database, like a pool name. Surnames are not consumed (bots may share one) and
-keep `LocaleNames::FitsSurnameRules` (2–24 signs, one script, joined by one blank / hyphen / apostrophe).
+keep `LocaleNames::FitsSurnameRules`: the core's name rules with up to 24 letters, one word only (no blank, hyphen or
+apostrophe), since the core shows "Name Surname" joined by a blank and the database surnames are one word each.
 `Playerbot.Names.Surnames = 0` switches all of them off.
 
 **Used-up lists**: a list has about 250–300 names. Once every name of a list is taken (by bots or players), new bots fall back to the

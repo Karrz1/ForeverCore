@@ -105,13 +105,17 @@ bool Decode(std::string_view s, std::vector<char32_t>& out)
 
 } // namespace
 
-bool FitsCoreRules(std::string_view utf8, std::string* why)
+namespace {
+
+// One word of letters in the form the core stores a name: `max` letters at most, one script, Latin and Cyrillic first letter
+// upper case and the rest lower case, no letter three times in a row.
+bool FitsOneWord(std::string_view utf8, size_t max, std::string* why)
 {
     auto fail = [why](char const* reason) { if (why) *why = reason; return false; };
     std::vector<char32_t> cps;
     if (!Decode(utf8, cps)) return fail("not valid UTF-8");
     if (cps.size() < 2) return fail("shorter than 2 letters");
-    if (cps.size() > 12) return fail("longer than 12 letters");
+    if (cps.size() > max) return fail(max == 12 ? "longer than 12 letters" : "longer than 24 letters");
     Script const script = ScriptOf(cps[0]);
     if (script == Script::None) return fail("a sign the core does not allow in a name");
     for (char32_t c : cps)
@@ -132,55 +136,16 @@ bool FitsCoreRules(std::string_view utf8, std::string* why)
     return true;
 }
 
+} // namespace
+
+bool FitsCoreRules(std::string_view utf8, std::string* why)
+{
+    return FitsOneWord(utf8, 12, why);
+}
+
 bool FitsSurnameRules(std::string_view utf8, std::string* why)
 {
-    auto fail = [why](char const* reason) { if (why) *why = reason; return false; };
-    std::vector<char32_t> cps;
-    if (!Decode(utf8, cps)) return fail("not valid UTF-8");
-    size_t letters = 0;
-    for (char32_t c : cps)
-        if (ScriptOf(c) != Script::None) ++letters;
-    if (letters < 2) return fail("shorter than 2 letters");
-    if (cps.size() > 24) return fail("longer than 24 signs");
-    Script const script = ScriptOf(cps[0]);
-    if (script == Script::None) return fail("does not start with a letter");
-    auto joiner = [](char32_t c) { return c == U' ' || c == U'-' || c == U'\''; };
-    if (joiner(cps.back())) return fail("ends with a blank or sign");
-    for (size_t i = 0; i < cps.size(); ++i)
-    {
-        char32_t const c = cps[i];
-        if (joiner(c))
-        {
-            if (script == Script::Korean || script == Script::Chinese) return fail("a blank or sign in a Korean or Chinese surname");
-            if (joiner(cps[i + 1])) return fail("two blanks or signs in a row");
-            continue;
-        }
-        Script const s = ScriptOf(c);
-        if (s == Script::None) return fail("a sign that is not a letter");
-        if (s != script) return fail("letters of two scripts");
-    }
-    if (script == Script::Latin || script == Script::Cyrillic)
-    {
-        // The small words of a compound ("Tête-en-l'Air", "Mula-sem-Cabeça", "Pot-au-Feu") stay lower case too.
-        static std::u32string_view const particles[] = { U"von", U"van", U"de", U"del", U"la", U"le", U"l", U"du", U"da", U"das",
-                                                         U"do", U"dos", U"di", U"zu", U"en", U"au", U"aux", U"à", U"sem", U"y", U"e" };
-        size_t start = 0;
-        while (start < cps.size())
-        {
-            size_t end = start;
-            while (end < cps.size() && !joiner(cps[end])) ++end;
-            if (!IsUpper(cps[start]))
-            {
-                std::u32string_view const word(cps.data() + start, end - start);
-                bool particle = false;
-                for (std::u32string_view p : particles)
-                    particle = particle || word == p;
-                if (!particle) return fail("a word that does not start upper case");
-            }
-            start = end + 1;
-        }
-    }
-    return true;
+    return FitsOneWord(utf8, 24, why);
 }
 
 } // namespace Playerbot::V2::Fleet::LocaleNames

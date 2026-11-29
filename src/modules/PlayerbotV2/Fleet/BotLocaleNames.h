@@ -72,10 +72,9 @@ inline bool FitsGender(uint8_t name_gender, uint8_t bot_gender) { return name_ge
 // CheckPlayerName (profanity and reserved lists of the client data, the realm's StrictPlayerNames) before a name is taken.
 bool FitsCoreRules(std::string_view utf8, std::string* why = nullptr);
 
-// The rules a list surname keeps (the core only caps a surname at 48 characters; these keep it readable): 2 to 24 letters of one
-// script; words joined by one blank, hyphen or apostrophe ("von Bierfurt", "Pão-de-Queijo", "D'Fromage"); Latin and Cyrillic
-// words start upper case except the particles von, van, de, del, la, le, du, da, das, do, dos, di, zu; Korean and Chinese
-// without blanks or signs. False with the reason in `why`.
+// The rules a list surname keeps: the core's name rules (FitsCoreRules) with up to 24 letters instead of 12. One word only, no
+// blank, hyphen or apostrophe: the core shows "Name Surname" by joining the two with a blank, and the database surnames are one
+// word each, so a blank inside a surname could never be told apart from the one between the names. False with the reason in `why`.
 bool FitsSurnameRules(std::string_view utf8, std::string* why = nullptr);
 
 } // namespace Playerbot::V2::Fleet::LocaleNames
