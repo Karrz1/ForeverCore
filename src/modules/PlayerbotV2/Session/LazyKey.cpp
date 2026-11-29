@@ -25,6 +25,7 @@
 #include "SharedDefines.h"
 #include "Spell.h"
 #include "SpellAuraDefines.h"
+#include "SpellAuras.h"
 #include "SpellInfo.h"
 #include "SpellMgr.h"
 #include "World.h"
@@ -196,6 +197,8 @@ std::string LazyKeyPress(Player* p, std::string const& roleArg)
     in.rage           = DisplayPower(p, POWER_RAGE);
     in.energy         = DisplayPower(p, POWER_ENERGY);
     in.combo          = p->GetPower(POWER_COMBO_POINTS);
+    if (Aura const* echoes = p->GetAura(LazyKey::Id::EchoOfCommand))
+        in.echo_stacks = echoes->GetStackAmount();
 
     if (valid_target)
     {
@@ -210,6 +213,11 @@ std::string LazyKeyPress(Player* p, std::string const& roleArg)
         in.target_on_me           = target->GetVictim() == p;
         in.target_attacking       = target->GetVictim() != nullptr;
         in.target_undead_or_demon = (target->GetCreatureTypeMask() & CREATURE_TYPEMASK_DEMON_OR_UNDEAD) != 0;
+        in.target_elite           = c && c->IsElite();
+        // Judgement of the Crusader, any rank, from this player (the debuff is its own spell, not the seal's)
+        for (uint32 id : { 21183u, 20188u, 20300u, 20301u, 20302u, 20303u })
+            if (target->HasAura(id, p->GetGUID()))
+                in.crusader_judged = true;
         in.target_hp_pct          = Pct(target->GetHealth(), target->GetMaxHealth());
         for (Unit const* attacker : p->getAttackers())
             if (attacker->IsAlive() && p->GetDistance(attacker) <= kCloseRange)

@@ -101,15 +101,59 @@ TEST_CASE("A low level warrior keeps Rend up and spends rage on Heroic Strike", 
     CHECK(Pick(in).spell == Id::HeroicStrike);
 }
 
-TEST_CASE("A paladin seals, judges, and saves Exorcism for undead and demons", "[ClassicLazyKey]")
+TEST_CASE("A paladin seals, judges, Holy Strikes, and fills gaps with Exorcism on undead and demons", "[ClassicLazyKey]")
 {
     Input in = Fresh(kPaladin);
     Drop(in.known, Id::SealOfCommand);
     CHECK(Pick(in).spell == Id::SealOfRighteousness);
     in.on_self.push_back(Id::SealOfRighteousness);
     CHECK(Pick(in).spell == Id::Judgement);
+    Drop(in.ready, Id::Judgement);
+    CHECK(Pick(in).spell == Id::HolyStrike);
     in.target_undead_or_demon = true;
+    CHECK(Pick(in).spell == Id::HolyStrike);
+    Drop(in.ready, Id::HolyStrike);
     CHECK(Pick(in).spell == Id::Exorcism);
+    Drop(in.ready, Id::Exorcism);
+    CHECK(Pick(in).spell == 0);
+}
+
+TEST_CASE("A paladin opens on a lasting target with a judged Seal of the Crusader, then Command", "[ClassicLazyKey]")
+{
+    Input in = Fresh(kPaladin);
+    in.target_elite = true;
+    CHECK(Pick(in).spell == Id::SealOfTheCrusader);
+    in.on_self.push_back(Id::SealOfTheCrusader);
+    CHECK(Pick(in).spell == Id::Judgement);
+    Drop(in.ready, Id::Judgement);
+    CHECK(Pick(in).spell == Id::HolyStrike);       // Crusader kept until it is judged
+    in.ready = in.known;
+    in.crusader_judged = true;
+    CHECK(Pick(in).spell == Id::SealOfCommand);
+    in.target_elite = false;                       // an ordinary mob: straight to Command, no opener
+    in.crusader_judged = false;
+    Drop(in.on_self, Id::SealOfTheCrusader);
+    CHECK(Pick(in).spell == Id::SealOfCommand);
+}
+
+TEST_CASE("A paladin with Unsealed Wrath spends three Echoes of Command with one Righteousness swing", "[ClassicLazyKey]")
+{
+    Input in = Fresh(kPaladin);
+    in.on_self.push_back(Id::SealOfCommand);
+    in.echo_stacks = 2;
+    CHECK(Pick(in).spell == Id::Judgement);
+    in.echo_stacks = 3;
+    CHECK(Pick(in).spell == Id::SealOfRighteousness);
+    Drop(in.on_self, Id::SealOfCommand);
+    in.on_self.push_back(Id::SealOfRighteousness);
+    CHECK(Pick(in).spell == Id::Judgement);        // the swing spends them; keep going meanwhile
+    in.echo_stacks = 0;
+    CHECK(Pick(in).spell == Id::SealOfCommand);    // spent: back to Command
+    Drop(in.known, Id::UnsealedWrath);
+    in.echo_stacks = 3;
+    Drop(in.on_self, Id::SealOfRighteousness);
+    in.on_self.push_back(Id::SealOfCommand);
+    CHECK(Pick(in).spell == Id::Judgement);        // without the talent the stacks mean nothing
 }
 
 TEST_CASE("A hunter starts Auto Shot, marks, stings, and goes to melee strikes up close", "[ClassicLazyKey]")
