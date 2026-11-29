@@ -136,6 +136,16 @@ TEST_CASE("A paladin opens on a lasting target with a judged Seal of the Crusade
     CHECK(Pick(in).spell == Id::SealOfCommand);
 }
 
+TEST_CASE("A paladin never spends Hammer of Justice, not even on a casting target", "[ClassicLazyKey]")
+{
+    Input in = Fresh(kPaladin);
+    in.on_self.push_back(Id::SealOfCommand);
+    in.target_casting = true;
+    CHECK(Pick(in).spell == Id::Judgement);
+    in.ready = { Id::HammerOfJustice };
+    CHECK(Pick(in).spell == 0);
+}
+
 TEST_CASE("A paladin with Unsealed Wrath spends three Echoes of Command with one Righteousness swing", "[ClassicLazyKey]")
 {
     Input in = Fresh(kPaladin);

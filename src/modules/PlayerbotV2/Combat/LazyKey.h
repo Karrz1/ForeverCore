@@ -366,7 +366,7 @@ inline Choice Paladin(Input const& in)
         if (!OnSelf(in, aura) && Can(in, aura)) return Cast(aura, At::Self, "out of combat: aura");
     }
     if (!in.has_target) return Nothing("no target");
-    if (in.target_casting && Can(in, HammerOfJustice) && !in.target_boss) return Cast(HammerOfJustice, At::Target, "interrupt: Hammer of Justice");
+    // Hammer of Justice is never pressed for the player: a 60 s stun they keep for runners, adds and emergencies.
 
     bool const crusader_up = OnSelf(in, SealOfTheCrusader);
     bool const seal_up = OnSelf(in, SealOfRighteousness) || OnSelf(in, SealOfCommand) || crusader_up;
