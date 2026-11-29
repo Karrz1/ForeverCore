@@ -61,6 +61,11 @@ std::vector<Name> const& TraditionalChineseNames()
         { "鍾馗", kMale }, { "關公", kMale }, { "齊天大聖", kMale }, { "八戒", kMale }, { "悟淨", kMale },
         { "三藏", kMale }, { "紅孩兒", kMale }, { "白娘子", kFemale }, { "小青", kFemale }, { "許仙", kMale },
         { "梁山伯", kMale }, { "祝英台", kFemale }, { "孟婆", kFemale }, { "黑面琵鷺", kAny }, { "櫻花鉤吻鮭", kAny },
+        // ---- more names (2026-11-30) ----------------------------------------------------------------------------------------
+        { "鹹酥雞王", kAny }, { "珍奶續命", kAny }, { "雞排妹", kFemale }, { "滷肉飯飯", kAny }, { "蚵仔煎王", kAny }, { "夜市之王", kAny },
+        { "魯蛇王", kAny }, { "肝帝本帝", kAny }, { "課長大人", kAny }, { "厭世姬", kFemale }, { "阿嬤疼", kAny }, { "機車騎士", kAny },
+        { "便當王", kAny }, { "豆花妹", kFemale }, { "芋圓控", kAny }, { "手搖杯", kAny }, { "宵夜王", kAny }, { "吃到飽", kAny }, { "熬夜冠軍", kAny },
+        { "好棒棒", kAny }, { "很可以", kAny }, { "宅宅", kAny }, { "社恐人", kAny }, { "早餐店", kAny }, { "剉冰控", kAny },
     };
     return names;
 }

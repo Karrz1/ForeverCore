@@ -62,6 +62,12 @@ std::vector<Name> const& BrazilianNames()
         { "Matinta", kAny }, { "Pererê", kMale }, { "Quibungo", kAny }, { "Mulamanca", kAny }, { "Pisadeira", kFemale },
         { "Cabeçadecuia", kAny }, { "Boibumbá", kAny }, { "Parintins", kAny }, { "Frevo", kAny }, { "Maracatu", kAny },
         { "Sambista", kAny }, { "Pagodeiro", kMale }, { "Forrozeiro", kMale }, { "Sertanejo", kMale }, { "Capoeira", kAny },
+        // ---- more names (2026-11-30) ----------------------------------------------------------------------------------------
+        { "Coxinhudo", kMale }, { "Brigadeira", kFemale }, { "Caipirinho", kMale }, { "Paçoquinha", kFemale },
+        { "Quindinzinha", kFemale }, { "Mortadelo", kMale }, { "Sextouzinho", kMale }, { "Gambiarreiro", kMale },
+        { "Zoeirinho", kMale }, { "Brabão", kMale }, { "Mitador", kMale }, { "Treteira", kFemale }, { "Resenheiro", kMale },
+        { "Rolezinho", kMale }, { "Marrentinho", kMale }, { "Lagadão", kMale }, { "Lootinho", kMale }, { "Tanquinho", kMale },
+        { "Curupirinha", kFemale }, { "Tapioquinha", kFemale }, { "Feijãozinho", kMale },
     };
     return names;
 }

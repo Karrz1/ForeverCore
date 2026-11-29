@@ -64,6 +64,13 @@ std::vector<Name> const& FrenchNames()
         { "Cendrillon", kFemale }, { "Peaudâne", kFemale }, { "Petitpoucet", kAny }, { "Mélusine", kFemale }, { "Merlin", kMale },
         { "Lancelot", kMale }, { "Gauvain", kMale }, { "Viviane", kFemale }, { "Morgane", kFemale }, { "Roland", kMale },
         { "Durandal", kAny }, { "Charlemagne", kMale }, { "Gaulois", kMale }, { "Gauloise", kFemale }, { "Tintamarre", kAny },
+        // ---- more names (2026-11-30) ----------------------------------------------------------------------------------------
+        { "Fromagix", kMale }, { "Croquemou", kAny }, { "Patator", kMale }, { "Gratinator", kMale }, { "Tartiflard", kMale },
+        { "Saucissor", kMale }, { "Flemmix", kMale }, { "Rigolus", kMale }, { "Bourrinette", kFemale }, { "Fromagette", kFemale },
+        { "Pinardier", kMale }, { "Pastissou", kMale }, { "Crêpounette", kFemale }, { "Lootinette", kFemale },
+        { "Kikoolette", kFemale }, { "Tankounet", kMale }, { "Soignounette", kFemale }, { "Gaufrier", kMale },
+        { "Cancoillotte", kAny }, { "Sieston", kMale }, { "Raclettor", kMale }, { "Camembella", kFemale },
+        { "Pétanqueur", kMale },
     };
     return names;
 }

@@ -21,6 +21,25 @@ std::vector<Name> const& Pool(Locale::Lang lang)
     }
 }
 
+std::vector<Name> const& SurnamePool(Locale::Lang lang)
+{
+    static std::vector<Name> const none;
+    switch (lang)
+    {
+        case Locale::Lang::En:   return EnglishSurnames();
+        case Locale::Lang::Ru:   return RussianSurnames();
+        case Locale::Lang::De:   return GermanSurnames();
+        case Locale::Lang::Fr:   return FrenchSurnames();
+        case Locale::Lang::EsES: return SpanishSurnames();
+        case Locale::Lang::EsMX: return MexicanSurnames();
+        case Locale::Lang::PtBR: return BrazilianSurnames();
+        case Locale::Lang::Ko:   return KoreanSurnames();
+        case Locale::Lang::ZhCN: return SimplifiedChineseSurnames();
+        case Locale::Lang::ZhTW: return TraditionalChineseSurnames();
+        default:                 return none;
+    }
+}
+
 namespace {
 
 enum class Script { None, Latin, Cyrillic, Korean, Chinese };
@@ -110,6 +129,57 @@ bool FitsCoreRules(std::string_view utf8, std::string* why)
     for (size_t i = 2; i < cps.size(); ++i)
         if (Lower(cps[i]) == Lower(cps[i - 1]) && Lower(cps[i]) == Lower(cps[i - 2]))
             return fail("one letter three times in a row");
+    return true;
+}
+
+bool FitsSurnameRules(std::string_view utf8, std::string* why)
+{
+    auto fail = [why](char const* reason) { if (why) *why = reason; return false; };
+    std::vector<char32_t> cps;
+    if (!Decode(utf8, cps)) return fail("not valid UTF-8");
+    size_t letters = 0;
+    for (char32_t c : cps)
+        if (ScriptOf(c) != Script::None) ++letters;
+    if (letters < 2) return fail("shorter than 2 letters");
+    if (cps.size() > 24) return fail("longer than 24 signs");
+    Script const script = ScriptOf(cps[0]);
+    if (script == Script::None) return fail("does not start with a letter");
+    auto joiner = [](char32_t c) { return c == U' ' || c == U'-' || c == U'\''; };
+    if (joiner(cps.back())) return fail("ends with a blank or sign");
+    for (size_t i = 0; i < cps.size(); ++i)
+    {
+        char32_t const c = cps[i];
+        if (joiner(c))
+        {
+            if (script == Script::Korean || script == Script::Chinese) return fail("a blank or sign in a Korean or Chinese surname");
+            if (joiner(cps[i + 1])) return fail("two blanks or signs in a row");
+            continue;
+        }
+        Script const s = ScriptOf(c);
+        if (s == Script::None) return fail("a sign that is not a letter");
+        if (s != script) return fail("letters of two scripts");
+    }
+    if (script == Script::Latin || script == Script::Cyrillic)
+    {
+        // The small words of a compound ("Tête-en-l'Air", "Mula-sem-Cabeça", "Pot-au-Feu") stay lower case too.
+        static std::u32string_view const particles[] = { U"von", U"van", U"de", U"del", U"la", U"le", U"l", U"du", U"da", U"das",
+                                                         U"do", U"dos", U"di", U"zu", U"en", U"au", U"aux", U"à", U"sem", U"y", U"e" };
+        size_t start = 0;
+        while (start < cps.size())
+        {
+            size_t end = start;
+            while (end < cps.size() && !joiner(cps[end])) ++end;
+            if (!IsUpper(cps[start]))
+            {
+                std::u32string_view const word(cps.data() + start, end - start);
+                bool particle = false;
+                for (std::u32string_view p : particles)
+                    particle = particle || word == p;
+                if (!particle) return fail("a word that does not start upper case");
+            }
+            start = end + 1;
+        }
+    }
     return true;
 }
 

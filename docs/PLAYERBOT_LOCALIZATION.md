@@ -127,16 +127,16 @@ Every client language has its own list of character names, written for that comm
 
 | List | File | Names | Style |
 |---|---|---|---|
-| enUS | `Fleet/Names/BotNamesEn.cpp` | 250 | MMO memes, joined-word usernames, class puns |
-| deDE | `Fleet/Names/BotNamesDe.cpp` | 271 | puns, food and beer, dialect, fairy tales (Haudruff, Bierfürst, Tankwart, Frostbeule) |
-| ruRU | `Fleet/Names/BotNamesRu.cpp` | 265 | Cyrillic; gamer slang and memes, patronymic nicknames, cartoons, folk tales (Нагибатор, Палыч, Пивозавр) |
-| frFR | `Fleet/Names/BotNamesFr.cpp` | 255 | race/class puns, French internet slang, cheese, literature (Paladingue, Nainternet, Kikoolol) |
-| esES | `Fleet/Names/BotNamesEsES.cpp` | 240 | Spanish gamer slang, cuñado humour, tapas, Golden Age literature (Manco, Cuñao, Croqueta) |
-| esMX | `Fleet/Names/BotNamesEsMX.cpp` | 230 | Mexican slang, taquería, lucha libre, Día de Muertos, folklore (Chido, Taquero, Ajolote) |
-| ptBR | `Fleet/Names/BotNamesPtBR.cpp` | 235 | Brazilian memes and regional words, boteco food, folklore (Sextou, Coxinha, Saci) |
-| koKR | `Fleet/Names/BotNamesKo.cpp` | 245 | Hangul; game slang and memes, food, folk tales (만렙, 치느님, 가즈아) |
-| zhCN | `Fleet/Names/BotNamesZhCN.cpp` | 240 | Simplified; WoW CN slang, memes, food, classic novels (奶妈, 摸鱼达人, 法爷) |
-| zhTW | `Fleet/Names/BotNamesZhTW.cpp` | 230 | Traditional; Taiwanese slang, PTT memes, night market, folklore (雷包, 半糖少冰, 虎姑婆) |
+| enUS | `Fleet/Names/BotNamesEn.cpp` | 272 | MMO memes, joined-word usernames, class puns |
+| deDE | `Fleet/Names/BotNamesDe.cpp` | 295 | puns, food and beer, dialect, fairy tales (Haudruff, Bierfürst, Tankwart, Frostbeule) |
+| ruRU | `Fleet/Names/BotNamesRu.cpp` | 277 | Cyrillic; gamer slang and memes, patronymic nicknames, cartoons, folk tales (Нагибатор, Палыч, Пивозавр) |
+| frFR | `Fleet/Names/BotNamesFr.cpp` | 278 | race/class puns, French internet slang, cheese, literature (Paladingue, Nainternet, Kikoolol) |
+| esES | `Fleet/Names/BotNamesEsES.cpp` | 257 | Spanish gamer slang, cuñado humour, tapas, Golden Age literature (Manco, Cuñao, Croqueta) |
+| esMX | `Fleet/Names/BotNamesEsMX.cpp` | 247 | Mexican slang, taquería, lucha libre, Día de Muertos, folklore (Chido, Taquero, Ajolote) |
+| ptBR | `Fleet/Names/BotNamesPtBR.cpp` | 256 | Brazilian memes and regional words, boteco food, folklore (Sextou, Coxinha, Saci) |
+| koKR | `Fleet/Names/BotNamesKo.cpp` | 263 | Hangul; game slang and memes, food, folk tales (만렙, 치느님, 가즈아) |
+| zhCN | `Fleet/Names/BotNamesZhCN.cpp` | 259 | Simplified; WoW CN slang, memes, food, classic novels (奶妈, 摸鱼达人, 法爷) |
+| zhTW | `Fleet/Names/BotNamesZhTW.cpp` | 255 | Traditional; Taiwanese slang, PTT memes, night market, folklore (雷包, 半糖少冰, 虎姑婆) |
 
 **Which list** a new bot takes its name from: `Playerbot.Localization.NameLocale`.
 
@@ -156,11 +156,15 @@ core's check and the bot gets a database-pool name instead.
 **Gender**: each name is tagged male, female or either; a bot only gets a name that fits its gender.
 
 **Order and surnames**: the language list comes first; the race and generic database pools (`playerbots_race_names`,
-`playerbots_names`) and the syllable generator follow for a list that is off or used up. A name from a non-English list gets
-no surname from the English surname tables (`Playerbot.Names.Surnames`), so no "Haudruff Stormweaver"; English list names
-and pool names get one as before.
+`playerbots_names`) and the syllable generator follow for a list that is off or used up. Every language also has its own
+surname list (`Fleet/Names/BotSurnames<Xx>.cpp`, 65–105 each: food, everyday humour, gamer slang, folklore and heroic ones;
+Russian in male and female form; Korean and Chinese as epithets in their script). A list name gets a surname from its own
+language ("Haudruff Bierbauch", "Нагибатор Пивоваров", "가즈아 치킨러버"); an English list name half the time from the English
+list and otherwise from the race surnames of the database, like a pool name. Surnames are not consumed (bots may share one) and
+keep `LocaleNames::FitsSurnameRules` (2–24 signs, one script, joined by one blank / hyphen / apostrophe).
+`Playerbot.Names.Surnames = 0` switches all of them off.
 
-**Used-up lists**: a list has about 250 names. Once every name of a list is taken (by bots or players), new bots fall back to the
+**Used-up lists**: a list has about 250–300 names. Once every name of a list is taken (by bots or players), new bots fall back to the
 database pools and the syllable generator, and the log says so once (`[names] the deDE name list has no free name left`).
 Add names to the list to extend it.
 

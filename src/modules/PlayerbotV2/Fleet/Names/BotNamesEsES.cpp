@@ -62,6 +62,11 @@ std::vector<Name> const& SpanishNames()
         { "Cuélebre", kAny }, { "Xana", kFemale }, { "Ojancano", kMale }, { "Santacompaña", kAny }, { "Duende", kAny },
         { "Molinero", kMale }, { "Pastorcillo", kMale }, { "Gigantón", kMale }, { "Cabezudo", kMale }, { "Fallero", kMale },
         { "Fallera", kFemale }, { "Ninot", kAny }, { "Petardo", kAny }, { "Mascletá", kAny }, { "Tamborrada", kAny },
+        // ---- more names (2026-11-30) ----------------------------------------------------------------------------------------
+        { "Pinchito", kMale }, { "Tortillero", kMale }, { "Siestón", kMale }, { "Chanclazo", kMale }, { "Tapeador", kMale },
+        { "Vermutero", kMale }, { "Bocatero", kMale }, { "Fiestuki", kAny }, { "Manquete", kMale }, { "Pulleitor", kMale },
+        { "Wipeitor", kMale }, { "Tanquito", kMale }, { "Paellera", kFemale }, { "Bravita", kFemale }, { "Gazpachito", kMale },
+        { "Mojito", kAny }, { "Torrijita", kFemale },
     };
     return names;
 }

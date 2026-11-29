@@ -63,6 +63,12 @@ std::vector<Name> const& EnglishNames()
         { "Mybad", kAny }, { "Notsorry", kAny }, { "Yolo", kAny }, { "Fomo", kAny }, { "Nope", kAny },
         { "Bigoof", kAny }, { "Welp", kAny }, { "Yeet", kAny }, { "Bruh", kAny }, { "Noscope", kAny },
         { "Kekw", kAny }, { "Poggers", kAny }, { "Ezclap", kAny }, { "Ggwp", kAny }, { "Glhf", kAny },
+        // ---- more names (2026-11-30) ----------------------------------------------------------------------------------------
+        { "Sirlootsalot", kMale }, { "Captainoom", kAny }, { "Pullzilla", kAny }, { "Tankenstein", kAny }, { "Healzilla", kAny },
+        { "Stabbypants", kAny }, { "Moonbeam", kAny }, { "Biscuitboy", kMale }, { "Pancakequeen", kFemale },
+        { "Crumbsnatch", kAny }, { "Waffleiron", kAny }, { "Noodlelord", kMale }, { "Burpmaster", kAny }, { "Bonkers", kAny },
+        { "Wobbles", kAny }, { "Snugglebug", kAny }, { "Sirpullsalot", kMale }, { "Zappy", kAny }, { "Fizzlepop", kAny },
+        { "Grumpypants", kAny }, { "Sleepyhead", kAny }, { "Yolosmash", kAny },
     };
     return names;
 }

@@ -93,7 +93,7 @@ std::string PickFrom(Locale::Lang lang, uint8 gender)
 
 } // namespace
 
-std::string Pick(uint8 gender, bool* english)
+std::string Pick(uint8 gender, Locale::Lang* from)
 {
     Locale::Lang lang = Locale::Lang::En;
     std::string name;
@@ -103,9 +103,23 @@ std::string Pick(uint8 gender, bool* english)
         case Mode::Players: lang = PlayersLang(); name = PickFrom(lang, gender); break;
         case Mode::Fixed:   name = PickFrom(lang, gender); break;
     }
-    if (english)
-        *english = name.empty() || lang == Locale::Lang::En;
+    if (from)
+        *from = name.empty() ? Locale::Lang::Count : lang;
     return name;
+}
+
+std::string PickSurname(Locale::Lang lang, uint8 gender)
+{
+    std::vector<LocaleNames::Name> const& pool = LocaleNames::SurnamePool(lang);
+    if (pool.empty()) return {};
+    size_t const start = urand(0, uint32(pool.size() - 1));
+    for (size_t k = 0; k < pool.size(); ++k)
+    {
+        LocaleNames::Name const& n = pool[(start + k) % pool.size()];
+        if (LocaleNames::FitsGender(n.gender, gender))
+            return n.text;
+    }
+    return {};
 }
 
 } // namespace Playerbot::V2::Fleet::LocaleNamePicker

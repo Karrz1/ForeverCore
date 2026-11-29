@@ -70,6 +70,13 @@ std::vector<Name> const& GermanNames()
         { "Witwebolte", kFemale }, { "Lehrerlämpel", kMale }, { "Hotzenplotz", kMale }, { "Sandmännchen", kMale },
         { "Urmel", kAny }, { "Strubbelkopf", kAny }, { "Eulenspiegel", kMale }, { "Lügenbaron", kMale }, { "Schneeweiß", kFemale },
         { "Hänsel", kMale }, { "Gretel", kFemale }, { "Froschkönig", kMale }, { "Däumling", kAny }, { "Gestiefelt", kAny }, { "Bremermusik", kAny },
+        // ---- more names (2026-11-30) ----------------------------------------------------------------------------------------
+        { "Bierbaron", kAny }, { "Schnarchnase", kAny }, { "Kekskrümel", kAny }, { "Sockendieb", kAny },
+        { "Pfannkuchen", kAny }, { "Zipfelmütze", kAny }, { "Schnuffel", kAny }, { "Krawallo", kAny }, { "Plumpsack", kAny },
+        { "Hackepeter", kAny }, { "Dosenöffner", kAny }, { "Schluckauf", kAny }, { "Nachteule", kAny },
+        { "Morgenmuffel", kAny }, { "Faulpelz", kAny }, { "Kuschelbär", kAny }, { "Raubein", kMale }, { "Grobian", kMale },
+        { "Trollpapa", kMale }, { "Dampfhammer", kAny }, { "Prinzesschen", kFemale }, { "Zuckerfee", kFemale },
+        { "Hexchen", kFemale }, { "Wurstfee", kFemale },
     };
     return names;
 }

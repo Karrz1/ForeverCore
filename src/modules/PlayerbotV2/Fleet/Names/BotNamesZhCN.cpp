@@ -63,6 +63,10 @@ std::vector<Name> const& SimplifiedChineseNames()
         { "包青天", kMale }, { "花木兰", kFemale }, { "穆桂英", kFemale }, { "武松", kMale }, { "鲁智深", kMale },
         { "葫芦娃", kAny }, { "小龙女", kFemale }, { "黄蓉", kFemale }, { "郭靖", kMale }, { "令狐冲", kMale },
         { "扫地僧", kMale }, { "店小二", kMale }, { "江湖郎中", kMale }, { "侠客", kAny }, { "女侠", kFemale },
+        // ---- more names (2026-11-30) ----------------------------------------------------------------------------------------
+        { "摸鱼王", kAny }, { "欧皇本皇", kAny }, { "非酋本酋", kAny }, { "打野王", kAny }, { "奶妈本妈", kAny }, { "补刀王", kAny }, { "小可爱", kAny },
+        { "大聪明", kAny }, { "锦鲤附体", kAny }, { "熬夜王", kAny }, { "火锅底料", kAny }, { "奶茶续命", kAny }, { "煎饼侠", kAny }, { "辣条君", kAny },
+        { "躺平侠", kAny }, { "内卷王", kAny }, { "柠檬君", kAny }, { "吃瓜侠", kAny }, { "夜宵王", kAny },
     };
     return names;
 }

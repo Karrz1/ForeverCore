@@ -137,4 +137,59 @@ TEST_CASE("BotLocaleNames: gender fit", "[BotLocale]")
     CHECK(!FitsGender(kFemale, 0));
 }
 
+TEST_CASE("BotLocaleNames: surname rules", "[BotLocale]")
+{
+    CHECK(FitsSurnameRules("Bierbauch"));
+    CHECK(FitsSurnameRules("von Bierfurt"));
+    CHECK(FitsSurnameRules("McLootface"));
+    CHECK(FitsSurnameRules("Pão-de-Queijo"));
+    CHECK(FitsSurnameRules("Tête-en-l'Air"));
+    CHECK(FitsSurnameRules("Пивоварова"));
+    CHECK(FitsSurnameRules("치킨러버"));
+    CHECK(FitsSurnameRules("摸鱼侠"));
+    CHECK(!FitsSurnameRules("bierbauch"));                    // a word in lower case that is no particle
+    CHECK(!FitsSurnameRules("Bier  Bauch"));                  // two blanks
+    CHECK(!FitsSurnameRules("Bierbauch-"));
+    CHECK(!FitsSurnameRules("Bier7"));
+    CHECK(!FitsSurnameRules("Bierпиво"));                     // two scripts
+    CHECK(!FitsSurnameRules("치킨 러버"));                     // a blank in Hangul
+    CHECK(!FitsSurnameRules("Abcdefghijklmnopqrstuvwxy"));    // 25 signs
+    CHECK(!FitsSurnameRules("B"));
+}
+
+TEST_CASE("BotLocaleNames: every language has its own surnames", "[BotLocale]")
+{
+    for (size_t i = 0; i < Loc::kLangCount; ++i)
+    {
+        Loc::Lang const lang = Loc::Lang(i);
+        INFO(Loc::LangCode(lang));
+        std::vector<Name> const& pool = SurnamePool(lang);
+        CHECK(pool.size() >= 60);
+        std::set<std::string> seen;
+        size_t male = 0, female = 0;
+        for (Name const& n : pool)
+        {
+            INFO(n.text);
+            std::string why;
+            CHECK(FitsSurnameRules(n.text, &why));
+            if (!why.empty()) FAIL_CHECK(why);
+            CHECK(n.gender <= kAny);
+            CHECK(seen.insert(n.text).second);
+            if (FitsGender(n.gender, 0)) ++male;
+            if (FitsGender(n.gender, 1)) ++female;
+        }
+        CHECK(male >= 40);
+        CHECK(female >= 40);
+    }
+    // Russian surnames come in both forms.
+    size_t ru_male = 0, ru_female = 0;
+    for (Name const& n : SurnamePool(Loc::Lang::Ru))
+    {
+        ru_male += n.gender == kMale;
+        ru_female += n.gender == kFemale;
+    }
+    CHECK(ru_male >= 30);
+    CHECK(ru_female >= 30);
+}
+
 #endif

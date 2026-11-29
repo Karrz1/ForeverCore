@@ -46,6 +46,22 @@ std::vector<Name> const& KoreanNames();
 std::vector<Name> const& SimplifiedChineseNames();
 std::vector<Name> const& TraditionalChineseNames();
 
+// The surnames of a language (Fleet/Names/BotSurnames<Xx>.cpp): written for that community like the first names, in its own
+// script ("Bierbauch", "Пивоваров" / "Пивоварова", "치킨러버", "摸鱼侠"). A surname is not consumed: many bots may share one,
+// as families do. Classic 1.60 shows it after the first name ("Haudruff Bierbauch"); Playerbot.Names.Surnames switches them off.
+std::vector<Name> const& SurnamePool(Locale::Lang lang);
+
+std::vector<Name> const& EnglishSurnames();
+std::vector<Name> const& RussianSurnames();
+std::vector<Name> const& GermanSurnames();
+std::vector<Name> const& FrenchSurnames();
+std::vector<Name> const& SpanishSurnames();
+std::vector<Name> const& MexicanSurnames();
+std::vector<Name> const& BrazilianSurnames();
+std::vector<Name> const& KoreanSurnames();
+std::vector<Name> const& SimplifiedChineseSurnames();
+std::vector<Name> const& TraditionalChineseSurnames();
+
 // True when a name of this gender may go to a bot of `bot_gender` (0 male, 1 female).
 inline bool FitsGender(uint8_t name_gender, uint8_t bot_gender) { return name_gender == kAny || name_gender == bot_gender; }
 
@@ -55,5 +71,11 @@ inline bool FitsGender(uint8_t name_gender, uint8_t bot_gender) { return name_ge
 // first letter upper case, the rest lower case). False with the reason in `why`. The live check at use still runs the core's
 // CheckPlayerName (profanity and reserved lists of the client data, the realm's StrictPlayerNames) before a name is taken.
 bool FitsCoreRules(std::string_view utf8, std::string* why = nullptr);
+
+// The rules a list surname keeps (the core only caps a surname at 48 characters; these keep it readable): 2 to 24 letters of one
+// script; words joined by one blank, hyphen or apostrophe ("von Bierfurt", "Pão-de-Queijo", "D'Fromage"); Latin and Cyrillic
+// words start upper case except the particles von, van, de, del, la, le, du, da, das, do, dos, di, zu; Korean and Chinese
+// without blanks or signs. False with the reason in `why`.
+bool FitsSurnameRules(std::string_view utf8, std::string* why = nullptr);
 
 } // namespace Playerbot::V2::Fleet::LocaleNames

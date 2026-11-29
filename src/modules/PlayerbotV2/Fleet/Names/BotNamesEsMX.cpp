@@ -61,6 +61,11 @@ std::vector<Name> const& MexicanNames()
         { "Quetzal", kAny }, { "Colibrí", kAny }, { "Tlacuache", kAny }, { "Mapache", kAny }, { "Coyote", kAny },
         { "Chapulín", kAny }, { "Nopal", kAny }, { "Nopalito", kAny }, { "Maguey", kAny }, { "Cacomixtle", kAny },
         { "Charal", kAny }, { "Pinole", kAny }, { "Duendecito", kAny }, { "Aluxe", kAny }, { "Chaneque", kAny },
+        // ---- more names (2026-11-30) ----------------------------------------------------------------------------------------
+        { "Guacamolero", kMale }, { "Picosita", kFemale }, { "Chamaquito", kMale }, { "Chamaquita", kFemale },
+        { "Chidote", kMale }, { "Pozolera", kFemale }, { "Tlacoyo", kMale }, { "Luchadorcito", kMale }, { "Rudote", kMale },
+        { "Tecnicazo", kMale }, { "Mariachito", kMale }, { "Xolito", kMale }, { "Sopecito", kMale }, { "Tamalita", kFemale },
+        { "Chamoyada", kFemale }, { "Pambacito", kMale }, { "Charrito", kMale },
     };
     return names;
 }

@@ -15,13 +15,17 @@
 #pragma once
 
 #include "Define.h"
+#include "../Util/BotLocaleText.h"
 #include <string>
 
 namespace Playerbot::V2::Fleet::LocaleNamePicker {
 
 // A free name from the configured pool for a bot of `gender` (0 male, 1 female), or empty (pool off or used up).
-// `english` (optional) says whether the name is English or none was given, so the caller knows whether a surname from the
-// English surname tables (Playerbot.Names.Surnames) fits it.
-std::string Pick(uint8 gender, bool* english = nullptr);
+// `from` (optional) gets the list's language, or Locale::Lang::Count when no name was given.
+std::string Pick(uint8 gender, Locale::Lang* from = nullptr);
+
+// A surname from that language's surname list for a bot of `gender` (Fleet/Names/BotSurnames<Xx>.cpp), or empty. Surnames are
+// not consumed: bots may share one, as families do.
+std::string PickSurname(Locale::Lang lang, uint8 gender);
 
 } // namespace Playerbot::V2::Fleet::LocaleNamePicker

@@ -64,6 +64,10 @@ std::vector<Name> const& KoreanNames()
         { "호랑이", kAny }, { "곶감", kAny }, { "선녀", kFemale }, { "나무꾼", kMale }, { "견우", kMale },
         { "직녀", kFemale }, { "토끼전", kAny }, { "별주부", kAny }, { "콩쥐", kFemale }, { "팥쥐", kFemale },
         { "장화홍련", kFemale }, { "까치", kAny }, { "두꺼비", kAny }, { "삽살개", kAny }, { "진돗개", kAny },
+        // ---- more names (2026-11-30) ----------------------------------------------------------------------------------------
+        { "치킨각", kAny }, { "맥주한잔", kAny }, { "존버왕", kAny }, { "쌀먹러", kAny }, { "현질요정", kAny }, { "칼퇴근", kAny }, { "꿀잠", kAny },
+        { "먹방러", kAny }, { "떡잎", kAny }, { "닭발", kAny }, { "소떡소떡", kAny }, { "마라탕", kAny }, { "탕후루", kAny }, { "붕붕이", kAny },
+        { "뚜벅이", kAny }, { "고양이집사", kAny }, { "강아지집사", kAny }, { "새벽세시", kAny },
     };
     return names;
 }
