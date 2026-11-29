@@ -885,7 +885,7 @@ def clean_action(data, event, why=None):
     act = " ".join(str(data.get("do", "") or "").strip().lower().split())
     # No "do" at all, but the answer carries an action's field (llama3.1:8b writes {"emote": "wave"}): it meant the action.
     if not act:
-        for field, implied in (("emote", "emote"), ("order", "order"), ("spell", "cast"), ("place", "go_to"),
+        for field, implied in (("emote", "emote"), ("spell", "cast"), ("order", "order"), ("place", "go_to"),
                                ("items", "trade"), ("dir", "step")):
             if data.get(field):
                 act = implied
@@ -912,6 +912,11 @@ def clean_action(data, event, why=None):
         field = {"trade": "items", "cast": "spell", "emote": "emote", "order": "order", "go_to": "place", "step": "dir"}.get(act)
         if field and rest and not data.get(field):
             data = dict(data, **{field: rest})
+    # The order's words in the action field (gemma4:e4b writes "do": "drop quest rat catching"): it means the order.
+    if act and act not in ACTIONS and act not in ("cast_spell",) and (act in ORDERS or any(act.startswith(p) for p in ORDER_PREFIXES)):
+        if not data.get("order"):
+            data = dict(data, order=act)
+        act = "order"
     if act == "cast_spell":
         act = "cast"
     step_dir = ""
@@ -934,6 +939,10 @@ def clean_action(data, event, why=None):
     near = {n.get("ref"): n for n in (event.get("near") or [])}
     ref = to_int(data.get("ref"))
     target = str(data.get("target", "") or "").lower()
+    if ref is None:
+        m = re.search(r"ref[^0-9]*([0-9]+)", target)
+        if m:
+            ref = to_int(m.group(1))
     action = {"do": act}
     if act == "attack":
         if ref in near and near[ref].get("kind") == "hostile":
@@ -958,6 +967,8 @@ def clean_action(data, event, why=None):
         order = " ".join(str(data.get("order", "") or "").lower().split()).strip(" .!?/;")
         if order not in ORDERS and not any(order.startswith(p) and len(order) > len(p) for p in ORDER_PREFIXES):
             return {}
+        if "<" in order or ">" in order:
+            return drop("write the real name, not the <placeholder>")
         action["order"] = order
     elif act == "trade":
         items = str(data.get("items", "") or "").strip()[:120]
