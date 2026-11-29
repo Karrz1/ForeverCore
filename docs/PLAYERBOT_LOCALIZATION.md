@@ -155,6 +155,11 @@ core's check and the bot gets a database-pool name instead.
 
 **Gender**: each name is tagged male, female or either; a bot only gets a name that fits its gender.
 
+**Order and surnames**: the language list comes first; the race and generic database pools (`playerbots_race_names`,
+`playerbots_names`) and the syllable generator follow for a list that is off or used up. A name from a non-English list gets
+no surname from the English surname tables (`Playerbot.Names.Surnames`), so no "Haudruff Stormweaver"; English list names
+and pool names get one as before.
+
 **Used-up lists**: a list has about 250 names. Once every name of a list is taken (by bots or players), new bots fall back to the
 database pools and the syllable generator, and the log says so once (`[names] the deDE name list has no free name left`).
 Add names to the list to extend it.
