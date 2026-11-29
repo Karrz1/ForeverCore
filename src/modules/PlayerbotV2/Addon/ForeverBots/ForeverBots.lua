@@ -963,9 +963,11 @@ do
         b:SetAttribute("macrotext", macrotext)
         _G["BINDING_NAME_CLICK " .. name .. ":LeftButton"] = label
     end
-    LazyKey("ForeverBotsKeyLazy", ".playerbot lazy", L["Lazy key (any class: next spell of your spec)"])
-    LazyKey("ForeverBotsKeyLazyHeal", ".playerbot lazy heal", L["Lazy key: heal (most hurt group member)"])
-    LazyKey("ForeverBotsKeyLazyTank", ".playerbot lazy tank", L["Lazy key: tank (threat on your target)"])
+    -- "/s " in front. A bare line goes to the chat box's sticky channel: after a /party order out of a group the client
+    -- refuses it with "You aren't in a party" and the command never reaches the server. The server reads commands from /say too.
+    LazyKey("ForeverBotsKeyLazy", "/s .playerbot lazy", L["Lazy key (any class: next spell of your spec)"])
+    LazyKey("ForeverBotsKeyLazyHeal", "/s .playerbot lazy heal", L["Lazy key: heal (most hurt group member)"])
+    LazyKey("ForeverBotsKeyLazyTank", "/s .playerbot lazy tank", L["Lazy key: tank (threat on your target)"])
 end
 
 -- Duplicate macros: a key bound to a macro ("bind ALT-E MACRO Corruption" in bindings-cache.wtf) runs the first macro of that
