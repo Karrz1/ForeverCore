@@ -687,7 +687,7 @@ def static_rules(actions_on, swearing):
               "(an id from NEAR). turn_in and share_quest need nothing more: when he asks for them, just do them, the game itself knows which of your quests are finished or can be shared. drop_quest never works: you don't know the quest's id, so use the order \"drop quest\" with the quest's name for that (\"drop quest Rat Catching\"). follow and flee follow the player who talks. mount and dismount need nothing more. sit, stand, "
               "dance and other emotes are fine for fun. Never invent refs, quest ids or spells. You can't travel to other zones "
               "or cities yet: say so in your own words.\n"
-              "emote needs \"emote\", one of: " + ", ".join(EMOTES) + ".\n"
+              "emote needs \"emote\", one of: " + ", ".join(EMOTES) + ". An emote is for when he asks for one or just for fun; never use it instead of what he asked you to do.\n"
               "order gives one of your own bot orders, exactly these words: \"order\": one of " + ", ".join(ORDERS) +
               ", or \"use <object>\", \"drop quest <name>\", \"equip <item>\", \"craft <item> <count>\" (make or conjure "
               "something for him: \"craft water 20\", \"craft food 20\", a potion; you hand it over when it is done), or "
