@@ -298,3 +298,24 @@ TEST_CASE("The wand ends the press, Auto Shot does not", "[ClassicLazyKey]")
     // Auto Shot runs beside the shots: the press goes on to the next one.
     CHECK(OffGlobalCooldown(Id::AutoShot));
 }
+
+TEST_CASE("A paladin Consecrates with three fighting enemies around it, whoever they hit; a tank with one", "[ClassicLazyKey]")
+{
+    Input in = Fresh(kPaladin);
+    in.on_self.push_back(Id::SealOfCommand);
+    Drop(in.ready, Id::Judgement);
+    in.target_on_me = false;                       // a bot tank holds the pack: nothing attacks the player
+    in.enemies_close = 2;
+    CHECK(Pick(in).spell == Id::HolyStrike);
+    in.enemies_close = 3;
+    CHECK(Pick(in).spell == Id::Consecration);
+    in.mana_pct = 20;
+    CHECK(Pick(in).spell == Id::HolyStrike);       // saving mana
+
+    Input tank = Fresh(kPaladin, Role::Tank);
+    tank.on_self = { Id::SealOfRighteousness, Id::RighteousFury, Id::HolyShield, Id::BlessingOfWisdom };
+    Drop(tank.ready, Id::Judgement);
+    CHECK(Pick(tank).spell == Id::HolyStrike);
+    tank.enemies_close = 1;
+    CHECK(Pick(tank).spell == Id::Consecration);
+}

@@ -14,6 +14,8 @@
 #include "Creature.h"
 #include "DB2Stores.h"
 #include "GameTime.h"
+#include "GridNotifiers.h"
+#include "GridNotifiersImpl.h"
 #include "Group.h"
 #include "Item.h"
 #include "ItemTemplate.h"
@@ -237,6 +239,17 @@ std::string LazyKeyPress(Player* p, std::string const& roleArg)
         for (Unit const* attacker : p->getAttackers())
             if (attacker->IsAlive() && p->GetDistance(attacker) <= kCloseRange)
                 ++in.attackers_close;
+    }
+
+    // Every fighting enemy within 8 yards, whoever it is hitting (a bot tank's pull counts): the area spells that ask for it.
+    {
+        std::list<Unit*> near;
+        Trinity::AnyUnfriendlyUnitInObjectRangeCheck check(p, p, kCloseRange);
+        Trinity::UnitListSearcher<Trinity::AnyUnfriendlyUnitInObjectRangeCheck> searcher(p, near, check);
+        Cell::VisitAllObjects(p, searcher, kCloseRange);
+        for (Unit const* u : near)
+            if (u->IsAlive() && u->IsInCombat() && !u->IsTotem() && p->IsValidAttackTarget(u))
+                ++in.enemies_close;
     }
 
     uint32 const now = GameTime::GetGameTimeMS();

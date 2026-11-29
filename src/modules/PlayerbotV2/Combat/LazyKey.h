@@ -183,6 +183,7 @@ struct Input
     int combo = 0;
     int target_hp_pct = 100;
     int attackers_close = 0;            // enemies attacking the player within 8 yards
+    int enemies_close = 0;              // fighting enemies within 8 yards, whoever they attack (Consecration)
 
     // Healing: the most hurt friendly player in reach (the player included).
     bool has_healee = false;
@@ -351,8 +352,8 @@ inline Choice Paladin(Input const& in)
     // Retribution leveling priority (WoW Forever): keep the seal up, Judgement and Holy Strike on cooldown, Hammer of Wrath
     // below 20 %, Exorcism on undead and demons to fill gaps. Against a target that will last (elite, boss, player) the
     // opener is Seal of the Crusader judged first. Unsealed Wrath: swings store Echoes of Command; at 3 (or with the target
-    // nearly dead) one swing in Seal of Righteousness spends them, then back to Command. Consecration only for 3+ enemies
-    // (a tank: any). Hard-cast spells (Holy Wrath) are left out: they reset the swing timer.
+    // nearly dead) one swing in Seal of Righteousness spends them, then back to Command. Consecration only for 3+ fighting enemies
+    // within 8 yards, whoever they attack (a tank: any). Hard-cast spells (Holy Wrath) are left out: they reset the swing timer.
     using namespace Id;
     bool const tank = in.role == Role::Tank;
     if (in.hp_pct <= 15 && Can(in, LayOnHands)) return Cast(LayOnHands, At::Self, "dying: Lay on Hands");
@@ -395,7 +396,7 @@ inline Choice Paladin(Input const& in)
 
     if (seal_up && !crusader_wanted && in.target_in_melee && engaged && Can(in, Judgement)) return Cast(Judgement, At::Target, "Judgement on cooldown");
     if (tank && in.in_combat && !OnSelf(in, HolyShield) && Can(in, HolyShield)) return Cast(HolyShield, At::Self, "tank: Holy Shield");
-    if (in.in_combat && in.attackers_close >= (tank ? 1 : 3) && in.mana_pct >= 30 && Can(in, Consecration))
+    if (in.in_combat && in.enemies_close >= (tank ? 1 : 3) && in.mana_pct >= 30 && Can(in, Consecration))
         return Cast(Consecration, At::Self, "enemies around me: Consecration");
     if (in.target_hp_pct <= 20 && Can(in, HammerOfWrath)) return Cast(HammerOfWrath, At::Target, "execute range: Hammer of Wrath");
     if (in.target_in_melee && engaged && Can(in, HolyStrike)) return Cast(HolyStrike, At::Target, "Holy Strike on cooldown");
