@@ -29,7 +29,13 @@ Results (Phase 2, 2026-11-29, RelWithDebInfo build of `feature/selfcontrol`):
 
 Results (Phase 3, 2026-11-29): `tests.exe` (whole suite): All tests passed (341010 assertions in 1234 test cases).
 
-The in-game checks below are not done yet.
+In-game run 1 (2026-11-29, worldserver 6e4d24d3bfd, by the user):
+
+- Passed: 1, 2, 7, 8, 10, 11, 12, 13.
+- Failed: 3. Every command of more than one word (`move off`, `only heal`, `role tank`, `status healer` ...) gave TrinityCore's
+  usage text: `HandleSelf` took a `std::string`, which the command parser fills with one word only. Fixed by taking `Tail` (the
+  rest of the line); a source test guards it. Items 3-6, 9 and 14-24 wait for the next build.
+- After the fix: `tests.exe` (whole suite): All tests passed (341011 assertions in 1235 test cases).
 
 ## Manual in-game checks (cannot be automated: they need a live client)
 

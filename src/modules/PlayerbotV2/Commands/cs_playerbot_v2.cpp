@@ -8941,7 +8941,7 @@ public:
         return true;
     }
 
-    static bool HandleSelf(ChatHandler* handler, std::string const& arg)
+    static bool HandleSelf(ChatHandler* handler, Tail arg)   // Tail: the whole rest of the line ("move off"); a std::string takes one word only
     {
         Playerbot::BotLanguage::LocalizedHandler localized(handler); handler = localized.Get();   // replies in the player's language
         if (!Playerbot::Services::Initialized())

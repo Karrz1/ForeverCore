@@ -533,3 +533,11 @@ TEST_CASE("SelfControl: on and off share one controller", "[SelfControl]")
         CHECK(body->find("unregister_bot") == std::string::npos);
     }
 }
+
+TEST_CASE("SelfControl: the chat command gets the whole line, not its first word", "[SelfControl]")
+{
+    // TrinityCore's command parser hands a std::string argument one word only: `.playerbot self move off` failed with the usage text
+    // in game (Phase 3 test, checklist 3), while `on` and `status` worked. Tail takes the rest of the line.
+    std::string const cmd = ReadSourceFile(ModuleDir() / "Commands/cs_playerbot_v2.cpp");
+    CHECK(cmd.find("static bool HandleSelf(ChatHandler* handler, Tail arg)") != std::string::npos);
+}
