@@ -1,6 +1,6 @@
 # Self-control commands
 
-State: Phase 3. Every command below has a real effect. Command names of the specification without an effect yet are refused with
+State: Phase 4. Every command below has a real effect. Command names of the specification without an effect yet are refused with
 a reason (`'<name>' is not available yet (comes with the … phase)`); no placeholder is registered.
 
 Permission: every player (`RBAC_PERM_JOIN_NORMAL_BG`), in game only. Words are case-insensitive; space, comma or tab separate them.
@@ -19,6 +19,7 @@ Permission: every player (`RBAC_PERM_JOIN_NORMAL_BG`), in game only. Words are c
 | `.playerbot self <feature> on\|off [...]` | short form of `set` | status line |
 | `.playerbot self only <feature> [...]` | those on, every other off | status line |
 | `.playerbot self role auto\|tank\|healer\|dps` | pin the role (refused for a role the class cannot play) | `Self-bot role: …`, status line |
+| `.playerbot self mode auto\|combat\|custom` | switch the features to the mode (custom keeps them) | `Self-bot mode: …`, status line |
 
 Feature and role changes work while the self bot is off too; they apply at the next `on`.
 
@@ -27,17 +28,20 @@ Feature and role changes work while the self bot is off too; they apply at the n
 | Specification | Here | |
 | --- | --- | --- |
 | `on`, `off`, `status`, `help`, `reset` | same | ✓ |
-| `mode combat\|raid\|auto\|custom` | refused | CombatBot / RaidBot phases |
+| `mode combat\|auto\|custom` | `mode …` | ✓ |
+| `mode raid` | refused | RaidBot phase |
 | `role auto\|tank\|healer\|dps` | `role …` | ✓ |
 | `role hybrid` | refused | no Classic rotation mixes roles |
 | `movement on\|off` | alias of `move` | ✓ |
-| `targeting`, `facing`, `autodefense`, `interrupt` | refused | CombatBot phase |
+| `targeting`, `facing`, `autodefense`, `interrupt` | features | ✓ |
 | `autobuff`, `autoattack`, `autopotion`, `autoloot`, `autorecovery` | features | ✓ |
 | `pull`, `engage`, `aoe` | features | ✓ |
 | `rotation` | alias of `combat` | ✓ |
-| `cooldowns`, `threat` | refused | CombatBot / role phases |
+| `cooldowns` | feature | ✓ |
+| `threat` | refused | tank / DPS phase |
 | `avoidance` | refused | avoidance phase |
-| `aggro`, `defensive`, `aoeaggro` | refused | tank phase |
+| `defensive` | alias of `autodefense` | ✓ |
+| `aggro`, `aoeaggro` | refused | tank phase |
 | `taunt` | feature | ✓ |
 | `heal`, `resurrect`, `cleanse`, `dispel` | features | ✓ |
 | `healself`, `healgroup`, `healraid`, `manamanagement` | refused | healer phase |
@@ -50,7 +54,7 @@ Feature and role changes work while the self bot is off too; they apply at the n
 ## Status line (stable, key=value)
 
 ```
-Self-bot status: attached=1 marked=1 keys=client role=auto features=131063 move=off autoattack=on ... pet=on
+Self-bot status: attached=1 marked=1 keys=client mode=custom role=auto features=4194295 move=off autoattack=on ... pet=on
 Self-bot warning: pull is on but combat is off: it does nothing
 ```
 
@@ -59,14 +63,16 @@ Self-bot warning: pull is on but combat is off: it does nothing
 | `attached` | 1 = bot logic drives the character |
 | `marked` | 1 = in the bot table (session mark or bot pool character) |
 | `keys` | `client` = you hold the movement keys, `server` = the bot holds them |
+| `mode` | `auto`, `combat`, `custom` |
 | `role` | `auto`, `tank`, `healer`, `dps` |
-| `features` | decimal mask (bits: SELF_CONTROL_FEATURES.md; 131071 = all), always the whole mask, also with a group |
+| `features` | decimal mask (bits: SELF_CONTROL_FEATURES.md; 4194303 = all), always the whole mask, also with a group |
 | `<feature>` | `on` / `off` (with a group: only that group's) |
 
 ## Add-on (PBC protocol, existing)
 
 ```
-SELF|on[|<mask>]   SELF|off   SELF|set|<mask>   SELF|role|<auto|tank|healer|dps>   SELF|status
--> SELF_RESP|attached=<0|1>|marked=<0|1>|features=<mask>|keys=<client|server>|role=<role>
-   a refused role: EVENT_PUSH warn|0|self_role|<role>
+SELF|on[|<mask>]   SELF|off   SELF|set|<mask>   SELF|role|<auto|tank|healer|dps>   SELF|mode|<auto|combat|custom>   SELF|status
+-> SELF_RESP|attached=<0|1>|marked=<0|1>|features=<mask>|keys=<client|server>|role=<role>|mode=<mode>
+   a refused role / mode: EVENT_PUSH warn|0|self_role|<role>, warn|0|self_mode|<mode>
+   SELF|set|<mask> makes the mode custom
 ```

@@ -95,7 +95,12 @@ TEST_CASE("SelfControl: the feature bits are fixed (the add-on sends them as a n
     CHECK(Mask(Buff)       == 16384u);
     CHECK(Mask(Potion)     == 32768u);
     CHECK(Mask(Recovery)   == 65536u);
-    CHECK(kAll == 131071u);
+    CHECK(Mask(Targeting)  == 131072u);
+    CHECK(Mask(Facing)     == 262144u);
+    CHECK(Mask(AutoDefense) == 524288u);
+    CHECK(Mask(Interrupt)  == 1048576u);
+    CHECK(Mask(Cooldowns)  == 2097152u);
+    CHECK(kAll == 4194303u);
     // Every bit of kAll has its row in the name table, once.
     Mask seen = 0;
     for (FeatureName const& n : kFeatures)
@@ -211,8 +216,15 @@ TEST_CASE("SelfControl: names, aliases and the status text", "[SelfControl]")
     CHECK(ParseFeature("dispel") == Mask(Dispel));
     CHECK(ParseFeature("pet") == Mask(Pet));
     CHECK(ParseFeature("buff") == Mask(Buff));   // no longer part of heal
-    CHECK(Describe(kAll) == "move=on autoattack=on autobuff=on autopotion=on autorecovery=on loot=on npc=on combat=on pull=on "
-                            "engage=on aoe=on taunt=on heal=on resurrect=on dispel=on cleanse=on pet=on");
+    CHECK(ParseFeature("targeting") == Mask(Targeting));
+    CHECK(ParseFeature("facing") == Mask(Facing));
+    CHECK(ParseFeature("autodefense") == Mask(AutoDefense));
+    CHECK(ParseFeature("defensive") == Mask(AutoDefense));   // the tank section's word for the same switch
+    CHECK(ParseFeature("interrupt") == Mask(Interrupt));
+    CHECK(ParseFeature("cooldowns") == Mask(Cooldowns));
+    CHECK(Describe(kAll) == "move=on autoattack=on autobuff=on autopotion=on autorecovery=on loot=on npc=on targeting=on facing=on "
+                            "autodefense=on interrupt=on combat=on pull=on engage=on aoe=on cooldowns=on taunt=on heal=on resurrect=on "
+                            "dispel=on cleanse=on pet=on");
     FeatureGroup const healer = FeatureGroup::Healer;
     CHECK(Describe(Heal | Dispel, &healer) == "heal=on resurrect=off dispel=on cleanse=off");
     FeatureGroup const tank = FeatureGroup::Tank;
@@ -221,8 +233,8 @@ TEST_CASE("SelfControl: names, aliases and the status text", "[SelfControl]")
 
 TEST_CASE("SelfControl: names of the specification without an effect yet are refused, not faked", "[SelfControl]")
 {
-    for (char const* w : { "targeting", "facing", "autodefense", "interrupt", "cooldowns", "threat", "avoidance", "aggro",
-                           "defensive", "aoeaggro", "healself", "healgroup", "healraid", "manamanagement", "dotmanagement" })
+    for (char const* w : { "threat", "avoidance", "aggro", "aoeaggro", "healself", "healgroup", "healraid", "manamanagement",
+                           "dotmanagement" })
     {
         INFO(w);
         CHECK(ParseFeature(w) == 0u);
@@ -235,7 +247,8 @@ TEST_CASE("SelfControl: names of the specification without an effect yet are ref
     Command const st = Parse("single target on");
     CHECK(st.verb == Verb::Invalid);
     CHECK(st.error.find("'singletarget' is not available yet") != std::string::npos);
-    CHECK(Parse("mode combat").verb == Verb::Invalid);
+    CHECK(Parse("mode raid").verb == Verb::Invalid);
+    CHECK(Parse("mode raid").error.find("not available yet") != std::string::npos);
     CHECK(Parse("profile list").verb == Verb::Invalid);
     CHECK(Parse("preset solo").verb == Verb::Invalid);
     CHECK(Parse("status raid").error.find("not available yet") != std::string::npos);
@@ -291,7 +304,7 @@ TEST_CASE("SelfControl: a pull without combat is reported", "[SelfControl]")
     CHECK(Warnings(kAll).empty());
     CHECK(Warnings(Mask(Pull | Heal)).size() == 1);
     CHECK(Warnings(Mask(Heal)).empty());
-    CHECK(Warnings(kAll & ~Mask(Combat)).size() == 5);   // pull, engage, autoattack, aoe, taunt
+    CHECK(Warnings(kAll & ~Mask(Combat)).size() == 6);   // pull, engage, autoattack, aoe, taunt, interrupt
 }
 
 // ---- Command words ----
@@ -446,7 +459,7 @@ TEST_CASE("SelfControl: idle rules and their features", "[SelfControl]")
     CHECK(IdleRuleSelfFeatures("idle:pet_heal") == Mask(Pet));
     CHECK(IdleRuleSelfFeatures("idle:pet_swap_from_stable") == Mask(Pet | Npc));
     CHECK(IdleRuleSelfFeatures("idle:grind_roam") == Mask(Pull));
-    CHECK(IdleRuleSelfFeatures("idle:wander") == Mask(Move));
+    CHECK(IdleRuleSelfFeatures("idle:wander") == Mask(Npc | Move));   // town life since Phase 4: the CombatBot mode does not wander
     CHECK(IdleRuleSelfFeatures("idle:quest_kill") == Mask(Npc));
     CHECK(IdleRuleSelfFeatures("idle:travel_plan_walk") == Mask(Move));
     // Survival and rest run whatever the player switched off.
@@ -499,14 +512,16 @@ TEST_CASE("SelfControl: who holds the movement keys", "[SelfControl]")
 TEST_CASE("SelfControl: the status line shows the real state", "[SelfControl]")
 {
     SelfStatus st;
-    CHECK(StatusLine(st) == "attached=0 marked=0 keys=client role=auto features=131071 " + Describe(kAll));
+    CHECK(StatusLine(st) == "attached=0 marked=0 keys=client mode=auto role=auto features=4194303 " + Describe(kAll));
     st.attached = true;
     st.marked = true;
     st.client_keys = false;
     st.features = Mask(Combat | Move);
     st.role = SelfRole::Tank;
+    st.mode = SelfMode::Custom;
     FeatureGroup const combat = FeatureGroup::Combat;
-    CHECK(StatusLine(st, &combat) == "attached=1 marked=1 keys=server role=tank features=9 combat=on pull=off engage=off aoe=off");
+    CHECK(StatusLine(st, &combat) ==
+          "attached=1 marked=1 keys=server mode=custom role=tank features=9 combat=on pull=off engage=off aoe=off cooldowns=off");
 }
 
 TEST_CASE("SelfControl: on and off share one controller", "[SelfControl]")
@@ -540,4 +555,106 @@ TEST_CASE("SelfControl: the chat command gets the whole line, not its first word
     // in game (Phase 3 test, checklist 3), while `on` and `status` worked. Tail takes the rest of the line.
     std::string const cmd = ReadSourceFile(ModuleDir() / "Commands/cs_playerbot_v2.cpp");
     CHECK(cmd.find("static bool HandleSelf(ChatHandler* handler, Tail arg)") != std::string::npos);
+}
+
+// ---- Phase 4: CombatBot ----
+
+TEST_CASE("SelfControl: targeting, interrupts and cooldowns", "[SelfControl]")
+{
+    auto harmful = [](auto set)
+    {
+        SpellFacts x;
+        x.known = x.has_target = true;
+        set(x);
+        return SpellNeed(x);
+    };
+    // Targeting off: only the player's selection.
+    CHECK(harmful([](SpellFacts& x) { x.on_selection = false; }) == Mask(Combat | Targeting));
+    CHECK(harmful([](SpellFacts&) {}) == Mask(Combat));
+    SpellFacts ground;
+    ground.known = true;
+    ground.on_selection = false;   // no unit target: not gated by targeting
+    CHECK(SpellNeed(ground) == Mask(Combat));
+    CHECK(IntentNeed(IntentKind::Attack, FightStart::AttacksMe, false) == Mask(Combat | AutoAttack | Targeting));
+    CHECK(IntentNeed(IntentKind::PetAttack, FightStart::AttacksMe, false) == Mask(Combat | Pet | Targeting));
+    // Interrupt: an interrupt or silence at a casting target; Earth Shock at a mob that does not cast is plain damage.
+    CHECK(harmful([](SpellFacts& x) { x.interrupts = true; x.target_casting = true; }) == Mask(Combat | Interrupt));
+    CHECK(harmful([](SpellFacts& x) { x.interrupts = true; }) == Mask(Combat));
+    // Facing.
+    CHECK(IntentNeed(IntentKind::Face, FightStart::AttacksMe) == Mask(Facing));
+    // Cooldown lists, also on friendly self spells (Recklessness, Evasion) that need nothing else.
+    SpellFacts reck;
+    reck.known = reck.positive = true;
+    reck.first_rank = 1719;
+    CHECK(SpellNeed(reck) == Mask(Cooldowns));
+    SpellFacts wall = reck;
+    wall.first_rank = 871;
+    CHECK(SpellNeed(wall) == Mask(AutoDefense));
+    SpellFacts prayer = reck;
+    prayer.first_rank = 13908;   // Desperate Prayer: a heal and a defensive cooldown
+    prayer.heals = true;
+    CHECK(SpellNeed(prayer) == Mask(Heal | AutoDefense));
+    CHECK(CooldownNeed(0) == 0u);
+    CHECK(CooldownNeed(78) == 0u);   // Heroic Strike: no cooldown list
+    for (uint32_t a : kDefensiveCooldowns)
+        for (uint32_t b : kOffensiveCooldowns)
+            CHECK(a != b);
+}
+
+TEST_CASE("SelfControl: every cooldown id is a spell the Classic rotations use", "[SelfControl]")
+{
+    // No id is made up: each one is written as a constant in a Combat/Apl/Apl_Classic_*.cpp file (" = <id>;").
+    std::string apl;
+    for (auto const& e : std::filesystem::directory_iterator(ModuleDir() / "Combat/Apl"))
+        if (e.path().filename().string().starts_with("Apl_Classic_"))
+            apl += ReadSourceFile(e.path());
+    REQUIRE(apl.size() > 10000);
+    auto const has = [&apl](uint32_t id)
+    {
+        std::string const needle = "= " + std::to_string(id) + ";";
+        return apl.find(needle) != std::string::npos;
+    };
+    for (uint32_t id : kDefensiveCooldowns) { INFO(id); CHECK(has(id)); }
+    for (uint32_t id : kOffensiveCooldowns) { INFO(id); CHECK(has(id)); }
+}
+
+TEST_CASE("SelfControl: modes", "[SelfControl]")
+{
+    CHECK(Parse("mode combat").verb == Verb::Mode);
+    CHECK(Parse("mode combat").mode == SelfMode::Combat);
+    CHECK(Parse("mode auto").mode == SelfMode::Auto);
+    CHECK(Parse("mode custom").mode == SelfMode::Custom);
+    CHECK(Parse("mode").verb == Verb::Invalid);
+    CHECK(Parse("mode party").verb == Verb::Invalid);
+    // The CombatBot: everything but quests, NPCs and town life.
+    CHECK(kCombatMode == (kAll & ~Mask(Npc)));
+    CHECK(Apply(Parse("mode combat"), kAll) == kCombatMode);
+    CHECK(Apply(Parse("mode auto"), Mask(Heal)) == kAll);
+    CHECK(Apply(Parse("mode custom"), Mask(Heal)) == Mask(Heal));
+    // A feature change makes the mode custom; reset makes it auto; status and role leave it.
+    CHECK(ModeAfter(Parse("mode combat"), SelfMode::Auto) == SelfMode::Combat);
+    CHECK(ModeAfter(Parse("loot off"), SelfMode::Combat) == SelfMode::Custom);
+    CHECK(ModeAfter(Parse("only heal"), SelfMode::Auto) == SelfMode::Custom);
+    CHECK(ModeAfter(Parse("reset"), SelfMode::Custom) == SelfMode::Auto);
+    CHECK(ModeAfter(Parse("status"), SelfMode::Combat) == SelfMode::Combat);
+    CHECK(ModeAfter(Parse("role tank"), SelfMode::Combat) == SelfMode::Combat);
+    CHECK(ModeAfter(Parse("on"), SelfMode::Combat) == SelfMode::Combat);
+    CHECK(ModeAfter(Parse("on heal"), SelfMode::Combat) == SelfMode::Custom);
+    // The CombatBot stops the town life too.
+    CHECK(IdleRuleSelfFeatures("idle:rpg_linger") == Mask(Npc | Move));
+    CHECK(IdleRuleSelfFeatures("idle:wander") == Mask(Npc | Move));
+    CHECK(IdleRuleSelfFeatures("idle:grind_roam") == Mask(Pull));   // grinding stays: it is fighting
+    Prefs& p = Prefs::Instance();
+    p.SetMode(900010, SelfMode::Combat);
+    CHECK(p.GetMode(900010) == SelfMode::Combat);
+    p.Reset(900010);
+    CHECK(p.GetMode(900010) == SelfMode::Auto);
+}
+
+TEST_CASE("SelfControl: facing off also stops the turn before a cast", "[SelfControl]")
+{
+    std::string const api = ReadSourceFile(ModuleDir() / "Api/PlayerbotAPI.cpp");
+    size_t const a = api.find("static bool FaceUnitForCast(Player* p, Unit* tu)");
+    REQUIRE(a != std::string::npos);
+    CHECK(api.find("SelfKeepsFacing(p)", a) < api.find("SetFacingToPoint", a));
 }

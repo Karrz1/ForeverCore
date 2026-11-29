@@ -1,6 +1,6 @@
 # Self-control features
 
-State: Phase 3. 17 features exist; each has its own bit and is switched alone. Bits never change and are never reused.
+State: Phase 4. 22 features exist; each has its own bit and is switched alone. Bits never change and are never reused.
 All are on by default. The choice is per character and kept until the server restarts (profiles: Phase 11).
 
 | Bit | Feature (aliases) | Group | While on, the bot … | While off | Gates |
@@ -9,7 +9,7 @@ All are on by default. The choice is per character and kept until the server res
 | 2 | `heal` (healing) | healer | casts heals (on anyone, also itself) | casts no heal; a healer's rotation goes on to its damage spells | emit: heal casts; idle `kind_heal`, `ooc_heal`, `dungeon_ooc_heal` |
 | 4 | `pull` (pulling) | combat | starts fights: attacks a mob that is not in combat yet, also a fresh one while it fights | starts no new fight (no chain pulls) | stance → at least Passive; emit: attacks / casts with `FightStart::New`; idle grind, sight pull, duels |
 | 8 | `move` (movement, walk, follow) | general | walks, follows, mounts, flies, hearths | never moves you; fights / heals where you stand | holding_position; emit: movement intents; idle walking / travel rules |
-| 16 | `npc` (quests, interact) | general | quests, vendors, repairs, trainers, bank, mail, auction house, flight masters, objects | talks to no NPC; those errands do not start | emit: NPC / quest / economy intents; idle errand and quest rules |
+| 16 | `npc` (quests, interact) | general | quests, vendors, repairs, trainers, bank, mail, auction house, flight masters, objects, and the town life: roaming towns and hubs, wandering, gathering, crafting | talks to no NPC; those errands and the town life do not start | emit: NPC / quest / economy intents; idle errand, quest, `rpg_`, `town_linger`, `wander`, `gather`, `craft_` … rules |
 | 32 | `loot` (autoloot, looting) | general | loots corpses, rolls on drops | leaves looting and rolls to you | emit: loot / roll intents; idle `loot_`, `skin_corpse` |
 | 64 | `autoattack` (attack, melee) | general | starts the melee swing, Auto Shot and wand Shoot | no swing, no Auto Shot / Shoot; its spells go on | emit: StartAttack intents, auto-repeat spells |
 | 128 | `engage` (assist) | combat | joins fights others are in (a mob that fights but does not attack the bot) | fights only what attacks the bot | emit: attacks / casts with `FightStart::Ongoing` |
@@ -23,7 +23,22 @@ All are on by default. The choice is per character and kept until the server res
 | 32768 | `autopotion` (potion) | general | drinks healing / mana potions, healthstones, mana gems and runes in need, the raid's resistance potions | uses none | `State_InCombat` `MaybeUseSurvivalItem`, `MaybeUseManaPotion`, `MaybeUseResistPotion`; idle `ic_potion`, `ooc_potion` |
 | 65536 | `autorecovery` (recovery, rest) | general | eats, drinks, bandages after a fight | does not | idle `ooc_eat_food`, `ooc_bandage`, `cannibalize`, `bg_ooc_eat_drink`, `dungeon_healer_drink` |
 
-All on = 131071.
+| 131072 | `targeting` (target, autotarget) | general | picks its own targets | attacks and casts harmful spells only at the target **you** selected (none selected: attacks nothing); heals go on; ground spells are not gated | emit: attacks / pet attacks / harmful casts at a unit that is not `combat.current_target` |
+| 262144 | `facing` (face) | general | turns you to the target, also right before a cast | never turns you; a spell that needs the target in front works only if you face it | emit: FaceTarget intents; API `FaceUnitForCast` (the turn before a cast) |
+| 524288 | `autodefense` (defense, defensive) | general | uses defensive cooldowns | does not | spells on `kDefensiveCooldowns`: Shield Wall, Last Stand, Evasion, Ice Block, Ice Barrier, Divine Shield, Divine Protection, Barkskin, Frenzied Regeneration, Desperate Prayer |
+| 1048576 | `interrupt` (kick) | general | interrupts / silences casting enemies | does not; the same spell at a mob that is not casting (Earth Shock as damage) goes on | emit: a spell with an interrupt effect or silence aura at a target that is casting |
+| 2097152 | `cooldowns` (cds, burst) | combat | uses offensive and healing cooldowns | does not | spells on `kOffensiveCooldowns`: Recklessness, Death Wish, Arcane Power, Presence of Mind, Combustion, Cold Snap, Adrenaline Rush, Blade Flurry, Cold Blood, Rapid Fire, Bestial Wrath, Power Infusion, Inner Focus, Elemental Mastery, Nature's Swiftness, Innervate, Tranquility |
+
+All on = 4194303. The cooldown ids are the constants of the Classic rotations (`Combat/Apl/Apl_Classic_*.cpp`); a test checks each one.
+
+## Modes (`.playerbot self mode …`)
+
+| Mode | Features |
+| --- | --- |
+| `auto` | all on (the whole bot life) |
+| `combat` | the CombatBot: all on except `npc` (no quests, NPCs or town life); it fights, moves, pulls, loots and recovers |
+| `custom` | your own mix; every feature change sets it |
+| `raid` | refused: comes with the RaidBot phase |
 
 ## What stays whatever the features say
 
@@ -50,6 +65,9 @@ Switching one feature never changes another's bit (tested). Effects can still co
 | harmful on itself or its pet | — |
 | harmful on a mob | combat, + pull (new fight) / engage (others' fight), + autoattack (Auto Shot, Shoot), + taunt (taunts), + pet (pet's spell) |
 | unknown spell id | — |
+
+Also: a spell on a cooldown list needs `autodefense` / `cooldowns` on top; a harmful interrupt or silence at a casting target needs
+`interrupt`; a harmful spell at a unit you have not selected needs `targeting`.
 
 How a target stands to the fight (`BotIntentEmitter::fight_start`): one of the bot's attackers or a unit whose victim is the bot →
 defending itself; a unit in combat with someone else → engage; a unit not in combat → pull (also while the bot fights another).

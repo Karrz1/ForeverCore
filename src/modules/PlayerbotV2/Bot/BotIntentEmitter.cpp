@@ -293,8 +293,39 @@ SelfControl::Mask BotIntentEmitter::self_spell_need(uint32 spell_id, ObjectGuid 
                     note_dispel(te);
     }
     if (!f.positive && !f.on_self && !f.on_pet)
+    {
         f.fight = fight_start(target, ground);
+        f.on_selection = on_selection(target);
+        for (SpellEffectInfo const& eff : si->GetEffects())
+            if (eff.IsEffect(SPELL_EFFECT_INTERRUPT_CAST) || eff.IsAura(SPELL_AURA_MOD_SILENCE))
+                f.interrupts = true;
+        if (f.interrupts)
+            f.target_casting = target_casting(target);
+    }
+    uint32 const first = sSpellMgr->GetFirstSpellInChain(spell_id);
+    f.first_rank = first ? first : spell_id;
     return SelfControl::SpellNeed(f);
+}
+
+bool BotIntentEmitter::on_selection(ObjectGuid target) const
+{
+    if (!school_snap_ || target.IsEmpty())
+        return true;   // nothing known, or no unit target (ground spells): not gated
+    return target == school_snap_->combat.current_target;
+}
+
+bool BotIntentEmitter::target_casting(ObjectGuid target) const
+{
+    if (!school_snap_)
+        return false;
+    ObjectGuid const t = !target.IsEmpty() ? target : school_snap_->combat.victim;
+    if (t.IsEmpty())
+        return false;
+    for (NearbyUnit const& u : school_snap_->combat.attackers)
+        if (u.guid == t) return u.is_casting;
+    for (NearbyUnit const& u : school_snap_->combat.nearby_enemies)
+        if (u.guid == t) return u.is_casting;
+    return false;
 }
 
 SelfControl::FightStart BotIntentEmitter::fight_start(ObjectGuid target, bool ground) const

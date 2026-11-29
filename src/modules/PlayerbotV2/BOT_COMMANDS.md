@@ -85,7 +85,7 @@ self bot runs. Your choice is kept per character until the server restarts.
 
 The features (all on at first; full list with every gate in `docs/selfbot/SELF_CONTROL_FEATURES.md`):
 `combat`, `heal`, `pull`, `move`, `npc`, `loot`, `autoattack`, `engage`, `aoe`, `taunt`, `resurrect`, `dispel`, `cleanse`, `pet`,
-`autobuff`, `autopotion`, `autorecovery`. For example `pull off` starts no new fight, `engage off` fights only what attacks you,
+`autobuff`, `autopotion`, `autorecovery`, `targeting`, `facing`, `autodefense`, `interrupt`, `cooldowns`. For example `pull off` starts no new fight, `engage off` fights only what attacks you,
 `move off` never walks you, `heal off` casts no heal (buffs, dispels and resurrections have their own switches).
 
 | Command | What it does |
@@ -96,13 +96,15 @@ The features (all on at first; full list with every gate in `docs/selfbot/SELF_C
 | `.playerbot self status` | One line: `attached=1 marked=1 keys=client features=63 combat=on heal=on ...`; also after every change. |
 | `.playerbot self reset` | Every feature on again. |
 | `.playerbot self role auto\|tank\|healer\|dps` | Pins the role your rotation plays (`auto` = from your talents); refused for a role your class cannot play. |
+| `.playerbot self mode auto\|combat\|custom` | `combat` = the CombatBot: fights, moves, pulls, loots and recovers, but no quests, NPCs or town life; `auto` = everything. |
 | `.playerbot self status combat` | Only one group: `general`, `combat`, `tank`, `healer`, `dps`. |
 | `.playerbot self help` | The command words and features. |
 | `.playerbot self off` | Stops it and gives you full control back: the bot's last move stops and the movement keys are yours. |
 
 The ForeverBots addon speaks the same thing over its channel: `SELF|set|<mask>` and `SELF|on|<mask>`, where `<mask>` is the sum of
 the feature bits (combat 1, heal 2, pull 4, move 8, npc 16, loot 32, autoattack 64, engage 128, aoe 256, taunt 512, resurrect 1024,
-dispel 2048, cleanse 4096, pet 8192, autobuff 16384, autopotion 32768, autorecovery 65536; 131071 = all); `SELF|role|<role>` sets the
+dispel 2048, cleanse 4096, pet 8192, autobuff 16384, autopotion 32768, autorecovery 65536, targeting 131072, facing 262144, autodefense 524288, interrupt 1048576,
+cooldowns 2097152; 4194303 = all); `SELF|mode|<mode>` sets the mode; `SELF|role|<role>` sets the
 role; `SELF_RESP` reports `attached`, `marked`, `features=<mask>`, `keys=client|server` and `role`. The addon's self toggle takes your movement keys while the bot may move (`.playerbot self on` never does);
 with `move` off you keep them. Full reference: `docs/selfbot/SELF_CONTROL_COMMANDS.md`.
 

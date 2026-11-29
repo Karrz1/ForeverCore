@@ -8970,7 +8970,7 @@ public:
         {
             handler->SendSysMessage("Usage: .playerbot self on [<feature> ...] | off | status [general|combat|tank|healer|dps] | help | reset");
             handler->SendSysMessage("       .playerbot self set <feature> on|off [...] | <feature> on|off | only <feature> [...]");
-            handler->SendSysMessage("       .playerbot self role auto|tank|healer|dps");
+            handler->SendSysMessage("       .playerbot self role auto|tank|healer|dps | mode auto|combat|custom");
             std::string names;
             for (SC::FeatureName const& f : SC::kFeatures)
             {
@@ -9003,21 +9003,32 @@ public:
             case SC::Verb::Help:
                 help();
                 return true;
+            case SC::Verb::Mode:
+                SC::SetFeatures(me, SC::Apply(cmd, SC::Query(me).features));
+                SC::SetMode(me, SC::ModeAfter(cmd, SC::Query(me).mode));
+                handler->PSendSysMessage("Self-bot mode: %s.", SC::ModeName(cmd.mode));
+                status_line(nullptr);
+                return true;
             case SC::Verb::Reset:
                 SC::SetFeatures(me, SC::kAll);
+                SC::SetMode(me, SC::ModeAfter(cmd, SC::Query(me).mode));
                 handler->SendSysMessage("Self-bot: every feature is on again.");
                 status_line(nullptr);
                 return true;
             case SC::Verb::Set:
             case SC::Verb::Only:
                 SC::SetFeatures(me, SC::Apply(cmd, SC::Query(me).features));
+                SC::SetMode(me, SC::ModeAfter(cmd, SC::Query(me).mode));
                 status_line(nullptr);
                 return true;
             case SC::Verb::On:
             {
                 // With features named, only those (as `only`); without, the last choice (all at first).
                 if (cmd.on)
+                {
                     SC::SetFeatures(me, SC::Apply(cmd, SC::Query(me).features));
+                    SC::SetMode(me, SC::ModeAfter(cmd, SC::Query(me).mode));
+                }
                 switch (SC::Activate(me, SC::KeyPolicy::KeepKeys))
                 {
                     case SC::OnResult::AlreadyAttached:

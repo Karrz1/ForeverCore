@@ -524,9 +524,11 @@ private:
         else if constexpr (std::is_same_v<W, LootIntent> || std::is_same_v<W, LootRollIntent>)
             need = SelfControl::IntentNeed(IntentKind::Loot, SelfControl::FightStart::AttacksMe);
         else if constexpr (std::is_same_v<W, StartAttackIntent>)
-            need = SelfControl::IntentNeed(IntentKind::Attack, fight_start(body.target, false));
+            need = SelfControl::IntentNeed(IntentKind::Attack, fight_start(body.target, false), on_selection(body.target));
         else if constexpr (std::is_same_v<W, PetAttackIntent>)
-            need = SelfControl::IntentNeed(IntentKind::PetAttack, fight_start(body.target, false));
+            need = SelfControl::IntentNeed(IntentKind::PetAttack, fight_start(body.target, false), on_selection(body.target));
+        else if constexpr (std::is_same_v<W, FaceTargetIntent>)
+            need = SelfControl::IntentNeed(IntentKind::Face, SelfControl::FightStart::AttacksMe);
         else if constexpr (std::is_same_v<W, DismissPetIntent> || std::is_same_v<W, HunterPetIntent>)
             need = SelfControl::IntentNeed(IntentKind::PetManage, SelfControl::FightStart::AttacksMe);
         else if constexpr (std::is_same_v<W, CastSpellIntent>)
@@ -544,6 +546,10 @@ private:
     // New when neither the bot nor the target is in combat yet, AttacksMe when the target is one of the bot's attackers or its
     // victim is the bot, Ongoing otherwise.
     SelfControl::FightStart fight_start(ObjectGuid target, bool ground) const;
+    // The target is the player's own selection (BotSnapshot combat.current_target): what a self bot with Targeting off may attack.
+    bool on_selection(ObjectGuid target) const;
+    // The target is an enemy in sight that is casting right now (for the interrupt gate).
+    bool target_casting(ObjectGuid target) const;
     // Raid school rule gate for cast()/cast_rank(); see set_school_source.
     bool school_blocked(uint32 spell_id, ObjectGuid target);
     // The owner's crowd-control orders ("@warlock no fear", "off cc"; CcDeny.h): a spell of a kind the snapshot's cc_deny holds is

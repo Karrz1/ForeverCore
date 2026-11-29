@@ -36,6 +36,7 @@ struct SelfStatus
     bool      attached    = false;   // the bot logic is registered and drives the character
     Mask      features    = kAll;    // the player's choice (Prefs), also while off
     SelfRole  role        = SelfRole::Auto;   // the player's role choice (Prefs), also while off
+    SelfMode  mode        = SelfMode::Auto;   // auto / combat / custom (Prefs)
     KeyPolicy keys        = KeyPolicy::KeepKeys;
     bool      client_keys = true;    // the client holds the movement keys right now
 };
@@ -55,8 +56,11 @@ SelfStatus Query(Player const* me);
 enum class RoleResult : uint8_t { Set, NotForClass, NotReady };
 RoleResult SetRole(Player* me, SelfRole role);
 
+// Records the mode a command leaves (SelfControl::ModeAfter); the features it brings are set with SetFeatures.
+void SetMode(Player* me, SelfMode mode);
+
 // One line, key=value, the same for the chat reply and the add-on:
-// "attached=1 marked=1 keys=client role=auto features=131071 move=on ...". With a group only that group's features.
+// "attached=1 marked=1 keys=client mode=auto role=auto features=4194303 move=on ...". With a group only that group's features.
 // Pure; tested.
 inline std::string StatusLine(SelfStatus const& st, FeatureGroup const* only = nullptr)
 {
@@ -66,6 +70,8 @@ inline std::string StatusLine(SelfStatus const& st, FeatureGroup const* only = n
     out += st.marked ? '1' : '0';
     out += " keys=";
     out += st.client_keys ? "client" : "server";
+    out += " mode=";
+    out += ModeName(st.mode);
     out += " role=";
     out += RoleName(st.role);
     out += " features=" + std::to_string(unsigned(st.features)) + ' ' + Describe(st.features, only);

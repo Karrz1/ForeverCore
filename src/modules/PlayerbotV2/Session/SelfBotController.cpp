@@ -202,6 +202,13 @@ RoleResult SetRole(Player* me, SelfRole role)
     return RoleResult::Set;
 }
 
+void SetMode(Player* me, SelfMode mode)
+{
+    if (!me)
+        return;
+    Prefs::Instance().SetMode(IdOf(me), mode);
+}
+
 SelfStatus Query(Player const* me)
 {
     SelfStatus st;
@@ -212,6 +219,7 @@ SelfStatus Query(Player const* me)
     st.attached = Services::Registry().has(id);
     st.features = Prefs::Instance().Get(id);
     st.role     = Prefs::Instance().GetRole(id);
+    st.mode     = Prefs::Instance().GetMode(id);
     st.keys     = PolicyOf(id);
     st.client_keys = !st.attached || ClientKeepsKeys(st.keys, st.features);
     return st;

@@ -11,7 +11,7 @@ self bot:
 
 The older branch `feature/selfbot-features` was ported to 0.1.40 in Phase 2 (six features: combat, heal, pull, move, npc, loot).
 
-Last update: Phase 3, 2026-11-29. `TESTED` = unit tested and passed the in-game checks of SELF_CONTROL_TESTING.md (runs 1 and 2). `IMPLEMENTED` = in code on `feature/selfcontrol`, unit tested where marked, **not yet checked in game** (SELF_CONTROL_TESTING.md lists the in-game checks).
+Last update: Phase 4, 2026-11-29. `TESTED` = unit tested and passed the in-game checks of SELF_CONTROL_TESTING.md (runs 1 and 2). `IMPLEMENTED` = in code on `feature/selfcontrol`, unit tested where marked, **not yet checked in game** (SELF_CONTROL_TESTING.md lists the in-game checks).
 
 ## Core
 
@@ -23,7 +23,7 @@ Last update: Phase 3, 2026-11-29. `TESTED` = unit tested and passed the in-game 
 | Status | EXISTING | `SelfControl::StatusLine` (attached, marked, keys, role, features; `status <group>`) | TESTED + unit tested (`status raid`, mode, profile follow their phases) |
 | Help / reset | — | `HandleSelf`, `SelfControl::Parse/Apply` | TESTED + unit tested (parse) |
 | Feature manager (independent states) | — | `Bot/SelfControl.h` (32-bit mask, stable bits, Prefs, Parse/Apply, warnings) | TESTED + unit tested (6 features; more per phase) |
-| Mode combat / raid / auto / custom | — | — | NOT IMPLEMENTED |
+| Mode combat / raid / auto / custom | — | `SelfControl::SelfMode`, `ModeMask`, `ModeAfter` | IMPLEMENTED + unit tested (combat, auto, custom); raid NOT IMPLEMENTED (Phase 8) |
 | Role auto / tank / healer / dps / hybrid | EXISTING (`setrole`, `setspec`, `Classic::EffectiveSpecId`) | `SelfControl::SetRole` (role override + Classic spec override, no DB write) | TESTED + unit tested (class table checked against ClassTables); hybrid BLOCKED (no mixed rotation) |
 | Manual override (client input wins) | EXISTING | `KeyPolicy` / `ClientKeepsKeys`; Move off stops a running bot move and frees the keys; `off` clears MotionMaster | TESTED + unit tested (key policy); in-game checks 3, 7, 9 open |
 | Debug / explain decisions | PARTIALLY IMPLEMENTED (log categories, named APL rules) | `playerbot.v2.*`, `Diagnostics/` | NOT IMPLEMENTED (per-player switch) |
@@ -35,16 +35,16 @@ Last update: Phase 3, 2026-11-29. `TESTED` = unit tested and passed the in-game 
 | Auto Combat (rotation) | EXISTING | `State_InCombat.cpp`, APLs | TESTED (`combat`; gate unit tested) |
 | Auto Pull | EXISTING | idle grind/pull rules, `PackPullGate.h`, `PullDelay.h` | TESTED (`pull`; gate unit tested) |
 | Auto Engage (join fights already started) | EXISTING | `BotIntentEmitter::fight_start` → `FightStart::Ongoing` | TESTED (`engage`; gate unit tested) |
-| Auto Target | EXISTING | target pick in `State_InCombat.cpp`, marks, assist | NOT IMPLEMENTED |
+| Auto Target | EXISTING | target pick in `State_InCombat.cpp`, marks, assist | IMPLEMENTED (`targeting`: off = only the player's selection; unit tested) |
 | Auto Movement | EXISTING | movement intents, `Formation`, `Placement` | TESTED (`move`; gate unit tested) |
-| Auto Facing | EXISTING (executor turns before casting) | `BotIntentExecutor.cpp` | NOT IMPLEMENTED — real-client facing needs in-game check |
+| Auto Facing | EXISTING (executor turns before casting) | `BotIntentExecutor.cpp`, API `FaceUnitForCast` | IMPLEMENTED (`facing`: FaceTarget intents + the turn before a cast) — in-game check open |
 | Auto Attack | EXISTING | `DoAutoAttack` in every APL | TESTED (`autoattack`: StartAttack + Auto Shot / Shoot; unit tested) |
 | Auto Recovery (eat/drink/rest) | EXISTING | `SurvivalRules.cpp`, `OocConsumableRules.cpp`, `RecoverRules.h` | TESTED (`autorecovery`: idle eat / drink / bandage rules) |
 | Auto Buff | EXISTING | `ClassicUpkeepRules.cpp`, `ClassicBuffLedger.h`, `AlwaysBuffs.h` | TESTED (`autobuff`: buffs on others + buff rounds; self buffs in the rotation stay) |
 | Auto Loot | EXISTING | `LootDrainRules.cpp` | TESTED (`loot`; gate unit tested) |
-| Auto Defense (defensive cooldowns) | EXISTING (per-APL rules: Shield Wall, Last Stand, Ice Block …) | APLs | NOT IMPLEMENTED |
-| Auto Interrupt | EXISTING | `ApInterrupt.h`, `Raid/KickRules.h` | NOT IMPLEMENTED |
-| Auto Cooldowns (offensive) | EXISTING | APL rules (Recklessness, Death Wish, Arcane Power …) | NOT IMPLEMENTED |
+| Auto Defense (defensive cooldowns) | EXISTING (per-APL rules: Shield Wall, Last Stand, Ice Block …) | APLs, `kDefensiveCooldowns` | IMPLEMENTED (`autodefense`; ids checked against the APLs) |
+| Auto Interrupt | EXISTING | `ApInterrupt.h`, `Raid/KickRules.h` | IMPLEMENTED (`interrupt`: interrupt / silence at a casting target) |
+| Auto Cooldowns (offensive) | EXISTING | APL rules (Recklessness, Death Wish, Arcane Power …), `kOffensiveCooldowns` | IMPLEMENTED (`cooldowns`; ids checked against the APLs) |
 | Auto Potion / healthstone | EXISTING | `State_InCombat.cpp` survival / mana / resist item pickers | TESTED (`autopotion`) |
 | Auto Pet Management | EXISTING | `HunterPetRules.cpp`, `AplPetThrottle.h` | TESTED (`pet`: pet attack / spells / management intents, summon / revive / Mend Pet, pet idle rules) |
 | NPC / quest / errand life simulation (must be switchable off for CombatBot) | EXISTING | `State_Idle.cpp`, `States/Rules/*` | TESTED (`npc`; idle map extended for 0.1.40 rules, prefix test) |

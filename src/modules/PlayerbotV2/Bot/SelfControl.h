@@ -53,11 +53,16 @@ enum Feature : Mask
     Buff       = 1u << 14,   // buffs on others, and the out-of-combat buff rounds (own buffs too)
     Potion     = 1u << 15,   // healing potions and healthstones in an emergency, the raid's resistance potions
     Recovery   = 1u << 16,   // eating, drinking and bandaging after a fight
+    Targeting  = 1u << 17,   // picking its own targets; off: attacks and harmful spells only at the player's selected target
+    Facing     = 1u << 18,   // turning the character (to a target, and before a cast)
+    AutoDefense = 1u << 19,  // defensive cooldowns (kDefensiveCooldowns: Shield Wall, Evasion, Ice Block, Divine Shield ...)
+    Interrupt  = 1u << 20,   // interrupting and silencing a casting enemy (Pummel, Kick, Counterspell, Earth Shock on a caster ...)
+    Cooldowns  = 1u << 21,   // offensive and healing cooldowns (kOffensiveCooldowns: Recklessness, Arcane Power, Rapid Fire ...)
 };
 
 // Every feature that exists. A bit that is not in here is cleared wherever a mask comes in (command, add-on, profile).
 constexpr Mask kAll = Combat | Heal | Pull | Move | Npc | Loot | AutoAttack | Engage | Aoe | Taunt | Resurrect | Dispel | Cleanse |
-                      Pet | Buff | Potion | Recovery;
+                      Pet | Buff | Potion | Recovery | Targeting | Facing | AutoDefense | Interrupt | Cooldowns;
 
 // The groups of `.playerbot self status <group>` (the specification's command sections).
 enum class FeatureGroup : uint8_t { General, Combat, Tank, Healer, Dps };
@@ -70,11 +75,16 @@ inline constexpr FeatureName kFeatures[] = {
     { Potion,     "autopotion",   "potions",                FeatureGroup::General },
     { Recovery,   "autorecovery", "eating and drinking",    FeatureGroup::General },
     { Loot,       "loot",         "looting",                FeatureGroup::General },
-    { Npc,        "npc",          "NPCs and quests",        FeatureGroup::General },
+    { Npc,        "npc",          "quests, NPCs, town life", FeatureGroup::General },
+    { Targeting,  "targeting",    "picking targets",        FeatureGroup::General },
+    { Facing,     "facing",       "turning to the target",  FeatureGroup::General },
+    { AutoDefense, "autodefense", "defensive cooldowns",    FeatureGroup::General },
+    { Interrupt,  "interrupt",    "interrupts",             FeatureGroup::General },
     { Combat,     "combat",       "combat rotation",        FeatureGroup::Combat  },
     { Pull,       "pull",         "pulling",                FeatureGroup::Combat  },
     { Engage,     "engage",       "joining fights",         FeatureGroup::Combat  },
     { Aoe,        "aoe",          "area spells",            FeatureGroup::Combat  },
+    { Cooldowns,  "cooldowns",    "offensive cooldowns",    FeatureGroup::Combat  },
     { Taunt,      "taunt",        "taunts",                 FeatureGroup::Tank    },
     { Heal,       "heal",         "heals",                  FeatureGroup::Healer  },
     { Resurrect,  "resurrect",    "resurrection",           FeatureGroup::Healer  },
@@ -112,6 +122,11 @@ inline Mask ParseFeature(std::string_view w)
     if (w == "autobuff" || w == "buff" || w == "buffs")                 return Buff;
     if (w == "autopotion" || w == "potion" || w == "potions")           return Potion;
     if (w == "autorecovery" || w == "recovery" || w == "rest")          return Recovery;
+    if (w == "targeting" || w == "target" || w == "autotarget")         return Targeting;
+    if (w == "facing" || w == "face")                                   return Facing;
+    if (w == "autodefense" || w == "defense" || w == "defensive" || w == "defensives") return AutoDefense;
+    if (w == "interrupt" || w == "interrupts" || w == "kick")           return Interrupt;
+    if (w == "cooldowns" || w == "cooldown" || w == "cds" || w == "burst") return Cooldowns;
     return 0;
 }
 
@@ -119,9 +134,7 @@ inline Mask ParseFeature(std::string_view w)
 // switch that does nothing; each one moves to ParseFeature when its phase gives it an effect.
 inline char const* NotYet(std::string_view w)
 {
-    if (w == "targeting" || w == "facing" || w == "autodefense" || w == "interrupt" || w == "cooldowns")
-        return "comes with the CombatBot phase";
-    if (w == "aggro" || w == "defensive" || w == "aoeaggro" || w == "threat" || w == "healself" || w == "healgroup" ||
+    if (w == "aggro" || w == "aoeaggro" || w == "threat" || w == "healself" || w == "healgroup" ||
         w == "healraid" || w == "manamanagement" || w == "singletarget" || w == "dotmanagement")
         return "comes with the tank / healer / DPS phase";
     if (w == "avoidance")
@@ -151,10 +164,38 @@ inline std::vector<std::string> Warnings(Mask mask)
 {
     std::vector<std::string> w;
     if (!(mask & Combat))
-        for (Feature f : { Pull, Engage, AutoAttack, Aoe, Taunt })
+        for (Feature f : { Pull, Engage, AutoAttack, Aoe, Taunt, Interrupt })
             if (mask & f)
                 w.push_back(std::string(NameOf(f)) + " is on but combat is off: it does nothing");
     return w;
+}
+
+// ---- Modes ----
+// AUTO: everything (the full bot life). COMBAT: the CombatBot - fights, moves, pulls, loots and recovers, but no quests, NPCs or town
+// life (the npc feature off). CUSTOM: the player's own mix; any feature change makes the mode custom. RAID comes with RaidBot.
+enum class SelfMode : uint8_t { Auto = 0, Combat, Custom };
+
+inline char const* ModeName(SelfMode m)
+{
+    switch (m)
+    {
+        case SelfMode::Combat: return "combat";
+        case SelfMode::Custom: return "custom";
+        default:               return "auto";
+    }
+}
+
+constexpr Mask kCombatMode = kAll & ~Mask(Npc);
+
+// The features a mode switches to; Custom keeps the player's mix.
+inline Mask ModeMask(SelfMode m, Mask current)
+{
+    switch (m)
+    {
+        case SelfMode::Auto:   return kAll;
+        case SelfMode::Combat: return kCombatMode;
+        default:               return current;
+    }
 }
 
 // ---- Roles ----
@@ -217,22 +258,35 @@ public:
         entries_[id].role = r;
         Tidy(id);
     }
-    // Every feature on; the role stays (it is not a feature).
+    SelfMode GetMode(BotId id) const
+    {
+        std::lock_guard lk(mtx_);
+        auto it = entries_.find(id);
+        return it == entries_.end() ? SelfMode::Auto : it->second.mode;
+    }
+    void SetMode(BotId id, SelfMode m)
+    {
+        std::lock_guard lk(mtx_);
+        entries_[id].mode = m;
+        Tidy(id);
+    }
+    // Every feature on and mode auto; the role stays (it is not a feature).
     void Reset(BotId id)
     {
         std::lock_guard lk(mtx_);
         auto it = entries_.find(id);
         if (it == entries_.end()) return;
         it->second.mask = kAll;
+        it->second.mode = SelfMode::Auto;
         Tidy(id);
     }
 
 private:
-    struct Entry { Mask mask = kAll; SelfRole role = SelfRole::Auto; };
+    struct Entry { Mask mask = kAll; SelfRole role = SelfRole::Auto; SelfMode mode = SelfMode::Auto; };
     void Tidy(BotId id)   // the default needs no entry
     {
         auto it = entries_.find(id);
-        if (it != entries_.end() && it->second.mask == kAll && it->second.role == SelfRole::Auto)
+        if (it != entries_.end() && it->second.mask == kAll && it->second.role == SelfRole::Auto && it->second.mode == SelfMode::Auto)
             entries_.erase(it);
     }
     mutable std::mutex mtx_;
@@ -271,7 +325,57 @@ struct SpellFacts
     bool has_target  = false;   // a unit target is named
     bool pet_cast    = false;   // the pet casts it
     FightStart fight = FightStart::AttacksMe;   // harmful spells: how the target stands to the fight
+    bool interrupts  = false;   // an interrupt effect or a silence aura
+    bool target_casting = false;   // the target is casting right now (NearbyUnit::is_casting)
+    bool on_selection = true;   // the target is the player's own selected target (or the spell has no unit target)
+    uint32_t first_rank = 0;    // the spell's first rank (SpellMgr::GetFirstSpellInChain), for the cooldown lists
 };
+
+// The cooldowns the Classic rotations use (Combat/Apl/Apl_Classic_*.cpp constants, vanilla rank-1 ids). A test checks every id here
+// is one of those constants, so no id is made up. A spell on one of the lists needs its feature on top of what its kind needs.
+inline constexpr uint32_t kDefensiveCooldowns[] = {
+    871,     // Shield Wall
+    12975,   // Last Stand
+    5277,    // Evasion
+    11958,   // Ice Block
+    11426,   // Ice Barrier
+    642,     // Divine Shield
+    498,     // Divine Protection
+    22812,   // Barkskin
+    22842,   // Frenzied Regeneration
+    13908,   // Desperate Prayer
+};
+inline constexpr uint32_t kOffensiveCooldowns[] = {
+    1719,    // Recklessness
+    12328,   // Death Wish
+    12042,   // Arcane Power
+    12043,   // Presence of Mind
+    11129,   // Combustion
+    12472,   // Cold Snap
+    13750,   // Adrenaline Rush
+    13877,   // Blade Flurry
+    14177,   // Cold Blood
+    3045,    // Rapid Fire
+    19574,   // Bestial Wrath
+    10060,   // Power Infusion
+    14751,   // Inner Focus
+    16166,   // Elemental Mastery
+    16188,   // Nature's Swiftness (shaman)
+    17116,   // Nature's Swiftness (druid)
+    29166,   // Innervate
+    740,     // Tranquility
+};
+
+inline Mask CooldownNeed(uint32_t first_rank)
+{
+    if (!first_rank)
+        return 0;
+    for (uint32_t id : kDefensiveCooldowns)
+        if (id == first_rank) return AutoDefense;
+    for (uint32_t id : kOffensiveCooldowns)
+        if (id == first_rank) return Cooldowns;
+    return 0;
+}
 
 // The features a cast needs.
 //   friendly: the pet's own spell -> Pet; resurrection -> Resurrect; on its own pet or calling it -> Pet; a heal -> Heal; magic /
@@ -279,10 +383,10 @@ struct SpellFacts
 //             Cleanse; anything else on another unit -> Buff; on itself (forms, stances, self buffs) -> nothing.
 //   harmful:  Combat, plus Pull / Engage by the fight, AutoAttack for Auto Shot and Shoot, Taunt for taunts, Pet for the pet's own
 //             spells; on itself or its pet (Life Tap, Bloodrage, Dark Pact) -> nothing.
-inline Mask SpellNeed(SpellFacts const& f)
+//   both:     a spell on the cooldown lists also needs AutoDefense / Cooldowns.
+//   harmful:  also Interrupt for an interrupt or silence at a casting target, Targeting for a target the player has not selected.
+inline Mask SpellKindNeed(SpellFacts const& f)
 {
-    if (!f.known)
-        return 0;
     if (f.positive)
     {
         if (f.pet_cast)                  return Pet;
@@ -299,24 +403,36 @@ inline Mask SpellNeed(SpellFacts const& f)
     if (f.auto_repeat) need |= AutoAttack;
     if (f.taunts)      need |= Taunt;
     if (f.pet_cast)    need |= Pet;
+    if (f.interrupts && f.target_casting) need |= Interrupt;
+    if (f.has_target && !f.on_selection)  need |= Targeting;
     return need;
 }
 
-// The intent families BotIntentEmitter::self_denied sorts every intent kind into.
-enum class IntentKind : uint8_t { Other, Move, Travel, Npc, Loot, Attack, PetAttack, PetManage, Spell };
-
-// What an intent of that family needs; attacks add Pull / Engage by the fight, spells come from SpellNeed.
-inline Mask IntentNeed(IntentKind k, FightStart fight)
+inline Mask SpellNeed(SpellFacts const& f)
 {
+    if (!f.known)
+        return 0;
+    return SpellKindNeed(f) | CooldownNeed(f.first_rank);
+}
+
+// The intent families BotIntentEmitter::self_denied sorts every intent kind into.
+enum class IntentKind : uint8_t { Other, Move, Travel, Npc, Loot, Attack, PetAttack, PetManage, Face, Spell };
+
+// What an intent of that family needs; attacks add Pull / Engage by the fight and Targeting when the target is not the player's
+// selection, spells come from SpellNeed.
+inline Mask IntentNeed(IntentKind k, FightStart fight, bool on_selection = true)
+{
+    Mask const pick = on_selection ? Mask(0) : Mask(Targeting);
     switch (k)
     {
         case IntentKind::Move:      return Move;
         case IntentKind::Travel:    return Mask(Move | Npc);   // flight master: walks there and talks to him
         case IntentKind::Npc:       return Npc;
         case IntentKind::Loot:      return Loot;
-        case IntentKind::Attack:    return Mask(Combat | AutoAttack | FightNeed(fight));
-        case IntentKind::PetAttack: return Mask(Combat | Pet | FightNeed(fight));
+        case IntentKind::Attack:    return Mask(Combat | AutoAttack | FightNeed(fight) | pick);
+        case IntentKind::PetAttack: return Mask(Combat | Pet | FightNeed(fight) | pick);
         case IntentKind::PetManage: return Pet;
+        case IntentKind::Face:      return Facing;
         default:                    return 0;
     }
 }
@@ -325,7 +441,7 @@ inline Mask IntentNeed(IntentKind k, FightStart fight)
 constexpr bool Allows(Mask have, Mask need) { return (have & need) == need; }
 
 // ---- The `.playerbot self` command words (pure parse; the handler in cs_playerbot_v2.cpp carries it out) ----
-enum class Verb : uint8_t { Status, On, Off, Help, Reset, Set, Only, Role, Invalid };
+enum class Verb : uint8_t { Status, On, Off, Help, Reset, Set, Only, Role, Mode, Invalid };
 
 struct Command
 {
@@ -335,6 +451,7 @@ struct Command
     bool        has_group = false;     // Status: only this group
     FeatureGroup group = FeatureGroup::General;
     SelfRole    role = SelfRole::Auto; // Role
+    SelfMode    mode = SelfMode::Auto; // Mode
     std::string error;                 // Invalid: what is wrong, for the reply
 };
 
@@ -370,6 +487,7 @@ inline std::vector<std::string> SplitWords(std::string_view arg)
 //   only <feature> [<feature> ...]
 //   <feature> on|off [<feature> on|off ...]    (the short form of set: `.playerbot self loot off`)
 //   role auto|tank|healer|dps
+//   mode auto|combat|custom
 inline Command Parse(std::string_view arg)
 {
     std::vector<std::string> const words = SplitWords(arg);
@@ -445,7 +563,19 @@ inline Command Parse(std::string_view arg)
         c.verb = Verb::Role;
         return c;
     }
-    if (w0 == "mode" || w0 == "profile" || w0 == "preset")
+    if (w0 == "mode")
+    {
+        if (words.size() != 2) return fail("expected mode auto|combat|custom");
+        std::string const& m = words[1];
+        if (m == "auto")                   c.mode = SelfMode::Auto;
+        else if (m == "combat")            c.mode = SelfMode::Combat;
+        else if (m == "custom")            c.mode = SelfMode::Custom;
+        else if (m == "raid")              return fail("'mode raid' is not available yet (comes with the RaidBot phase)");
+        else                               return fail("unknown mode '" + m + "'");
+        c.verb = Verb::Mode;
+        return c;
+    }
+    if (w0 == "profile" || w0 == "preset")
         return fail("'" + w0 + "' is not available yet (comes with its phase)");
     if (w0 == "on")
     {
@@ -484,6 +614,21 @@ inline Mask Apply(Command const& c, Mask current)
         case Verb::Only:  return Sanitize(c.on);
         case Verb::On:    return c.on ? Sanitize(c.on) : current;
         case Verb::Reset: return kAll;
+        case Verb::Mode:  return ModeMask(c.mode, current);
+        default:          return current;
+    }
+}
+
+// The mode a command leaves: a feature change makes it custom, reset makes it auto, a mode command sets it.
+inline SelfMode ModeAfter(Command const& c, SelfMode current)
+{
+    switch (c.verb)
+    {
+        case Verb::Set:
+        case Verb::Only:  return SelfMode::Custom;
+        case Verb::On:    return c.on ? SelfMode::Custom : current;
+        case Verb::Reset: return SelfMode::Auto;
+        case Verb::Mode:  return c.mode;
         default:          return current;
     }
 }
@@ -508,7 +653,12 @@ inline Mask IdleRuleSelfFeatures(std::string_view name)
         starts("idle:quest_") || starts("idle:companion_quest_") || starts("idle:resolve_junk_quests") || starts("idle:buy_") ||
         starts("idle:repair") || starts("idle:proactive_repair_route") || starts("idle:dungeon_self_repair") ||
         starts("idle:vendor_sell_trash") || starts("idle:travel_to_vendor") || starts("idle:travel_to_trainer") ||
-        starts("idle:learn_recipe") || starts("idle:fly_to_taxi") || starts("idle:taxi_flight") || starts("idle:wait_for_flightmaster"))
+        starts("idle:learn_recipe") || starts("idle:fly_to_taxi") || starts("idle:taxi_flight") || starts("idle:wait_for_flightmaster") ||
+        // Town life and errands without a fight (the CombatBot mode switches npc off): roaming towns and hubs, wandering, gathering,
+        // crafting, guild charters, the world event.
+        starts("idle:rpg_") || starts("idle:town_linger") || starts("idle:travel_to_hub") || starts("idle:walk_to_known_hub") ||
+        starts("idle:wander") || starts("idle:gather") || starts("idle:craft_") || starts("idle:mill") || starts("idle:prospect") ||
+        starts("idle:disenchant") || starts("idle:guild_charter") || starts("idle:scourge_invasion"))
         need |= Npc;
     // Looting and skinning.
     if (starts("idle:loot_") || starts("idle:skin_corpse"))

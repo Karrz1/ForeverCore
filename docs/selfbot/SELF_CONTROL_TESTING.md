@@ -40,6 +40,10 @@ In-game run 1 (2026-11-29, worldserver 6e4d24d3bfd, by the user):
 In-game run 2 (2026-11-29, worldserver built from 09b60e01080, by the user): 3, 4, 5, 6, 9, 14-24 passed.
 With run 1, all 24 in-game checks have passed.
 
+Results (Phase 4, 2026-11-29): `tests.exe` (whole suite): All tests passed (341373 assertions in 1239 test cases).
+New test cases: targeting / interrupts / cooldowns, cooldown ids checked against the Classic APL constants, modes, facing off also
+stops the turn before a cast. Checks 25-32 below are not done yet.
+
 ## Manual in-game checks (cannot be automated: they need a live client)
 
 | # | Step | Expected |
@@ -68,3 +72,11 @@ With run 1, all 24 in-game checks have passed.
 | 22 | `.playerbot self autorecovery off` after a fight | the bot does not eat or drink |
 | 23 | `.playerbot self role tank` as a mage | refused: your class cannot play the role tank |
 | 24 | `.playerbot self role healer` as a druid, then `off` | the healer rotation runs; after `off` the spec override is gone |
+| 25 | `.playerbot self targeting off`, select a mob yourself, then another one | the bot attacks only your selection and follows your switch; with nothing selected it attacks nothing, but still heals |
+| 26 | `.playerbot self facing off` as a caster, turn your back to the mob | the bot does not turn you; its frontal spells fail until you face the mob yourself |
+| 27 | `.playerbot self interrupt off` as warrior / rogue / mage / shaman next to a casting mob | no Pummel / Kick / Counterspell; a shaman still uses Earth Shock as damage on a mob that is not casting |
+| 28 | `.playerbot self autodefense off` at low health (warrior Shield Wall / rogue Evasion / mage Ice Block / paladin Divine Shield) | the defensive cooldown is not used |
+| 29 | `.playerbot self cooldowns off` in a boss or elite fight (Recklessness, Arcane Power, Rapid Fire …) | no offensive cooldowns; the normal rotation goes on |
+| 30 | `.playerbot self mode combat` | status `mode=combat`, `npc=off`; the bot fights, pulls and loots but takes no quests, visits no vendors, does not wander through towns |
+| 31 | `.playerbot self loot off` after `mode combat` | status `mode=custom` |
+| 32 | `.playerbot self mode auto`, then `mode raid` | all features on, `mode=auto`; `mode raid` is refused as not available yet |
