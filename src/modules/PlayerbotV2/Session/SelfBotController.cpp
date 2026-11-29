@@ -13,6 +13,8 @@
 #include "Threading/SnapshotPublisher.h"
 #include "Threading/TickScheduler.h"
 #include "Util/ConfigReader.h"
+#include "Api/ClassicSpec.h"
+#include "Bot/ClassTables.h"
 #include "Log.h"
 #include "MotionMaster.h"
 #include "Player.h"
@@ -51,6 +53,32 @@ void ErasePolicy(BotId id)
 
 BotId IdOf(Player const* me) { return BotId(me->GetGUID().GetCounter()); }
 
+// Hands the player's role choice to the running bot logic, as BotCommandParser's `setrole` does for a bot (BotAI::effective_role and
+// the Classic spec override the rotation is picked by), without its PersistDeclaredRole: nothing is written for a player's own
+// character. Auto clears both.
+void ApplyRole(Player* me, SelfRole role)
+{
+    Role r = Role::Unknown;
+    uint32 spec = 0;
+    uint8 const cls = me->GetClass();
+    switch (role)
+    {
+        case SelfRole::Tank:   r = Role::Tank;   spec = TankSpecForClass(cls);   break;
+        case SelfRole::Healer: r = Role::Healer; spec = HealerSpecForClass(cls); break;
+        case SelfRole::Dps:
+        {
+            r = Role::Dps;
+            uint32 const inferred = Classic::InferClassicSpec(me);
+            spec = (IsTankSpec(cls, uint16(inferred)) || IsHealerSpec(cls, uint16(inferred))) ? DpsSpecForClass(cls) : inferred;
+            break;
+        }
+        default: break;
+    }
+    if (BotAI* ai = Services::Registry().ai(IdOf(me)))
+        ai->set_role_override(r);
+    Classic::SetSpecOverride(me, spec);
+}
+
 } // namespace
 
 OnResult Activate(Player* me, KeyPolicy policy)
@@ -81,6 +109,8 @@ OnResult Activate(Player* me, KeyPolicy policy)
             ai->set_archetype(RollArchetype(SeedForBot(id)));
         ai->set_self_features(features);
     }
+    if (Prefs::Instance().GetRole(id) != SelfRole::Auto)
+        ApplyRole(me, Prefs::Instance().GetRole(id));
 
     // With LockWhileMoving the client stops sending its movement every frame, which would overwrite each server MotionMaster
     // command (the bot's chase and point moves visibly fought the client). ControlUpdate is network state only: a crash cannot
@@ -118,6 +148,9 @@ OffResult Deactivate(Player* me)
     else if (action == V2::HumanLoginAction::SkipThisLogin)
         Services::Lifecycle().unmark_as_bot_transient(id);
     Services::Owners().ClearOwner(id);
+    // A pinned role's spec override would outlive the bot logic (Classic::EffectiveSpecId reads it for the player too): cleared.
+    if (Prefs::Instance().GetRole(id) != SelfRole::Auto)
+        Classic::SetSpecOverride(me, 0);
 
     // The bot logic's last move (a path to a quest giver, a follow, a chase) is a server spline the client cannot steer out of: it
     // kept the character for up to a minute after `off` (Discord 11-20). Stop it, then the keys go back to the client.
@@ -155,6 +188,20 @@ void SetFeatures(Player* me, Mask mask)
     TC_LOG_DEBUG("playerbot.v2.self", "self bot features: {} ({}) {}", me->GetName(), id, Describe(mask));
 }
 
+RoleResult SetRole(Player* me, SelfRole role)
+{
+    if (!me || !Services::Initialized())
+        return RoleResult::NotReady;
+    if (!ClassCanRole(me->GetClass(), role))
+        return RoleResult::NotForClass;
+    BotId const id = IdOf(me);
+    Prefs::Instance().SetRole(id, role);
+    if (Services::Registry().has(id))
+        ApplyRole(me, role);
+    TC_LOG_DEBUG("playerbot.v2.self", "self bot role: {} ({}) {}", me->GetName(), id, RoleName(role));
+    return RoleResult::Set;
+}
+
 SelfStatus Query(Player const* me)
 {
     SelfStatus st;
@@ -164,6 +211,7 @@ SelfStatus Query(Player const* me)
     st.marked   = Services::Lifecycle().is_bot(id);
     st.attached = Services::Registry().has(id);
     st.features = Prefs::Instance().Get(id);
+    st.role     = Prefs::Instance().GetRole(id);
     st.keys     = PolicyOf(id);
     st.client_keys = !st.attached || ClientKeepsKeys(st.keys, st.features);
     return st;

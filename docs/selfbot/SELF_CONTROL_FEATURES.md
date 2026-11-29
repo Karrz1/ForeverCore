@@ -1,32 +1,69 @@
 # Self-control features
 
-State: Phase 2. Six features exist; each has its own bit and is switched alone. Bits never change and are never reused.
+State: Phase 3. 17 features exist; each has its own bit and is switched alone. Bits never change and are never reused.
+All are on by default. The choice is per character and kept until the server restarts (profiles: Phase 11).
 
-| Bit | Feature | While on, the bot … | While off | Gates |
-| --- | --- | --- | --- | --- |
-| 1 | `combat` | runs the damage rotation, auto attack, pet attack | attacks nothing, casts no harmful spell (heals and buffs go on) | stance → NoFight; emit: attack intents, harmful casts |
-| 2 | `heal` | heals anyone, buffs / dispels / resurrects others | none of those; a healer's rotation goes on to its damage spells | emit: heal casts, friendly casts on others; idle `kind_heal/buff/rez` |
-| 4 | `pull` | starts fights (attacks a mob not in combat while out of combat itself) | defends itself and the group only | stance → at least Passive; emit: fight-starting attacks / casts; idle grind, sight pull, duels |
-| 8 | `move` | walks, follows, mounts, flies, hearths, unstuck teleports | never moves you; fights / heals where you stand | holding_position; emit: movement intents; idle walking / travel rules |
-| 16 | `npc` | quests, vendors, repairs, trainers, bank, mail, auction house, flight masters, objects | talks to no NPC; those errands do not start | emit: NPC / quest / economy intents; idle errand and quest rules |
-| 32 | `loot` | loots corpses, rolls on drops | leaves looting and rolls to you | emit: loot / roll intents; idle `loot_`, `skin_corpse` |
+| Bit | Feature (aliases) | Group | While on, the bot … | While off | Gates |
+| ---: | --- | --- | --- | --- | --- |
+| 1 | `combat` (rotation, fight, dps) | combat | runs the damage rotation | attacks nothing, casts no harmful spell; heals and buffs go on | stance → NoFight; emit: attacks, harmful casts |
+| 2 | `heal` (healing) | healer | casts heals (on anyone, also itself) | casts no heal; a healer's rotation goes on to its damage spells | emit: heal casts; idle `kind_heal`, `ooc_heal`, `dungeon_ooc_heal` |
+| 4 | `pull` (pulling) | combat | starts fights: attacks a mob that is not in combat yet, also a fresh one while it fights | starts no new fight (no chain pulls) | stance → at least Passive; emit: attacks / casts with `FightStart::New`; idle grind, sight pull, duels |
+| 8 | `move` (movement, walk, follow) | general | walks, follows, mounts, flies, hearths | never moves you; fights / heals where you stand | holding_position; emit: movement intents; idle walking / travel rules |
+| 16 | `npc` (quests, interact) | general | quests, vendors, repairs, trainers, bank, mail, auction house, flight masters, objects | talks to no NPC; those errands do not start | emit: NPC / quest / economy intents; idle errand and quest rules |
+| 32 | `loot` (autoloot, looting) | general | loots corpses, rolls on drops | leaves looting and rolls to you | emit: loot / roll intents; idle `loot_`, `skin_corpse` |
+| 64 | `autoattack` (attack, melee) | general | starts the melee swing, Auto Shot and wand Shoot | no swing, no Auto Shot / Shoot; its spells go on | emit: StartAttack intents, auto-repeat spells |
+| 128 | `engage` (assist) | combat | joins fights others are in (a mob that fights but does not attack the bot) | fights only what attacks the bot | emit: attacks / casts with `FightStart::Ongoing` |
+| 256 | `aoe` (multitarget) | combat | uses spells that hit several enemies | single-target spells only | the owner's AoE gate (`BotIntentEmitter::aoe_denied`, `AoeDeny.h`) |
+| 512 | `taunt` | tank | taunts (Taunt, Growl, Mocking Blow, Challenging Shout / Roar) | no taunt; the rest of the tank rotation goes on | emit: spells with effect Attack Me or a taunt aura |
+| 1024 | `resurrect` (rez, res) | healer | resurrects the dead | resurrects nobody | emit: resurrection effects; idle `kind_rez`, `ooc_rez`, `dungeon_ooc_rez` |
+| 2048 | `dispel` (decurse) | healer | removes magic and curses from friends | does not | emit: friendly spells with a magic / curse dispel effect |
+| 4096 | `cleanse` (cure) | healer | removes poisons and diseases from friends | does not | emit: friendly spells with a poison / disease dispel effect (also Abolish via its triggered spell) |
+| 8192 | `pet` (pets) | dps | the pet attacks and casts; calls, heals (Mend Pet), revives, feeds, stables, tames | none of that; the pet's own AI still defends it | emit: pet attack / pet casts / pet management intents, summon / revive pet, friendly spells on the pet; idle `pet*`, `assist_pet`, `bg_pet`, `tame_beast` |
+| 16384 | `autobuff` (buff, buffs) | general | buffs others; runs the out-of-combat buff rounds | no buffs on others, no buff rounds | emit: friendly non-heal spells on another unit; idle `kind_buff`, `always_buff`, `self_buff`, `bg_self_buff`, `classic_blessings`, `classic_raid_buffs`, `classic_fear_ward` |
+| 32768 | `autopotion` (potion) | general | drinks healing / mana potions, healthstones, mana gems and runes in need, the raid's resistance potions | uses none | `State_InCombat` `MaybeUseSurvivalItem`, `MaybeUseManaPotion`, `MaybeUseResistPotion`; idle `ic_potion`, `ooc_potion` |
+| 65536 | `autorecovery` (recovery, rest) | general | eats, drinks, bandages after a fight | does not | idle `ooc_eat_food`, `ooc_bandage`, `cannibalize`, `bg_ooc_eat_drink`, `dungeon_healer_drink` |
 
-Defaults: all on. The choice is per character and kept until the server restarts (profiles: Phase 11).
+All on = 131071.
 
-What stays on whatever the features say: survival and rest rules (eating, drinking, fleeing hazards, surfacing to breathe), friendly
-spells the bot casts on itself or its own pet (forms, stances, self buffs), group invites. These are part of keeping the
-character alive or need no permission the player could withhold.
+## What stays whatever the features say
 
-Independence: switching one feature never changes another's bit (tested). Effects can still combine: `pull` on with `combat`
-off starts no fight, because a pull is an attack; the status reply warns about that combination.
+Survival rules (fleeing hazards, surfacing to breathe), friendly spells the bot casts on itself (forms, stances, auras, self buffs
+during the rotation, weapon coatings), harmful spells on itself or its own pet (Life Tap, Bloodrage, Dark Pact), group invites.
 
-Spell classification (`SelfControl::SpellNeed`, filled from `SpellInfo` in `BotIntentEmitter::self_spell_need`):
+## Combinations
+
+Switching one feature never changes another's bit (tested). Effects can still combine: `pull`, `engage`, `autoattack`, `aoe` and
+`taunt` are attacks, so they do nothing while `combat` is off; the status reply warns about each.
+
+## Spell classification (`SelfControl::SpellNeed`, facts from `SpellInfo` in `BotIntentEmitter::self_spell_need`)
 
 | Spell | Needs |
 | --- | --- |
-| positive with a heal effect or periodic heal aura | heal |
-| positive on another unit (buff, dispel, resurrection) | heal |
-| positive on itself / its pet, or without a target | — |
-| harmful on itself / its pet (Life Tap, Bloodrage) | — |
-| harmful on a mob | combat (+ pull when neither side is in combat yet) |
+| friendly, cast by the pet | pet |
+| friendly with a resurrection effect | resurrect |
+| friendly on its own pet, or calling / summoning / reviving the pet | pet |
+| friendly with a heal effect or periodic heal | heal |
+| friendly removing magic or a curse (also one that removes both kinds, e.g. Cleanse) | dispel |
+| friendly removing a poison or a disease | cleanse |
+| any other friendly spell on another unit | autobuff |
+| friendly on itself, or without a target | — |
+| harmful on itself or its pet | — |
+| harmful on a mob | combat, + pull (new fight) / engage (others' fight), + autoattack (Auto Shot, Shoot), + taunt (taunts), + pet (pet's spell) |
 | unknown spell id | — |
+
+How a target stands to the fight (`BotIntentEmitter::fight_start`): one of the bot's attackers or a unit whose victim is the bot →
+defending itself; a unit in combat with someone else → engage; a unit not in combat → pull (also while the bot fights another).
+
+## Roles (`.playerbot self role …`)
+
+| Class | auto | tank | healer | dps |
+| --- | --- | --- | --- | --- |
+| Warrior | ✓ | ✓ | – | ✓ |
+| Paladin | ✓ | ✓ | ✓ | ✓ |
+| Hunter, Rogue, Mage, Warlock | ✓ | – | – | ✓ |
+| Priest, Shaman | ✓ | – | ✓ | ✓ |
+| Druid | ✓ | ✓ | ✓ | ✓ |
+
+`auto` = the role the talents give. A pinned role sets the bot logic's role override and the Classic spec override (as the owner's
+`setrole` for a bot), memory only, without the database write `setrole` does for companions; `off` clears the spec override.
+`hybrid` is refused: no Classic rotation mixes roles.

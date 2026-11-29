@@ -8959,24 +8959,46 @@ public:
         // add-on's SELF message uses too (Session/SelfBotController.h). Every reply that shows the state ends with the status line
         // (key=value), so a script or a later add-on can read it.
         SC::Command const cmd = SC::Parse(arg);
-        auto const status_line = [handler, me]()
+        auto const status_line = [handler, me](SC::FeatureGroup const* only)
         {
-            handler->PSendSysMessage("Self-bot status: %s", SC::StatusLine(SC::Query(me)).c_str());
-            for (std::string const& w : SC::Warnings(SC::Query(me).features))
+            SC::SelfStatus const st = SC::Query(me);
+            handler->PSendSysMessage("Self-bot status: %s", SC::StatusLine(st, only).c_str());
+            for (std::string const& w : SC::Warnings(st.features))
                 handler->PSendSysMessage("Self-bot warning: %s", w.c_str());
         };
         auto const help = [handler]()
         {
-            handler->SendSysMessage("Usage: .playerbot self on [<feature> ...] | off | status | help | reset");
+            handler->SendSysMessage("Usage: .playerbot self on [<feature> ...] | off | status [general|combat|tank|healer|dps] | help | reset");
             handler->SendSysMessage("       .playerbot self set <feature> on|off [...] | <feature> on|off | only <feature> [...]");
-            handler->SendSysMessage("Features: combat (rotation), heal (heals, buffs), pull (starting fights), move (walking), "
-                                    "npc (NPCs, quests, vendors), loot, all.");
+            handler->SendSysMessage("       .playerbot self role auto|tank|healer|dps");
+            std::string names;
+            for (SC::FeatureName const& f : SC::kFeatures)
+            {
+                if (!names.empty()) names += ", ";
+                names += std::string(f.name) + " (" + f.label + ")";
+            }
+            handler->PSendSysMessage("Features: %s, all.", names.c_str());
         };
 
         switch (cmd.verb)
         {
             case SC::Verb::Status:
-                status_line();
+                status_line(cmd.has_group ? &cmd.group : nullptr);
+                return true;
+            case SC::Verb::Role:
+                switch (SC::SetRole(me, cmd.role))
+                {
+                    case SC::RoleResult::Set:
+                        handler->PSendSysMessage("Self-bot role: %s.", SC::RoleName(cmd.role));
+                        break;
+                    case SC::RoleResult::NotForClass:
+                        handler->PSendSysMessage("Self-bot: your class cannot play the role %s.", SC::RoleName(cmd.role));
+                        return false;
+                    case SC::RoleResult::NotReady:
+                        handler->SendSysMessage("Self-bot: could not set the role.");
+                        return false;
+                }
+                status_line(nullptr);
                 return true;
             case SC::Verb::Help:
                 help();
@@ -8984,12 +9006,12 @@ public:
             case SC::Verb::Reset:
                 SC::SetFeatures(me, SC::kAll);
                 handler->SendSysMessage("Self-bot: every feature is on again.");
-                status_line();
+                status_line(nullptr);
                 return true;
             case SC::Verb::Set:
             case SC::Verb::Only:
                 SC::SetFeatures(me, SC::Apply(cmd, SC::Query(me).features));
-                status_line();
+                status_line(nullptr);
                 return true;
             case SC::Verb::On:
             {
@@ -9010,7 +9032,7 @@ public:
                         handler->SendSysMessage("Self-bot: could not attach.");
                         return false;
                 }
-                status_line();
+                status_line(nullptr);
                 return true;
             }
             case SC::Verb::Off:
@@ -9026,7 +9048,7 @@ public:
                         handler->SendSysMessage("Self-bot: could not detach.");
                         return false;
                 }
-                status_line();
+                status_line(nullptr);
                 return true;
             case SC::Verb::Invalid:
                 break;

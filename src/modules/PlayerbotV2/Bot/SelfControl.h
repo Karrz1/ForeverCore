@@ -6,13 +6,15 @@
 //   - at the decision: BotAI::owner_stance() / holding_position() read the features (Combat off = the panel's full Passive, Pull off =
 //     Defensive, Move off = Stay), and IdleRuleRegistry::tick skips the rules of a feature that is off (IdleRuleSelfFeatures);
 //   - at the emit: BotIntentEmitter::emit drops an intent of a feature that is off (IntentNeed / SpellNeed), as it drops any refused
-//     emit, so a rotation falls through to its next rule (a healer with Heal off goes on to its damage spells).
+//     emit, so a rotation falls through to its next rule (a healer with Heal off goes on to its damage spells); "aoe off" uses the
+//     existing AoE gate (BotIntentEmitter::aoe_denied), the potion feature the survival item pickers (State_InCombat).
 //
 // Only self bots carry a mask other than kAll: every other bot keeps kAll and runs exactly as before.
-// The mask is kept per character for the server's run (Prefs), so `off` then `on` keeps the player's choice; a restart resets it.
+// The mask and the role are kept per character for the server's run (Prefs), so `off` then `on` keeps the player's choice; a
+// restart resets them.
 //
 // Everything in this header is pure (no game objects, no SpellMgr) and tested in tests/game/ClassicSelfControl.cpp. The parts that
-// touch the player and the services live in SelfControlController.h/.cpp.
+// touch the player and the services live in Session/SelfBotController.h/.cpp.
 //
 // The bit of a feature never changes and a removed feature's bit is never reused: the add-on sends and receives the mask as a
 // decimal number (SELF|set|<mask>, SELF_RESP features=<mask>).
@@ -20,6 +22,7 @@
 #pragma once
 
 #include "BotTypes.h"
+#include <cstddef>
 #include <cstdint>
 #include <mutex>
 #include <string>
@@ -33,25 +36,51 @@ using Mask = uint32_t;
 
 enum Feature : Mask
 {
-    Combat = 1u << 0,   // damage rotation: auto attack, harmful spells, the pet's attack
-    Heal   = 1u << 1,   // heals on anyone, and buffs, dispels and other friendly spells on others
-    Pull   = 1u << 2,   // starting a fight: attacking a mob that is not in combat while the bot is not either (tank pull, grind)
-    Move   = 1u << 3,   // walking, following, jumping, mounting, flight paths, hearthstone and the bot's unstuck teleports
-    Npc    = 1u << 4,   // talking to NPCs and using objects: quests, vendors, trainers, bank, mail, auction house, flight masters
-    Loot   = 1u << 5,   // looting corpses and rolling on drops
+    Combat     = 1u << 0,    // damage rotation: harmful spells, attacks, the pet's attack
+    Heal       = 1u << 1,    // heal spells on anyone (also on itself)
+    Pull       = 1u << 2,    // starting a fight: attacking a mob that is not in combat while the bot is not either (tank pull, grind)
+    Move       = 1u << 3,    // walking, following, jumping, mounting, flight paths, hearthstone and the bot's unstuck teleports
+    Npc        = 1u << 4,    // talking to NPCs and using objects: quests, vendors, trainers, bank, mail, auction house, flight masters
+    Loot       = 1u << 5,    // looting corpses and rolling on drops
+    AutoAttack = 1u << 6,    // the melee swing, Auto Shot and wand Shoot
+    Engage     = 1u << 7,    // joining a fight others are in: attacking a mob that fights but does not attack the bot
+    Aoe        = 1u << 8,    // spells that hit more than one enemy (as the owner's "aoe off", AoeDeny.h)
+    Taunt      = 1u << 9,    // taunts (Taunt, Growl, Mocking Blow, Challenging Shout / Roar)
+    Resurrect  = 1u << 10,   // resurrecting the dead
+    Dispel     = 1u << 11,   // removing magic and curses from friends
+    Cleanse    = 1u << 12,   // removing poisons and diseases from friends
+    Pet        = 1u << 13,   // the pet: its attack and spells, calling, healing (Mend Pet), feeding, stable and taming
+    Buff       = 1u << 14,   // buffs on others, and the out-of-combat buff rounds (own buffs too)
+    Potion     = 1u << 15,   // healing potions and healthstones in an emergency, the raid's resistance potions
+    Recovery   = 1u << 16,   // eating, drinking and bandaging after a fight
 };
 
 // Every feature that exists. A bit that is not in here is cleared wherever a mask comes in (command, add-on, profile).
-constexpr Mask kAll = Combat | Heal | Pull | Move | Npc | Loot;
+constexpr Mask kAll = Combat | Heal | Pull | Move | Npc | Loot | AutoAttack | Engage | Aoe | Taunt | Resurrect | Dispel | Cleanse |
+                      Pet | Buff | Potion | Recovery;
 
-struct FeatureName { Feature bit; char const* name; char const* label; };
+// The groups of `.playerbot self status <group>` (the specification's command sections).
+enum class FeatureGroup : uint8_t { General, Combat, Tank, Healer, Dps };
+
+struct FeatureName { Feature bit; char const* name; char const* label; FeatureGroup group; };
 inline constexpr FeatureName kFeatures[] = {
-    { Combat, "combat", "combat rotation" },
-    { Heal,   "heal",   "heals and buffs" },
-    { Pull,   "pull",   "pulling"         },
-    { Move,   "move",   "movement"        },
-    { Npc,    "npc",    "NPCs and quests" },
-    { Loot,   "loot",   "looting"         },
+    { Move,       "move",         "movement",               FeatureGroup::General },
+    { AutoAttack, "autoattack",   "auto attack",            FeatureGroup::General },
+    { Buff,       "autobuff",     "buffs",                  FeatureGroup::General },
+    { Potion,     "autopotion",   "potions",                FeatureGroup::General },
+    { Recovery,   "autorecovery", "eating and drinking",    FeatureGroup::General },
+    { Loot,       "loot",         "looting",                FeatureGroup::General },
+    { Npc,        "npc",          "NPCs and quests",        FeatureGroup::General },
+    { Combat,     "combat",       "combat rotation",        FeatureGroup::Combat  },
+    { Pull,       "pull",         "pulling",                FeatureGroup::Combat  },
+    { Engage,     "engage",       "joining fights",         FeatureGroup::Combat  },
+    { Aoe,        "aoe",          "area spells",            FeatureGroup::Combat  },
+    { Taunt,      "taunt",        "taunts",                 FeatureGroup::Tank    },
+    { Heal,       "heal",         "heals",                  FeatureGroup::Healer  },
+    { Resurrect,  "resurrect",    "resurrection",           FeatureGroup::Healer  },
+    { Dispel,     "dispel",       "magic and curses",       FeatureGroup::Healer  },
+    { Cleanse,    "cleanse",      "poisons and diseases",   FeatureGroup::Healer  },
+    { Pet,        "pet",          "pet",                    FeatureGroup::Dps     },
 };
 
 inline char const* NameOf(Feature f)
@@ -61,28 +90,55 @@ inline char const* NameOf(Feature f)
     return "?";
 }
 
-// A feature by its name or a common alias, lower case; 0 = unknown. "all" gives every feature.
+// A feature by its name or a common alias, lower case; 0 = unknown. "all" gives every feature. The specification's command names
+// (movement, autoloot, rotation ...) are aliases of the features they switch.
 inline Mask ParseFeature(std::string_view w)
 {
     if (w == "all")                                                     return kAll;
     if (w == "combat" || w == "fight" || w == "dps" || w == "rotation") return Combat;
-    if (w == "heal" || w == "heals" || w == "healing" || w == "support" || w == "buff" || w == "buffs") return Heal;
+    if (w == "heal" || w == "heals" || w == "healing")                  return Heal;
     if (w == "pull" || w == "pulling")                                  return Pull;
     if (w == "move" || w == "movement" || w == "walk" || w == "follow") return Move;
     if (w == "npc" || w == "npcs" || w == "quest" || w == "quests" || w == "interact") return Npc;
-    if (w == "loot" || w == "looting")                                  return Loot;
+    if (w == "loot" || w == "looting" || w == "autoloot")               return Loot;
+    if (w == "autoattack" || w == "attack" || w == "melee")             return AutoAttack;
+    if (w == "engage" || w == "assist")                                 return Engage;
+    if (w == "aoe" || w == "multitarget")                               return Aoe;
+    if (w == "taunt" || w == "taunts")                                  return Taunt;
+    if (w == "resurrect" || w == "resurrection" || w == "rez" || w == "res") return Resurrect;
+    if (w == "dispel" || w == "decurse")                                return Dispel;
+    if (w == "cleanse" || w == "cure")                                  return Cleanse;
+    if (w == "pet" || w == "pets")                                      return Pet;
+    if (w == "autobuff" || w == "buff" || w == "buffs")                 return Buff;
+    if (w == "autopotion" || w == "potion" || w == "potions")           return Potion;
+    if (w == "autorecovery" || w == "recovery" || w == "rest")          return Recovery;
     return 0;
+}
+
+// Command names of the specification that have no effect yet. They are refused with this reason instead of being registered as a
+// switch that does nothing; each one moves to ParseFeature when its phase gives it an effect.
+inline char const* NotYet(std::string_view w)
+{
+    if (w == "targeting" || w == "facing" || w == "autodefense" || w == "interrupt" || w == "cooldowns")
+        return "comes with the CombatBot phase";
+    if (w == "aggro" || w == "defensive" || w == "aoeaggro" || w == "threat" || w == "healself" || w == "healgroup" ||
+        w == "healraid" || w == "manamanagement" || w == "singletarget" || w == "dotmanagement")
+        return "comes with the tank / healer / DPS phase";
+    if (w == "avoidance")
+        return "comes with the avoidance phase";
+    return nullptr;
 }
 
 // Only bits of features that exist.
 constexpr Mask Sanitize(Mask m) { return m & kAll; }
 
-// "combat=on heal=off ..." for the status line and the add-on.
-inline std::string Describe(Mask mask)
+// "move=on autoattack=on ..." for the status line and the add-on; with a group only that group's features.
+inline std::string Describe(Mask mask, FeatureGroup const* only = nullptr)
 {
     std::string out;
     for (FeatureName const& f : kFeatures)
     {
+        if (only && f.group != *only) continue;
         if (!out.empty()) out += ' ';
         out += f.name;
         out += (mask & f.bit) ? "=on" : "=off";
@@ -90,14 +146,45 @@ inline std::string Describe(Mask mask)
     return out;
 }
 
-// The features a mask turns off that the player may want to know about: a feature that is on but can do nothing without another.
-// Pull without Combat: starting a fight is an attack, which Combat off forbids, so the bot pulls nothing.
+// Features that are on but can do nothing because another is off. Each of these is an attack, which Combat off forbids.
 inline std::vector<std::string> Warnings(Mask mask)
 {
     std::vector<std::string> w;
-    if ((mask & Pull) && !(mask & Combat))
-        w.emplace_back("pull is on but combat is off: the bot starts no fight");
+    if (!(mask & Combat))
+        for (Feature f : { Pull, Engage, AutoAttack, Aoe, Taunt })
+            if (mask & f)
+                w.push_back(std::string(NameOf(f)) + " is on but combat is off: it does nothing");
     return w;
+}
+
+// ---- Roles ----
+// AUTO keeps the role the talents give (Classic::EffectiveSpecId); the others pin it as the owner's `setrole` does for a bot.
+enum class SelfRole : uint8_t { Auto = 0, Tank, Healer, Dps };
+
+inline char const* RoleName(SelfRole r)
+{
+    switch (r)
+    {
+        case SelfRole::Tank:   return "tank";
+        case SelfRole::Healer: return "healer";
+        case SelfRole::Dps:    return "dps";
+        default:               return "auto";
+    }
+}
+
+// The roles a Classic class can play (the classic rotations registered in Combat/Apl/Apl_Classic_*.cpp). Class ids as in
+// SharedDefines.h: 1 warrior, 2 paladin, 3 hunter, 4 rogue, 5 priest, 7 shaman, 8 mage, 9 warlock, 11 druid.
+inline bool ClassCanRole(uint8_t cls, SelfRole r)
+{
+    bool const classic = cls == 1 || cls == 2 || cls == 3 || cls == 4 || cls == 5 || cls == 7 || cls == 8 || cls == 9 || cls == 11;
+    switch (r)
+    {
+        case SelfRole::Auto:
+        case SelfRole::Dps:    return classic;
+        case SelfRole::Tank:   return cls == 1 || cls == 2 || cls == 11;
+        case SelfRole::Healer: return cls == 2 || cls == 5 || cls == 7 || cls == 11;
+    }
+    return false;
 }
 
 // ---- The player's choice per character, kept across `off` / `on` (and relogs) until the server restarts ----
@@ -109,71 +196,128 @@ public:
     Mask Get(BotId id) const
     {
         std::lock_guard lk(mtx_);
-        auto it = masks_.find(id);
-        return it == masks_.end() ? kAll : it->second;
+        auto it = entries_.find(id);
+        return it == entries_.end() ? kAll : it->second.mask;
     }
     void Set(BotId id, Mask mask)
     {
-        mask = Sanitize(mask);
         std::lock_guard lk(mtx_);
-        if (mask == kAll) masks_.erase(id);
-        else masks_[id] = mask;
+        entries_[id].mask = Sanitize(mask);
+        Tidy(id);
     }
+    SelfRole GetRole(BotId id) const
+    {
+        std::lock_guard lk(mtx_);
+        auto it = entries_.find(id);
+        return it == entries_.end() ? SelfRole::Auto : it->second.role;
+    }
+    void SetRole(BotId id, SelfRole r)
+    {
+        std::lock_guard lk(mtx_);
+        entries_[id].role = r;
+        Tidy(id);
+    }
+    // Every feature on; the role stays (it is not a feature).
     void Reset(BotId id)
     {
         std::lock_guard lk(mtx_);
-        masks_.erase(id);
+        auto it = entries_.find(id);
+        if (it == entries_.end()) return;
+        it->second.mask = kAll;
+        Tidy(id);
     }
 
 private:
+    struct Entry { Mask mask = kAll; SelfRole role = SelfRole::Auto; };
+    void Tidy(BotId id)   // the default needs no entry
+    {
+        auto it = entries_.find(id);
+        if (it != entries_.end() && it->second.mask == kAll && it->second.role == SelfRole::Auto)
+            entries_.erase(it);
+    }
     mutable std::mutex mtx_;
-    std::unordered_map<BotId, Mask> masks_;
+    std::unordered_map<BotId, Entry> entries_;
 };
 
-// ---- What a cast needs (BotIntentEmitter::self_spell_need fills the facts from SpellInfo and the snapshot) ----
+// ---- Gates ----
+
+// How an attack on a target stands to the fight (BotIntentEmitter::fight_start reads it from the snapshot).
+enum class FightStart : uint8_t
+{
+    AttacksMe,   // the target attacks the bot (its victim is the bot, or it is one of the bot's attackers): defending itself
+    Ongoing,     // the target fights, but not the bot (the group's or someone else's fight): engaging
+    New,         // neither the bot nor the target is in combat: pulling
+};
+
+inline Mask FightNeed(FightStart f)
+{
+    return f == FightStart::New ? Mask(Pull) : f == FightStart::Ongoing ? Mask(Engage) : Mask(0);
+}
+
+// What BotIntentEmitter::self_spell_need reads from SpellInfo and the snapshot.
 struct SpellFacts
 {
-    bool known        = false;   // the spell exists (no SpellInfo: nothing is gated)
-    bool positive     = false;   // SpellInfo::IsPositive
-    bool heals        = false;   // a heal effect or a periodic heal aura
-    bool on_self      = false;   // aimed at the bot itself or its own pet
-    bool has_target   = false;   // a unit target is named
-    bool pet_cast     = false;   // the pet casts it
-    bool starts_fight = false;   // neither the bot nor the target is in combat yet (BotIntentEmitter::starts_fight)
+    bool known       = false;   // the spell exists (no SpellInfo: nothing is gated)
+    bool positive    = false;   // SpellInfo::IsPositive
+    bool heals       = false;   // a heal effect or a periodic heal aura
+    bool resurrects  = false;   // a resurrection effect (not the pet's)
+    bool dispels     = false;   // removes magic or a curse (directly or by a periodic triggered spell)
+    bool cleanses    = false;   // removes a poison or a disease
+    bool summons_pet = false;   // calls, summons or revives the pet
+    bool taunts      = false;   // forces the target to attack the caster (effect Attack Me or a taunt aura)
+    bool auto_repeat = false;   // Auto Shot, Shoot
+    bool on_self     = false;   // aimed at the bot itself
+    bool on_pet      = false;   // aimed at its own pet
+    bool has_target  = false;   // a unit target is named
+    bool pet_cast    = false;   // the pet casts it
+    FightStart fight = FightStart::AttacksMe;   // harmful spells: how the target stands to the fight
 };
 
-// Combat for a harmful spell (plus Pull when it would start a fight), Heal for a heal on anyone or a friendly spell on another
-// unit, nothing for a friendly spell on the bot itself or its pet (forms, stances, self buffs) or an unknown spell.
+// The features a cast needs.
+//   friendly: the pet's own spell -> Pet; resurrection -> Resurrect; on its own pet or calling it -> Pet; a heal -> Heal; magic /
+//             curse removal -> Dispel (a spell that removes both kinds, as Cleanse, counts as Dispel); poison / disease removal ->
+//             Cleanse; anything else on another unit -> Buff; on itself (forms, stances, self buffs) -> nothing.
+//   harmful:  Combat, plus Pull / Engage by the fight, AutoAttack for Auto Shot and Shoot, Taunt for taunts, Pet for the pet's own
+//             spells; on itself or its pet (Life Tap, Bloodrage, Dark Pact) -> nothing.
 inline Mask SpellNeed(SpellFacts const& f)
 {
     if (!f.known)
         return 0;
     if (f.positive)
     {
-        if (f.heals)
-            return Heal;
-        // A buff, dispel or resurrection on someone else is support too; one on the bot or its pet is part of its own play.
-        return f.has_target && !f.on_self && !f.pet_cast ? Mask(Heal) : Mask(0);
+        if (f.pet_cast)                  return Pet;
+        if (f.resurrects)                return Resurrect;
+        if (f.on_pet || f.summons_pet)   return Pet;
+        if (f.heals)                     return Heal;
+        if (f.dispels)                   return Dispel;
+        if (f.cleanses)                  return Cleanse;
+        return f.has_target && !f.on_self ? Mask(Buff) : Mask(0);
     }
-    if (f.on_self)
-        return 0;   // Life Tap, Dark Pact, Bloodrage: a harmful spell on itself or its own pet hurts no mob
-    return Mask(Combat | (f.starts_fight ? Pull : 0));
+    if (f.on_self || f.on_pet)
+        return 0;
+    Mask need = Combat | FightNeed(f.fight);
+    if (f.auto_repeat) need |= AutoAttack;
+    if (f.taunts)      need |= Taunt;
+    if (f.pet_cast)    need |= Pet;
+    return need;
 }
 
 // The intent families BotIntentEmitter::self_denied sorts every intent kind into.
-enum class IntentKind : uint8_t { Other, Move, Travel, Npc, Loot, Attack, Spell };
+enum class IntentKind : uint8_t { Other, Move, Travel, Npc, Loot, Attack, PetAttack, PetManage, Spell };
 
-// What an intent of that family needs; attacks and spells add Pull when they start a fight, spells come from SpellNeed.
-inline Mask IntentNeed(IntentKind k, bool starts_fight)
+// What an intent of that family needs; attacks add Pull / Engage by the fight, spells come from SpellNeed.
+inline Mask IntentNeed(IntentKind k, FightStart fight)
 {
     switch (k)
     {
-        case IntentKind::Move:   return Move;
-        case IntentKind::Travel: return Mask(Move | Npc);   // flight master: walks there and talks to him
-        case IntentKind::Npc:    return Npc;
-        case IntentKind::Loot:   return Loot;
-        case IntentKind::Attack: return Mask(Combat | (starts_fight ? Pull : 0));
-        default:                 return 0;
+        case IntentKind::Move:      return Move;
+        case IntentKind::Travel:    return Mask(Move | Npc);   // flight master: walks there and talks to him
+        case IntentKind::Npc:       return Npc;
+        case IntentKind::Loot:      return Loot;
+        case IntentKind::Attack:    return Mask(Combat | AutoAttack | FightNeed(fight));
+        case IntentKind::PetAttack: return Mask(Combat | Pet | FightNeed(fight));
+        case IntentKind::PetManage: return Pet;
+        default:                    return 0;
     }
 }
 
@@ -181,17 +325,20 @@ inline Mask IntentNeed(IntentKind k, bool starts_fight)
 constexpr bool Allows(Mask have, Mask need) { return (have & need) == need; }
 
 // ---- The `.playerbot self` command words (pure parse; the handler in cs_playerbot_v2.cpp carries it out) ----
-enum class Verb : uint8_t { Status, On, Off, Help, Reset, Set, Only, Invalid };
+enum class Verb : uint8_t { Status, On, Off, Help, Reset, Set, Only, Role, Invalid };
 
 struct Command
 {
     Verb        verb = Verb::Invalid;
-    Mask        on   = 0;          // Set: features to turn on; On/Only: the features named (0 = none named)
-    Mask        off  = 0;          // Set: features to turn off
-    std::string error;             // Invalid: what is wrong, for the reply
+    Mask        on   = 0;              // Set: features to turn on; On/Only: the features named (0 = none named)
+    Mask        off  = 0;              // Set: features to turn off
+    bool        has_group = false;     // Status: only this group
+    FeatureGroup group = FeatureGroup::General;
+    SelfRole    role = SelfRole::Auto; // Role
+    std::string error;                 // Invalid: what is wrong, for the reply
 };
 
-// Lower-case words, split at space, comma and tab.
+// Lower-case words, split at space, comma and tab; "single target" is one word (the specification writes it with a blank).
 inline std::vector<std::string> SplitWords(std::string_view arg)
 {
     std::vector<std::string> words;
@@ -207,27 +354,40 @@ inline std::vector<std::string> SplitWords(std::string_view arg)
             w += (c >= 'A' && c <= 'Z') ? char(c + 32) : c;
     }
     if (!w.empty()) words.push_back(std::move(w));
+    for (size_t i = 0; i + 1 < words.size(); ++i)
+        if (words[i] == "single" && words[i + 1] == "target")
+        {
+            words[i] = "singletarget";
+            words.erase(words.begin() + std::ptrdiff_t(i + 1));
+        }
     return words;
 }
 
 // Forms understood:
-//   (empty) | status            help                reset
+//   (empty) | status [general|combat|tank|healer|dps]      help      reset
 //   on [<feature> ...]          off
 //   set <feature> on|off [<feature> on|off ...]
 //   only <feature> [<feature> ...]
 //   <feature> on|off [<feature> on|off ...]    (the short form of set: `.playerbot self loot off`)
+//   role auto|tank|healer|dps
 inline Command Parse(std::string_view arg)
 {
     std::vector<std::string> const words = SplitWords(arg);
     Command c;
     auto const fail = [&c](std::string msg) { c.verb = Verb::Invalid; c.error = std::move(msg); return c; };
+    auto const unknown = [](std::string const& w)
+    {
+        if (char const* why = NotYet(w))
+            return "'" + w + "' is not available yet (" + why + ")";
+        return "unknown feature '" + w + "'";
+    };
     auto const features_from = [&](size_t from, Mask& out) -> bool
     {
         out = 0;
         for (size_t i = from; i < words.size(); ++i)
         {
             Mask const f = ParseFeature(words[i]);
-            if (!f) { c.error = "unknown feature '" + words[i] + "'"; return false; }
+            if (!f) { c.error = unknown(words[i]); return false; }
             out |= f;
         }
         return true;
@@ -235,12 +395,15 @@ inline Command Parse(std::string_view arg)
     auto const pairs_from = [&](size_t from) -> bool
     {
         if (words.size() <= from || (words.size() - from) % 2 != 0)
-        { c.error = "expected <feature> on|off"; return false; }
+        {
+            c.error = words.size() > from && NotYet(words[from]) ? unknown(words[from]) : std::string("expected <feature> on|off");
+            return false;
+        }
         for (size_t i = from; i + 1 < words.size(); i += 2)
         {
             Mask const f = ParseFeature(words[i]);
             std::string const& v = words[i + 1];
-            if (!f) { c.error = "unknown feature '" + words[i] + "'"; return false; }
+            if (!f) { c.error = unknown(words[i]); return false; }
             if (v == "on")       { c.on |= f; c.off &= ~f; }
             else if (v == "off") { c.off |= f; c.on &= ~f; }
             else { c.error = "'" + v + "' is not on or off"; return false; }
@@ -248,11 +411,42 @@ inline Command Parse(std::string_view arg)
         return true;
     };
 
-    if (words.empty() || (words[0] == "status" && words.size() == 1)) { c.verb = Verb::Status; return c; }
+    if (words.empty()) { c.verb = Verb::Status; return c; }
     std::string const& w0 = words[0];
+    if (w0 == "status")
+    {
+        if (words.size() == 1) { c.verb = Verb::Status; return c; }
+        if (words.size() > 2) return fail("expected status [general|combat|tank|healer|dps]");
+        std::string const& g = words[1];
+        c.has_group = true;
+        if (g == "general")      c.group = FeatureGroup::General;
+        else if (g == "combat")  c.group = FeatureGroup::Combat;
+        else if (g == "tank")    c.group = FeatureGroup::Tank;
+        else if (g == "healer")  c.group = FeatureGroup::Healer;
+        else if (g == "dps")     c.group = FeatureGroup::Dps;
+        else if (g == "raid")    return fail("'status raid' is not available yet (comes with the RaidBot phase)");
+        else                     return fail("unknown status group '" + g + "'");
+        c.verb = Verb::Status;
+        return c;
+    }
     if (w0 == "help" && words.size() == 1)  { c.verb = Verb::Help;  return c; }
     if (w0 == "reset" && words.size() == 1) { c.verb = Verb::Reset; return c; }
     if (w0 == "off" && words.size() == 1)   { c.verb = Verb::Off;   return c; }
+    if (w0 == "role")
+    {
+        if (words.size() != 2) return fail("expected role auto|tank|healer|dps");
+        std::string const& r = words[1];
+        if (r == "auto")                         c.role = SelfRole::Auto;
+        else if (r == "tank")                    c.role = SelfRole::Tank;
+        else if (r == "healer" || r == "heal")   c.role = SelfRole::Healer;
+        else if (r == "dps" || r == "damage")    c.role = SelfRole::Dps;
+        else if (r == "hybrid")                  return fail("'role hybrid' is not available: no Classic rotation mixes roles");
+        else                                     return fail("unknown role '" + r + "'");
+        c.verb = Verb::Role;
+        return c;
+    }
+    if (w0 == "mode" || w0 == "profile" || w0 == "preset")
+        return fail("'" + w0 + "' is not available yet (comes with its phase)");
     if (w0 == "on")
     {
         if (!features_from(1, c.on)) return fail(c.error);
@@ -272,7 +466,7 @@ inline Command Parse(std::string_view arg)
         c.verb = Verb::Set;
         return c;
     }
-    if (ParseFeature(w0))
+    if (ParseFeature(w0) || NotYet(w0))
     {
         if (!pairs_from(0)) return fail(c.error);
         c.verb = Verb::Set;
@@ -319,9 +513,26 @@ inline Mask IdleRuleSelfFeatures(std::string_view name)
     // Looting and skinning.
     if (starts("idle:loot_") || starts("idle:skin_corpse"))
         need |= Loot;
-    // Healing, buffing and resurrecting others out of combat.
-    if (starts("idle:kind_heal") || starts("idle:kind_buff") || starts("idle:kind_rez"))
+    // Healing out of combat.
+    if (starts("idle:kind_heal") || starts("idle:ooc_heal") || starts("idle:dungeon_ooc_heal"))
         need |= Heal;
+    // Buffs out of combat (own and on others). Stances, forms, auras and weapon coatings are part of the rotation and stay.
+    if (starts("idle:kind_buff") || starts("idle:always_buff") || starts("idle:self_buff") || starts("idle:bg_self_buff") ||
+        starts("idle:classic_blessings") || starts("idle:classic_raid_buffs") || starts("idle:classic_fear_ward"))
+        need |= Buff;
+    // Resurrecting the dead.
+    if (starts("idle:kind_rez") || starts("idle:ooc_rez") || starts("idle:dungeon_ooc_rez"))
+        need |= Resurrect;
+    // Eating, drinking and bandaging after a fight.
+    if (starts("idle:ooc_eat_food") || starts("idle:ooc_bandage") || starts("idle:cannibalize") || starts("idle:bg_ooc_eat_drink") ||
+        starts("idle:dungeon_healer_drink"))
+        need |= Recovery;
+    // Potions in and out of combat (the combat survival item is gated in State_InCombat MaybeUseSurvivalItem).
+    if (starts("idle:ic_potion") || starts("idle:ooc_potion"))
+        need |= Potion;
+    // The pet: calling, healing, recalling, assisting, swapping and taming.
+    if (starts("idle:pet") || starts("idle:assist_pet") || starts("idle:bg_pet") || starts("idle:tame_beast"))
+        need |= Pet;
     // Seeking out a fight.
     if (starts("idle:grind_roam") || starts("idle:pursue_quest_pull_threat") || starts("idle:world_pvp_ambush") ||
         starts("idle:town_duel") || starts("idle:gate_duel") || starts("idle:gate_challenge") ||

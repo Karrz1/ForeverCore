@@ -22,6 +22,7 @@
 
 #include "../../src/modules/PlayerbotV2/Bot/SelfControl.h"
 #include "../../src/modules/PlayerbotV2/Session/SelfBotController.h"
+#include "../../src/modules/PlayerbotV2/Bot/ClassTables.h"
 
 #include <filesystem>
 #include <fstream>
@@ -83,7 +84,26 @@ TEST_CASE("SelfControl: the feature bits are fixed (the add-on sends them as a n
     CHECK(Mask(Move)   == 8u);
     CHECK(Mask(Npc)    == 16u);
     CHECK(Mask(Loot)   == 32u);
-    CHECK(kAll == 63u);
+    CHECK(Mask(AutoAttack) == 64u);
+    CHECK(Mask(Engage)     == 128u);
+    CHECK(Mask(Aoe)        == 256u);
+    CHECK(Mask(Taunt)      == 512u);
+    CHECK(Mask(Resurrect)  == 1024u);
+    CHECK(Mask(Dispel)     == 2048u);
+    CHECK(Mask(Cleanse)    == 4096u);
+    CHECK(Mask(Pet)        == 8192u);
+    CHECK(Mask(Buff)       == 16384u);
+    CHECK(Mask(Potion)     == 32768u);
+    CHECK(Mask(Recovery)   == 65536u);
+    CHECK(kAll == 131071u);
+    // Every bit of kAll has its row in the name table, once.
+    Mask seen = 0;
+    for (FeatureName const& n : kFeatures)
+    {
+        CHECK((seen & n.bit) == 0u);
+        seen |= n.bit;
+    }
+    CHECK(seen == kAll);
 }
 
 TEST_CASE("SelfControl: each feature switches on and off alone", "[SelfControl]")
@@ -119,6 +139,14 @@ TEST_CASE("SelfControl: movement off keeps combat, heal off keeps combat, loot o
     Mask const no_combat = Apply(Parse("combat off"), kAll);
     CHECK(Allows(no_combat, Heal));
     CHECK(Allows(no_combat, Move));
+
+    // Auto buff off keeps the potions and the heals; potions off keep the buffs.
+    Mask const no_buff = Apply(Parse("autobuff off"), kAll);
+    CHECK(no_buff == (kAll & ~Mask(Buff)));
+    CHECK(Allows(no_buff, Potion | Heal | Resurrect));
+    CHECK(Apply(Parse("autopotion off"), kAll) == (kAll & ~Mask(Potion)));
+    // Heal off keeps resurrection, dispels and buffs: each is its own switch now.
+    CHECK(Allows(no_heal, Resurrect | Dispel | Cleanse | Buff));
 }
 
 TEST_CASE("SelfControl: combinations of features", "[SelfControl]")
@@ -146,6 +174,15 @@ TEST_CASE("SelfControl: the per-character choice is kept, others are untouched",
     p.Set(900002, Move);
     p.Reset(900002);
     CHECK(p.Get(900002) == kAll);
+    // The role is kept apart from the features; reset leaves it.
+    p.SetRole(900002, SelfRole::Healer);
+    p.Set(900002, Heal);
+    p.Reset(900002);
+    CHECK(p.Get(900002) == kAll);
+    CHECK(p.GetRole(900002) == SelfRole::Healer);
+    p.SetRole(900002, SelfRole::Auto);
+    CHECK(p.GetRole(900002) == SelfRole::Auto);
+    CHECK(p.GetRole(900099) == SelfRole::Auto);
 }
 
 TEST_CASE("SelfControl: names, aliases and the status text", "[SelfControl]")
@@ -158,8 +195,95 @@ TEST_CASE("SelfControl: names, aliases and the status text", "[SelfControl]")
     CHECK(ParseFeature("") == 0u);
     for (FeatureName const& f : kFeatures)
         CHECK(ParseFeature(f.name) == Mask(f.bit));
-    CHECK(Describe(kAll) == "combat=on heal=on pull=on move=on npc=on loot=on");
-    CHECK(Describe(Combat) == "combat=on heal=off pull=off move=off npc=off loot=off");
+    // The command names of the specification (section 15) that have an effect.
+    CHECK(ParseFeature("movement") == Mask(Move));
+    CHECK(ParseFeature("autobuff") == Mask(Buff));
+    CHECK(ParseFeature("autoattack") == Mask(AutoAttack));
+    CHECK(ParseFeature("autopotion") == Mask(Potion));
+    CHECK(ParseFeature("autoloot") == Mask(Loot));
+    CHECK(ParseFeature("autorecovery") == Mask(Recovery));
+    CHECK(ParseFeature("rotation") == Mask(Combat));
+    CHECK(ParseFeature("engage") == Mask(Engage));
+    CHECK(ParseFeature("aoe") == Mask(Aoe));
+    CHECK(ParseFeature("taunt") == Mask(Taunt));
+    CHECK(ParseFeature("resurrect") == Mask(Resurrect));
+    CHECK(ParseFeature("cleanse") == Mask(Cleanse));
+    CHECK(ParseFeature("dispel") == Mask(Dispel));
+    CHECK(ParseFeature("pet") == Mask(Pet));
+    CHECK(ParseFeature("buff") == Mask(Buff));   // no longer part of heal
+    CHECK(Describe(kAll) == "move=on autoattack=on autobuff=on autopotion=on autorecovery=on loot=on npc=on combat=on pull=on "
+                            "engage=on aoe=on taunt=on heal=on resurrect=on dispel=on cleanse=on pet=on");
+    FeatureGroup const healer = FeatureGroup::Healer;
+    CHECK(Describe(Heal | Dispel, &healer) == "heal=on resurrect=off dispel=on cleanse=off");
+    FeatureGroup const tank = FeatureGroup::Tank;
+    CHECK(Describe(0u, &tank) == "taunt=off");
+}
+
+TEST_CASE("SelfControl: names of the specification without an effect yet are refused, not faked", "[SelfControl]")
+{
+    for (char const* w : { "targeting", "facing", "autodefense", "interrupt", "cooldowns", "threat", "avoidance", "aggro",
+                           "defensive", "aoeaggro", "healself", "healgroup", "healraid", "manamanagement", "dotmanagement" })
+    {
+        INFO(w);
+        CHECK(ParseFeature(w) == 0u);
+        CHECK(NotYet(w) != nullptr);
+        Command const c = Parse(std::string(w) + " on");
+        CHECK(c.verb == Verb::Invalid);
+        CHECK(c.error.find("not available yet") != std::string::npos);
+    }
+    // "single target" is written with a blank in the specification.
+    Command const st = Parse("single target on");
+    CHECK(st.verb == Verb::Invalid);
+    CHECK(st.error.find("'singletarget' is not available yet") != std::string::npos);
+    CHECK(Parse("mode combat").verb == Verb::Invalid);
+    CHECK(Parse("profile list").verb == Verb::Invalid);
+    CHECK(Parse("preset solo").verb == Verb::Invalid);
+    CHECK(Parse("status raid").error.find("not available yet") != std::string::npos);
+    CHECK(Parse("role hybrid").verb == Verb::Invalid);
+    for (FeatureName const& f : kFeatures)
+        CHECK(NotYet(f.name) == nullptr);   // a feature that exists is never also listed as missing
+}
+
+TEST_CASE("SelfControl: roles", "[SelfControl]")
+{
+    CHECK(Parse("role tank").verb == Verb::Role);
+    CHECK(Parse("role tank").role == SelfRole::Tank);
+    CHECK(Parse("role healer").role == SelfRole::Healer);
+    CHECK(Parse("role heal").role == SelfRole::Healer);
+    CHECK(Parse("role dps").role == SelfRole::Dps);
+    CHECK(Parse("role auto").role == SelfRole::Auto);
+    CHECK(Parse("role").verb == Verb::Invalid);
+    CHECK(Parse("role wizard").verb == Verb::Invalid);
+    CHECK(std::string(RoleName(SelfRole::Auto)) == "auto");
+
+    // The specification's role table (section 7.3) for the nine Classic classes.
+    uint8_t const warrior = 1, paladin = 2, hunter = 3, rogue = 4, priest = 5, shaman = 7, mage = 8, warlock = 9, druid = 11;
+    CHECK(ClassCanRole(warrior, SelfRole::Tank));
+    CHECK_FALSE(ClassCanRole(warrior, SelfRole::Healer));
+    CHECK(ClassCanRole(paladin, SelfRole::Tank));
+    CHECK(ClassCanRole(paladin, SelfRole::Healer));
+    for (uint8_t c : { hunter, rogue, mage, warlock })
+    {
+        CHECK_FALSE(ClassCanRole(c, SelfRole::Tank));
+        CHECK_FALSE(ClassCanRole(c, SelfRole::Healer));
+    }
+    for (uint8_t c : { priest, shaman })
+    {
+        CHECK_FALSE(ClassCanRole(c, SelfRole::Tank));
+        CHECK(ClassCanRole(c, SelfRole::Healer));
+    }
+    CHECK(ClassCanRole(druid, SelfRole::Tank));
+    CHECK(ClassCanRole(druid, SelfRole::Healer));
+    for (uint8_t c : { warrior, paladin, hunter, rogue, priest, shaman, mage, warlock, druid })
+    {
+        CHECK(ClassCanRole(c, SelfRole::Dps));
+        CHECK(ClassCanRole(c, SelfRole::Auto));
+        // The pure table agrees with the spec tables the controller pins the rotation by (Bot/ClassTables.cpp).
+        INFO(int(c));
+        CHECK(ClassCanRole(c, SelfRole::Tank) == (Playerbot::TankSpecForClass(c) != 0));
+        CHECK(ClassCanRole(c, SelfRole::Healer) == (Playerbot::HealerSpecForClass(c) != 0));
+    }
+    CHECK_FALSE(ClassCanRole(6, SelfRole::Dps));   // death knight: not a Classic class
 }
 
 TEST_CASE("SelfControl: a pull without combat is reported", "[SelfControl]")
@@ -167,6 +291,7 @@ TEST_CASE("SelfControl: a pull without combat is reported", "[SelfControl]")
     CHECK(Warnings(kAll).empty());
     CHECK(Warnings(Mask(Pull | Heal)).size() == 1);
     CHECK(Warnings(Mask(Heal)).empty());
+    CHECK(Warnings(kAll & ~Mask(Combat)).size() == 5);   // pull, engage, autoattack, aoe, taunt
 }
 
 // ---- Command words ----
@@ -187,12 +312,20 @@ TEST_CASE("SelfControl: command words", "[SelfControl]")
     CHECK(Parse("set loot off").off == Mask(Loot));
     CHECK(Parse("loot off").verb == Verb::Set);               // short form
     CHECK(Parse("  Movement   ON ").on == Mask(Move));
+    CHECK(Parse("status healer").verb == Verb::Status);
+    CHECK(Parse("status healer").has_group);
+    CHECK(Parse("status healer").group == FeatureGroup::Healer);
+    CHECK(Parse("status general").group == FeatureGroup::General);
+    CHECK(Parse("status combat").group == FeatureGroup::Combat);
+    CHECK(Parse("status tank").group == FeatureGroup::Tank);
+    CHECK(Parse("status dps").group == FeatureGroup::Dps);
+    CHECK_FALSE(Parse("status").has_group);
 }
 
 TEST_CASE("SelfControl: bad command words are refused with a reason", "[SelfControl]")
 {
     for (char const* bad : { "dance", "set", "set loot", "set loot maybe", "set flying on", "only", "only flying",
-                             "on flying", "off now", "loot", "help me", "reset all", "status combat" })
+                             "on flying", "off now", "loot", "help me", "reset all", "status combat now", "status nonsense" })
     {
         Command const c = Parse(bad);
         INFO(bad);
@@ -211,6 +344,8 @@ TEST_CASE("SelfControl: what a command leaves", "[SelfControl]")
     CHECK(Apply(Parse("reset"), some) == kAll);
     CHECK(Apply(Parse("set all off"), kAll) == 0u);
     CHECK(Apply(Parse("set all on"), 0u) == kAll);
+    CHECK(Apply(Parse("role tank"), some) == some);    // a role is not a feature
+    CHECK(Apply(Parse("status tank"), some) == some);
 }
 
 // ---- Gates ----
@@ -220,48 +355,83 @@ TEST_CASE("SelfControl: what a cast needs", "[SelfControl]")
     SpellFacts f;
     CHECK(SpellNeed(f) == 0u);   // unknown spell: not gated
 
-    f.known = true;
-    f.positive = true;
-    f.heals = true;
-    f.has_target = true;
-    CHECK(SpellNeed(f) == Mask(Heal));          // a heal on anyone
-    f.on_self = true;
-    CHECK(SpellNeed(f) == Mask(Heal));          // also on itself
-
-    SpellFacts buff;
-    buff.known = buff.positive = buff.has_target = true;
-    CHECK(SpellNeed(buff) == Mask(Heal));       // a buff on another
-    buff.on_self = true;
-    CHECK(SpellNeed(buff) == 0u);               // a form, stance or self buff is the bot's own play
+    auto friendly = [](auto set)
+    {
+        SpellFacts x;
+        x.known = x.positive = x.has_target = true;
+        set(x);
+        return SpellNeed(x);
+    };
+    CHECK(friendly([](SpellFacts& x) { x.heals = true; }) == Mask(Heal));                          // a heal on another
+    CHECK(friendly([](SpellFacts& x) { x.heals = true; x.on_self = true; }) == Mask(Heal));        // and on itself
+    CHECK(friendly([](SpellFacts& x) { x.heals = true; x.on_pet = true; }) == Mask(Pet));          // Mend Pet
+    CHECK(friendly([](SpellFacts& x) { x.resurrects = true; }) == Mask(Resurrect));
+    CHECK(friendly([](SpellFacts& x) { x.dispels = true; }) == Mask(Dispel));
+    CHECK(friendly([](SpellFacts& x) { x.cleanses = true; }) == Mask(Cleanse));
+    CHECK(friendly([](SpellFacts& x) { x.dispels = x.cleanses = true; }) == Mask(Dispel));         // Cleanse (all kinds)
+    CHECK(friendly([](SpellFacts&) {}) == Mask(Buff));                                             // a buff on another
+    CHECK(friendly([](SpellFacts& x) { x.on_self = true; }) == 0u);                                // form, stance, self buff
+    CHECK(friendly([](SpellFacts& x) { x.pet_cast = true; }) == Mask(Pet));                        // the pet's own buff
+    SpellFacts call;
+    call.known = call.positive = call.summons_pet = true;
+    CHECK(SpellNeed(call) == Mask(Pet));                                                           // Call Pet, Summon Imp, Revive Pet
     SpellFacts nobody;
     nobody.known = nobody.positive = true;
-    CHECK(SpellNeed(nobody) == 0u);             // no target: on itself
+    CHECK(SpellNeed(nobody) == 0u);                                                                // no target: on itself
 
-    SpellFacts harm;
-    harm.known = harm.has_target = true;
-    CHECK(SpellNeed(harm) == Mask(Combat));
-    harm.starts_fight = true;
-    CHECK(SpellNeed(harm) == Mask(Combat | Pull));
-    harm.on_self = true;
-    CHECK(SpellNeed(harm) == 0u);               // Life Tap, Bloodrage
+    auto harmful = [](auto set)
+    {
+        SpellFacts x;
+        x.known = x.has_target = true;
+        set(x);
+        return SpellNeed(x);
+    };
+    CHECK(harmful([](SpellFacts&) {}) == Mask(Combat));                                                    // defending itself
+    CHECK(harmful([](SpellFacts& x) { x.fight = FightStart::New; }) == Mask(Combat | Pull));
+    CHECK(harmful([](SpellFacts& x) { x.fight = FightStart::Ongoing; }) == Mask(Combat | Engage));
+    CHECK(harmful([](SpellFacts& x) { x.auto_repeat = true; }) == Mask(Combat | AutoAttack));               // Auto Shot, Shoot
+    CHECK(harmful([](SpellFacts& x) { x.taunts = true; }) == Mask(Combat | Taunt));
+    CHECK(harmful([](SpellFacts& x) { x.pet_cast = true; x.fight = FightStart::Ongoing; }) == Mask(Combat | Pet | Engage));
+    CHECK(harmful([](SpellFacts& x) { x.on_self = true; }) == 0u);                                         // Life Tap, Bloodrage
+    CHECK(harmful([](SpellFacts& x) { x.on_pet = true; }) == 0u);                                          // Dark Pact
+
+    // Taunt off lets the rest of a tank's rotation go on.
+    Mask const no_taunt = kAll & ~Mask(Taunt);
+    CHECK_FALSE(Allows(no_taunt, harmful([](SpellFacts& x) { x.taunts = true; })));
+    CHECK(Allows(no_taunt, harmful([](SpellFacts&) {})));
 }
 
 TEST_CASE("SelfControl: what an intent needs", "[SelfControl]")
 {
-    CHECK(IntentNeed(IntentKind::Move, false) == Mask(Move));
-    CHECK(IntentNeed(IntentKind::Travel, false) == Mask(Move | Npc));
-    CHECK(IntentNeed(IntentKind::Npc, false) == Mask(Npc));
-    CHECK(IntentNeed(IntentKind::Loot, false) == Mask(Loot));
-    CHECK(IntentNeed(IntentKind::Attack, false) == Mask(Combat));
-    CHECK(IntentNeed(IntentKind::Attack, true) == Mask(Combat | Pull));
-    CHECK(IntentNeed(IntentKind::Other, true) == 0u);
+    FightStart const me = FightStart::AttacksMe, ongoing = FightStart::Ongoing, fresh = FightStart::New;
+    CHECK(IntentNeed(IntentKind::Move, me) == Mask(Move));
+    CHECK(IntentNeed(IntentKind::Travel, me) == Mask(Move | Npc));
+    CHECK(IntentNeed(IntentKind::Npc, me) == Mask(Npc));
+    CHECK(IntentNeed(IntentKind::Loot, me) == Mask(Loot));
+    CHECK(IntentNeed(IntentKind::Attack, me) == Mask(Combat | AutoAttack));
+    CHECK(IntentNeed(IntentKind::Attack, fresh) == Mask(Combat | AutoAttack | Pull));
+    CHECK(IntentNeed(IntentKind::Attack, ongoing) == Mask(Combat | AutoAttack | Engage));
+    CHECK(IntentNeed(IntentKind::PetAttack, ongoing) == Mask(Combat | Pet | Engage));
+    CHECK(IntentNeed(IntentKind::PetManage, me) == Mask(Pet));
+    CHECK(IntentNeed(IntentKind::Other, fresh) == 0u);
 
-    // Pull off: an attack on a mob that already fights goes on, a new pull does not.
+    // Pull off: a fight that goes on goes on, a new pull does not.
     Mask const no_pull = kAll & ~Mask(Pull);
-    CHECK(Allows(no_pull, IntentNeed(IntentKind::Attack, false)));
-    CHECK_FALSE(Allows(no_pull, IntentNeed(IntentKind::Attack, true)));
+    CHECK(Allows(no_pull, IntentNeed(IntentKind::Attack, me)));
+    CHECK(Allows(no_pull, IntentNeed(IntentKind::Attack, ongoing)));
+    CHECK_FALSE(Allows(no_pull, IntentNeed(IntentKind::Attack, fresh)));
+    // Engage and pull off: only what attacks the bot.
+    Mask const defend_only = kAll & ~Mask(Pull | Engage);
+    CHECK(Allows(defend_only, IntentNeed(IntentKind::Attack, me)));
+    CHECK_FALSE(Allows(defend_only, IntentNeed(IntentKind::Attack, ongoing)));
+    // Auto attack off: no swing, the spells go on.
+    Mask const no_swing = kAll & ~Mask(AutoAttack);
+    CHECK_FALSE(Allows(no_swing, IntentNeed(IntentKind::Attack, me)));
+    SpellFacts bolt;
+    bolt.known = bolt.has_target = true;
+    CHECK(Allows(no_swing, SpellNeed(bolt)));
     // Every other bot has everything.
-    CHECK(Allows(kAll, IntentNeed(IntentKind::Travel, false)));
+    CHECK(Allows(kAll, IntentNeed(IntentKind::Travel, me)));
 }
 
 TEST_CASE("SelfControl: idle rules and their features", "[SelfControl]")
@@ -269,12 +439,17 @@ TEST_CASE("SelfControl: idle rules and their features", "[SelfControl]")
     CHECK(IdleRuleSelfFeatures("idle:vendor_visit") == Mask(Npc | Move));
     CHECK(IdleRuleSelfFeatures("idle:loot_corpse") == Mask(Loot));
     CHECK(IdleRuleSelfFeatures("idle:kind_heal") == Mask(Heal));
+    CHECK(IdleRuleSelfFeatures("idle:kind_buff") == Mask(Buff));
+    CHECK(IdleRuleSelfFeatures("idle:kind_rez") == Mask(Resurrect));
+    CHECK(IdleRuleSelfFeatures("idle:ooc_eat_food") == Mask(Recovery));
+    CHECK(IdleRuleSelfFeatures("idle:ooc_potion") == Mask(Potion));
+    CHECK(IdleRuleSelfFeatures("idle:pet_heal") == Mask(Pet));
+    CHECK(IdleRuleSelfFeatures("idle:pet_swap_from_stable") == Mask(Pet | Npc));
     CHECK(IdleRuleSelfFeatures("idle:grind_roam") == Mask(Pull));
     CHECK(IdleRuleSelfFeatures("idle:wander") == Mask(Move));
     CHECK(IdleRuleSelfFeatures("idle:quest_kill") == Mask(Npc));
     CHECK(IdleRuleSelfFeatures("idle:travel_plan_walk") == Mask(Move));
     // Survival and rest run whatever the player switched off.
-    CHECK(IdleRuleSelfFeatures("idle:ooc_eat_food") == 0u);
     CHECK(IdleRuleSelfFeatures("idle:flee_hazard") == 0u);
     CHECK(IdleRuleSelfFeatures("idle:surface_to_breathe") == 0u);
 }
@@ -324,12 +499,14 @@ TEST_CASE("SelfControl: who holds the movement keys", "[SelfControl]")
 TEST_CASE("SelfControl: the status line shows the real state", "[SelfControl]")
 {
     SelfStatus st;
-    CHECK(StatusLine(st) == "attached=0 marked=0 keys=client features=63 combat=on heal=on pull=on move=on npc=on loot=on");
+    CHECK(StatusLine(st) == "attached=0 marked=0 keys=client role=auto features=131071 " + Describe(kAll));
     st.attached = true;
     st.marked = true;
     st.client_keys = false;
     st.features = Mask(Combat | Move);
-    CHECK(StatusLine(st) == "attached=1 marked=1 keys=server features=9 combat=on heal=off pull=off move=on npc=off loot=off");
+    st.role = SelfRole::Tank;
+    FeatureGroup const combat = FeatureGroup::Combat;
+    CHECK(StatusLine(st, &combat) == "attached=1 marked=1 keys=server role=tank features=9 combat=on pull=off engage=off aoe=off");
 }
 
 TEST_CASE("SelfControl: on and off share one controller", "[SelfControl]")

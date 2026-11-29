@@ -35,6 +35,7 @@ struct SelfStatus
     bool      marked      = false;   // in the bot table (session mark or a pool character)
     bool      attached    = false;   // the bot logic is registered and drives the character
     Mask      features    = kAll;    // the player's choice (Prefs), also while off
+    SelfRole  role        = SelfRole::Auto;   // the player's role choice (Prefs), also while off
     KeyPolicy keys        = KeyPolicy::KeepKeys;
     bool      client_keys = true;    // the client holds the movement keys right now
 };
@@ -48,9 +49,16 @@ OffResult Deactivate(Player* me);
 void      SetFeatures(Player* me, Mask mask);
 SelfStatus Query(Player const* me);
 
-// One line, key=value, the same for the chat reply and the add-on: "attached=1 marked=1 keys=client features=63 combat=on ...".
+// The role the rotation plays: Auto = what the talents give; the others pin it as the owner's `setrole` does for a bot (BotAI role
+// override and Classic spec override, both memory only; no database write for a player's own character). Refused for a role the
+// class cannot play (SelfControl::ClassCanRole). Kept for the next `on` while the self bot is off.
+enum class RoleResult : uint8_t { Set, NotForClass, NotReady };
+RoleResult SetRole(Player* me, SelfRole role);
+
+// One line, key=value, the same for the chat reply and the add-on:
+// "attached=1 marked=1 keys=client role=auto features=131071 move=on ...". With a group only that group's features.
 // Pure; tested.
-inline std::string StatusLine(SelfStatus const& st)
+inline std::string StatusLine(SelfStatus const& st, FeatureGroup const* only = nullptr)
 {
     std::string out = "attached=";
     out += st.attached ? '1' : '0';
@@ -58,7 +66,9 @@ inline std::string StatusLine(SelfStatus const& st)
     out += st.marked ? '1' : '0';
     out += " keys=";
     out += st.client_keys ? "client" : "server";
-    out += " features=" + std::to_string(unsigned(st.features)) + ' ' + Describe(st.features);
+    out += " role=";
+    out += RoleName(st.role);
+    out += " features=" + std::to_string(unsigned(st.features)) + ' ' + Describe(st.features, only);
     return out;
 }
 

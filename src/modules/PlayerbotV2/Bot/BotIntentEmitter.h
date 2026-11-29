@@ -484,11 +484,15 @@ public:
     void hold_casts_for_mana_item();
     void end_mana_break();
 
+    // A self bot's player has this feature on (SelfControl.h); every other bot has all. For the gates that sit at the rule rather
+    // than at an intent kind (the potion pickers in State_InCombat).
+    bool self_allows(SelfControl::Mask feature) const { return SelfControl::Allows(self_features_now(), feature); }
+
 private:
     bool push(Intent i);
 
     // ---- Self bot features (SelfControl.h) ----
-    // The features an intent needs, by its kind; casts and attacks by their spell and target (self_spell_need / starts_fight).
+    // The features an intent needs, by its kind; casts and attacks by their spell and target (self_spell_need / fight_start).
     template <class T>
     bool self_denied(T const& body) const
     {
@@ -502,9 +506,9 @@ private:
                       std::is_same_v<W, StopMovementIntent> || std::is_same_v<W, JumpIntent> || std::is_same_v<W, MountIntent> ||
                       std::is_same_v<W, DismountIntent> || std::is_same_v<W, HearthIntent> || std::is_same_v<W, FollowIntent> ||
                       std::is_same_v<W, UnstuckIntent> || std::is_same_v<W, EnterVehicleIntent> || std::is_same_v<W, ExitVehicleIntent>)
-            need = SelfControl::IntentNeed(IntentKind::Move, false);
+            need = SelfControl::IntentNeed(IntentKind::Move, SelfControl::FightStart::AttacksMe);
         else if constexpr (std::is_same_v<W, FlyToNodeIntent>)
-            need = SelfControl::IntentNeed(IntentKind::Travel, false);
+            need = SelfControl::IntentNeed(IntentKind::Travel, SelfControl::FightStart::AttacksMe);
         else if constexpr (std::is_same_v<W, InteractWithNpcIntent> || std::is_same_v<W, GossipSelectIntent> ||
                            std::is_same_v<W, UseObjectIntent> || std::is_same_v<W, QuestAcceptIntent> ||
                            std::is_same_v<W, QuestCompleteIntent> || std::is_same_v<W, QuestAbandonIntent> ||
@@ -516,11 +520,15 @@ private:
                            std::is_same_v<W, GuildBankDepositItemIntent> || std::is_same_v<W, GuildBankWithdrawItemIntent> ||
                            std::is_same_v<W, MailIntent> || std::is_same_v<W, AuctionIntent> || std::is_same_v<W, VendorIntent> ||
                            std::is_same_v<W, EconomyIntent>)
-            need = SelfControl::IntentNeed(IntentKind::Npc, false);
+            need = SelfControl::IntentNeed(IntentKind::Npc, SelfControl::FightStart::AttacksMe);
         else if constexpr (std::is_same_v<W, LootIntent> || std::is_same_v<W, LootRollIntent>)
-            need = SelfControl::IntentNeed(IntentKind::Loot, false);
-        else if constexpr (std::is_same_v<W, StartAttackIntent> || std::is_same_v<W, PetAttackIntent>)
-            need = SelfControl::IntentNeed(IntentKind::Attack, starts_fight(body.target, false));
+            need = SelfControl::IntentNeed(IntentKind::Loot, SelfControl::FightStart::AttacksMe);
+        else if constexpr (std::is_same_v<W, StartAttackIntent>)
+            need = SelfControl::IntentNeed(IntentKind::Attack, fight_start(body.target, false));
+        else if constexpr (std::is_same_v<W, PetAttackIntent>)
+            need = SelfControl::IntentNeed(IntentKind::PetAttack, fight_start(body.target, false));
+        else if constexpr (std::is_same_v<W, DismissPetIntent> || std::is_same_v<W, HunterPetIntent>)
+            need = SelfControl::IntentNeed(IntentKind::PetManage, SelfControl::FightStart::AttacksMe);
         else if constexpr (std::is_same_v<W, CastSpellIntent>)
             need = self_spell_need(body.spell_id, body.target, false, false);
         else if constexpr (std::is_same_v<W, PetCastSpellIntent>)
@@ -532,9 +540,10 @@ private:
     SelfControl::Mask self_features_now() const;
     // SelfControl::SpellNeed with the facts of this spell (SpellInfo) and target (snapshot).
     SelfControl::Mask self_spell_need(uint32 spell_id, ObjectGuid target, bool pet, bool ground) const;
-    // The attack would start a fight: neither the bot nor the target (its victim or selection when none is named; anything for a
-    // ground spell) is in combat yet.
-    bool starts_fight(ObjectGuid target, bool ground) const;
+    // How an attack on the target (its victim or selection when none is named; anything for a ground spell) stands to the fight:
+    // New when neither the bot nor the target is in combat yet, AttacksMe when the target is one of the bot's attackers or its
+    // victim is the bot, Ongoing otherwise.
+    SelfControl::FightStart fight_start(ObjectGuid target, bool ground) const;
     // Raid school rule gate for cast()/cast_rank(); see set_school_source.
     bool school_blocked(uint32 spell_id, ObjectGuid target);
     // The owner's crowd-control orders ("@warlock no fear", "off cc"; CcDeny.h): a spell of a kind the snapshot's cc_deny holds is

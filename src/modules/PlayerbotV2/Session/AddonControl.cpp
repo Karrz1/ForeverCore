@@ -1176,9 +1176,10 @@ void HandleAltsReq(uint32 client_seq, WorldSession* sess)
 // or detaches the V2 bot logic to the issuing player's OWN character. Both
 // paths share Session/SelfBotController (Activate / Deactivate / SetFeatures).
 //
-// Wire:  SELF|on[|<mask>]   SELF|off   SELF|set|<mask>   SELF|status (or empty)
+// Wire:  SELF|on[|<mask>]   SELF|off   SELF|set|<mask>   SELF|role|<auto|tank|healer|dps>   SELF|status (or empty)
 //        <mask>: decimal SelfControl feature mask (Bot/SelfControl.h)
-// Reply: SELF_RESP|attached=<0|1>|marked=<0|1>|features=<mask>|keys=<client|server>
+// Reply: SELF_RESP|attached=<0|1>|marked=<0|1>|features=<mask>|keys=<client|server>|role=<auto|tank|healer|dps>
+//        A role the class cannot play is refused with EVENT_PUSH warn|0|self_role|<role>.
 // ----------------------------------------------------------------------------
 void HandleSelfToggle(uint32 client_seq, WorldSession* sess,
                       std::vector<std::string> const& fields)
@@ -1206,6 +1207,12 @@ void HandleSelfToggle(uint32 client_seq, WorldSession* sess,
     // takes the movement keys while the bot may move (KeyPolicy::LockWhileMoving), as it always did.
     if ((mode == "set" || mode == "on") && fields.size() >= 2 && !fields[1].empty())
         SelfControl::SetFeatures(me, SelfControl::Mask(std::strtoul(fields[1].c_str(), nullptr, 10)));
+    if (mode == "role" && fields.size() >= 2)
+    {
+        SelfControl::Command const rc = SelfControl::Parse("role " + fields[1]);
+        if (rc.verb != SelfControl::Verb::Role || SelfControl::SetRole(me, rc.role) != SelfControl::RoleResult::Set)
+            PushEvent(sess, "warn", "0", "self_role", fields[1]);
+    }
     if (mode == "on")
         SelfControl::Activate(me, SelfControl::KeyPolicy::LockWhileMoving);
     else if (mode == "off")
@@ -1218,6 +1225,7 @@ void HandleSelfToggle(uint32 client_seq, WorldSession* sess,
         Escape(std::string("marked=")   + (st.marked   ? "1" : "0")),
         Escape(std::string("features=") + std::to_string(unsigned(st.features))),
         Escape(std::string("keys=")     + (st.client_keys ? "client" : "server")),
+        Escape(std::string("role=")     + SelfControl::RoleName(st.role)),
     };
     SendFields(sess, client_seq, "SELF_RESP", resp);
 }

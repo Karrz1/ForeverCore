@@ -16,6 +16,9 @@ File: `tests/game/ClassicSelfControl.cpp`, tag `[SelfControl]`. Run: `tests.exe 
 | Gates | what a cast needs; what an intent needs (pull off lets fights go on, blocks new pulls); idle rules and their features |
 | Regression | every idle-rule prefix still names a rule in the source; chat command and add-on both use the controller (no own attach / detach copy) |
 | Manual override | who holds the movement keys (command keeps them, add-on only while the bot may move) |
+| Phase 3: names | specification names without an effect yet are refused, not faked; every bit has one name row |
+| Phase 3: roles | role words; the class table (spec section 7.3) agrees with Bot/ClassTables.cpp |
+| Phase 3: gates | every friendly / harmful spell kind, defend vs engage vs pull, auto attack, taunt, pet |
 
 Results (Phase 2, 2026-11-29, RelWithDebInfo build of `feature/selfcontrol`):
 
@@ -23,6 +26,8 @@ Results (Phase 2, 2026-11-29, RelWithDebInfo build of `feature/selfcontrol`):
 - `tests.exe` (whole suite): All tests passed (340572 assertions in 1232 test cases).
 - `ClassicHumanLogin.cpp`: its two source checks ("self-bot is never saved", "the add-on's Self off clears the saved mark") now read
   `Session/SelfBotController.cpp`, where the attach / detach steps moved; the rule they guard is unchanged.
+
+Results (Phase 3, 2026-11-29): `tests.exe` (whole suite): All tests passed (341010 assertions in 1234 test cases).
 
 The in-game checks below are not done yet.
 
@@ -43,3 +48,14 @@ The in-game checks below are not done yet.
 | 11 | log out with the self bot on, log in again | the bot does not take over (`attached=0`) |
 | 12 | die, resurrect, teleport, change map with the self bot on | no crash; the bot carries on or waits as a bot does |
 | 13 | normal bots in your group while you use the self bot | they behave as before (their features are all on) |
+| 14 | `.playerbot self engage off pull off` next to a group fight | the bot attacks only a mob that attacks you |
+| 15 | `.playerbot self autoattack off` as a warrior / hunter | no melee swing / Auto Shot; abilities still go out |
+| 16 | `.playerbot self taunt off` as a tank | no Taunt / Growl / Mocking Blow; the rest of the rotation goes on |
+| 17 | `.playerbot self aoe off` in a pack | no Whirlwind / Blizzard / Consecration; single-target spells go on |
+| 18 | `.playerbot self heal off` as a priest in a group | no heals; Power Word: Fortitude (autobuff), Dispel Magic (dispel), Resurrection (resurrect) still go out |
+| 19 | `.playerbot self dispel off` / `cleanse off` | magic and curses / poisons and diseases stay on the group |
+| 20 | `.playerbot self pet off` as a hunter | the pet gets no attack order, no Mend Pet, no Call / Revive Pet |
+| 21 | `.playerbot self autopotion off` at low health | no healing potion, no healthstone |
+| 22 | `.playerbot self autorecovery off` after a fight | the bot does not eat or drink |
+| 23 | `.playerbot self role tank` as a mage | refused: your class cannot play the role tank |
+| 24 | `.playerbot self role healer` as a druid, then `off` | the healer rotation runs; after `off` the spec override is gone |
