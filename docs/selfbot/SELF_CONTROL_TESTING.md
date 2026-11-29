@@ -37,6 +37,9 @@ In-game run 1 (2026-11-29, worldserver 6e4d24d3bfd, by the user):
   rest of the line); a source test guards it. Items 3-6, 9 and 14-24 wait for the next build.
 - After the fix: `tests.exe` (whole suite): All tests passed (341011 assertions in 1235 test cases).
 
+In-game run 2 (2026-11-29, worldserver built from 09b60e01080, by the user): 3, 4, 5, 6, 9, 14-24 passed.
+With run 1, all 24 in-game checks have passed.
+
 ## Manual in-game checks (cannot be automated: they need a live client)
 
 | # | Step | Expected |
