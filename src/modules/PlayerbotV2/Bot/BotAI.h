@@ -682,9 +682,9 @@ public:
 
     // Self bot features (SelfControl.h): which parts of the play the bot logic may take over. All for every bot but a self bot whose
     // player turned some off (`.playerbot self set ...`). Written by the command handler (world thread), read by the bot worker.
-    uint8_t self_features() const { return self_features_.load(std::memory_order_relaxed); }
-    void set_self_features(uint8_t mask) { self_features_.store(uint8_t(mask & SelfControl::kAll), std::memory_order_relaxed); }
-    bool self_allows(uint8_t feature) const { return (self_features() & feature) == feature; }
+    SelfControl::Mask self_features() const { return self_features_.load(std::memory_order_relaxed); }
+    void set_self_features(SelfControl::Mask mask) { self_features_.store(SelfControl::Sanitize(mask), std::memory_order_relaxed); }
+    bool self_allows(SelfControl::Mask feature) const { return SelfControl::Allows(self_features(), feature); }
 
     // Owner said stay/hold: the bot keeps its spot and must not be pulled back into a follow.
     // A self bot whose movement is off holds its spot the same way, for good: the player walks.
@@ -957,7 +957,7 @@ public:
     OwnerStance owner_stance() const
     {
         OwnerStance const set = OwnerStance(orders_.stance.load(std::memory_order_relaxed));
-        uint8_t const self = self_features();
+        SelfControl::Mask const self = self_features();
         if (!(self & SelfControl::Combat))
             return OwnerStance::NoFight;
         if (!(self & SelfControl::Pull) && (set == OwnerStance::Auto || set == OwnerStance::Aggressive))
@@ -3849,7 +3849,7 @@ private:
         std::atomic<int64_t>  release_until{0};    // steady-clock ms: the dungeon autopilot is allowed until then
     };
     OwnerOrders    orders_;
-    std::atomic<uint8_t> self_features_{SelfControl::kAll};   // self_features(): SelfControl::Feature bits
+    std::atomic<SelfControl::Mask> self_features_{SelfControl::kAll};   // self_features(): SelfControl::Feature bits
     uint32         owner_attack_ms_       = 0;
     uint32         owner_pull_ms_         = 0;
     std::string    last_owner_name_;

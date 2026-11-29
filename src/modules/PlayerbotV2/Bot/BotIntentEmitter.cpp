@@ -243,31 +243,34 @@ bool BotIntentEmitter::fight_denied(uint32 spell_id, ObjectGuid target, bool pet
     return false;
 }
 
-uint8_t BotIntentEmitter::self_features_now() const
+SelfControl::Mask BotIntentEmitter::self_features_now() const
 {
     return ai_ ? ai_->self_features() : SelfControl::kAll;
 }
 
-uint8_t BotIntentEmitter::self_spell_need(uint32 spell_id, ObjectGuid target, bool pet, bool ground) const
+SelfControl::Mask BotIntentEmitter::self_spell_need(uint32 spell_id, ObjectGuid target, bool pet, bool ground) const
 {
+    SelfControl::SpellFacts f;
     SpellInfo const* si = spell_id ? sSpellMgr->GetSpellInfo(spell_id, DIFFICULTY_NONE) : nullptr;
     if (!si)
-        return 0;
+        return SelfControl::SpellNeed(f);
     ObjectGuid const me = school_snap_ ? school_snap_->guid : ObjectGuid::Empty;
     ObjectGuid const my_pet = school_snap_ ? school_snap_->pet.pet_guid : ObjectGuid::Empty;
-    bool const on_self = !target.IsEmpty() && (target == me || target == my_pet);
-    if (si->IsPositive())
+    f.known      = true;
+    f.positive   = si->IsPositive();
+    f.has_target = !target.IsEmpty();
+    f.on_self    = f.has_target && (target == me || target == my_pet);
+    f.pet_cast   = pet;
+    if (f.positive)
     {
         for (SpellEffectInfo const& eff : si->GetEffects())
             if (eff.IsEffect(SPELL_EFFECT_HEAL) || eff.IsEffect(SPELL_EFFECT_HEAL_PCT) || eff.IsEffect(SPELL_EFFECT_HEAL_MAX_HEALTH) ||
                 eff.IsAura(SPELL_AURA_PERIODIC_HEAL))
-                return SelfControl::Heal;
-        // A buff, dispel or resurrection on someone else is support too; one on the bot or its pet is part of its own play.
-        return !target.IsEmpty() && !on_self && !pet ? uint8_t(SelfControl::Heal) : uint8_t(0);
+                f.heals = true;
     }
-    if (on_self)
-        return 0;   // Life Tap, Dark Pact, Bloodrage: a harmful spell on itself or its own pet hurts no mob
-    return uint8_t(SelfControl::Combat | (starts_fight(target, ground) ? SelfControl::Pull : 0));
+    else if (!f.on_self)
+        f.starts_fight = starts_fight(target, ground);
+    return SelfControl::SpellNeed(f);
 }
 
 bool BotIntentEmitter::starts_fight(ObjectGuid target, bool ground) const

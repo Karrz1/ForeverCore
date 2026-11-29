@@ -95,7 +95,7 @@ std::string_view IdleRuleRegistry::tick(BotSnapshotView const& s, BotAI& ai,
     }
     bool const follows_bot_leader = FollowsBotLeader(s, g);
     // A self bot's player keeps some of the play for himself (SelfControl.h): the rules that need one of those features do not run.
-    uint8_t const self_features = ai.self_features();
+    SelfControl::Mask const self_features = ai.self_features();
     for (size_t ri = 0; ri < rules_.size(); ++ri)
     {
         auto const& r = rules_[ri];

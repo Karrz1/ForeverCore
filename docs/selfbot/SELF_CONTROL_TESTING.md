@@ -1,0 +1,45 @@
+# Self-control testing
+
+## Automated (Catch2)
+
+File: `tests/game/ClassicSelfControl.cpp`, tag `[SelfControl]`. Run: `tests.exe "[SelfControl]"`.
+
+| Area (spec §21) | Test cases |
+| --- | --- |
+| Feature manager: defaults | every feature on by default; fixed feature bits |
+| Feature manager: single on/off, independence | each feature switches alone; movement off keeps combat, heal off keeps combat … |
+| Feature manager: combinations | `only heal loot` then `combat on`; several pairs, last word wins |
+| Feature manager: per-character state, reset, invalid bits | per-character choice kept, others untouched, unknown bits dropped |
+| Controller: status | status line shows the real state (both key holders, masks) |
+| Controller: reset, repeated on/off parse | what a command leaves (`on` without features keeps the choice, `off` keeps it, `reset` = all) |
+| Commands | command words; bad command words refused with a reason |
+| Gates | what a cast needs; what an intent needs (pull off lets fights go on, blocks new pulls); idle rules and their features |
+| Regression | every idle-rule prefix still names a rule in the source; chat command and add-on both use the controller (no own attach / detach copy) |
+| Manual override | who holds the movement keys (command keeps them, add-on only while the bot may move) |
+
+Results (Phase 2, 2026-11-29, RelWithDebInfo build of `feature/selfcontrol`):
+
+- `tests.exe "[SelfControl]"`: All tests passed (256 assertions in 18 test cases).
+- `tests.exe` (whole suite): All tests passed (340572 assertions in 1232 test cases).
+- `ClassicHumanLogin.cpp`: its two source checks ("self-bot is never saved", "the add-on's Self off clears the saved mark") now read
+  `Session/SelfBotController.cpp`, where the attach / detach steps moved; the rule they guard is unchanged.
+
+The in-game checks below are not done yet.
+
+## Manual in-game checks (cannot be automated: they need a live client)
+
+| # | Step | Expected |
+| --- | --- | --- |
+| 1 | `.playerbot self on` | ON message + status `attached=1 … keys=client`; character starts acting |
+| 2 | `.playerbot self on` again | `already attached`; no second bot |
+| 3 | `.playerbot self move off` while the bot walks | movement stops at once; you can walk; the bot still fights / heals where you stand |
+| 4 | `.playerbot self combat off` in a fight | no more attacks or damage spells; a healer still heals |
+| 5 | `.playerbot self pull off` out of combat near mobs | the bot attacks nothing new; when a mob attacks you, it fights back |
+| 6 | `.playerbot self only heal` with a priest in a group | heals and buffs others, no damage, no walking errands |
+| 7 | `.playerbot self off` while the bot runs to a quest giver | the run stops at once, movement keys work, status `attached=0` |
+| 8 | `.playerbot self off` again | `not attached` |
+| 9 | add-on self toggle on, then `.playerbot self status` | `keys=server`; with `move off` → `keys=client` |
+| 10 | `.playerbot self reset` | all features on |
+| 11 | log out with the self bot on, log in again | the bot does not take over (`attached=0`) |
+| 12 | die, resurrect, teleport, change map with the self bot on | no crash; the bot carries on or waits as a bot does |
+| 13 | normal bots in your group while you use the self bot | they behave as before (their features are all on) |

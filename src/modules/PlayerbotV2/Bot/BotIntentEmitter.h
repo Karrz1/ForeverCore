@@ -492,18 +492,19 @@ private:
     template <class T>
     bool self_denied(T const& body) const
     {
-        uint8_t const have = self_features_now();
+        SelfControl::Mask const have = self_features_now();
         if (have == SelfControl::kAll)
             return false;
         using W = std::decay_t<decltype(WrapForIntentBody(std::declval<T>()))>;
-        uint8_t need = 0;
+        using SelfControl::IntentKind;
+        SelfControl::Mask need = 0;
         if constexpr (std::is_same_v<W, MoveToIntent> || std::is_same_v<W, TeleportToIntent> || std::is_same_v<W, NearTeleportToIntent> ||
                       std::is_same_v<W, StopMovementIntent> || std::is_same_v<W, JumpIntent> || std::is_same_v<W, MountIntent> ||
                       std::is_same_v<W, DismountIntent> || std::is_same_v<W, HearthIntent> || std::is_same_v<W, FollowIntent> ||
                       std::is_same_v<W, UnstuckIntent> || std::is_same_v<W, EnterVehicleIntent> || std::is_same_v<W, ExitVehicleIntent>)
-            need = SelfControl::Move;
+            need = SelfControl::IntentNeed(IntentKind::Move, false);
         else if constexpr (std::is_same_v<W, FlyToNodeIntent>)
-            need = uint8_t(SelfControl::Move | SelfControl::Npc);
+            need = SelfControl::IntentNeed(IntentKind::Travel, false);
         else if constexpr (std::is_same_v<W, InteractWithNpcIntent> || std::is_same_v<W, GossipSelectIntent> ||
                            std::is_same_v<W, UseObjectIntent> || std::is_same_v<W, QuestAcceptIntent> ||
                            std::is_same_v<W, QuestCompleteIntent> || std::is_same_v<W, QuestAbandonIntent> ||
@@ -515,23 +516,22 @@ private:
                            std::is_same_v<W, GuildBankDepositItemIntent> || std::is_same_v<W, GuildBankWithdrawItemIntent> ||
                            std::is_same_v<W, MailIntent> || std::is_same_v<W, AuctionIntent> || std::is_same_v<W, VendorIntent> ||
                            std::is_same_v<W, EconomyIntent>)
-            need = SelfControl::Npc;
+            need = SelfControl::IntentNeed(IntentKind::Npc, false);
         else if constexpr (std::is_same_v<W, LootIntent> || std::is_same_v<W, LootRollIntent>)
-            need = SelfControl::Loot;
+            need = SelfControl::IntentNeed(IntentKind::Loot, false);
         else if constexpr (std::is_same_v<W, StartAttackIntent> || std::is_same_v<W, PetAttackIntent>)
-            need = uint8_t(SelfControl::Combat | (starts_fight(body.target, false) ? SelfControl::Pull : 0));
+            need = SelfControl::IntentNeed(IntentKind::Attack, starts_fight(body.target, false));
         else if constexpr (std::is_same_v<W, CastSpellIntent>)
             need = self_spell_need(body.spell_id, body.target, false, false);
         else if constexpr (std::is_same_v<W, PetCastSpellIntent>)
             need = self_spell_need(body.spell_id, body.target, true, false);
         else if constexpr (std::is_same_v<W, GroundTargetSpellIntent>)
             need = self_spell_need(body.spell_id, ObjectGuid::Empty, false, true);
-        return (need & have) != need;
+        return !SelfControl::Allows(have, need);
     }
-    uint8_t self_features_now() const;
-    // Combat for a harmful spell (plus Pull when it would start a fight), Heal for a heal on anyone or a friendly spell on another
-    // unit, nothing for a friendly spell on the bot itself or its pet (forms, self buffs) or an unknown spell.
-    uint8_t self_spell_need(uint32 spell_id, ObjectGuid target, bool pet, bool ground) const;
+    SelfControl::Mask self_features_now() const;
+    // SelfControl::SpellNeed with the facts of this spell (SpellInfo) and target (snapshot).
+    SelfControl::Mask self_spell_need(uint32 spell_id, ObjectGuid target, bool pet, bool ground) const;
     // The attack would start a fight: neither the bot nor the target (its victim or selection when none is named; anything for a
     // ground spell) is in combat yet.
     bool starts_fight(ObjectGuid target, bool ground) const;

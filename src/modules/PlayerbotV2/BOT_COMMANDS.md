@@ -95,14 +95,17 @@ self bot runs. Your choice is kept per character until the server restarts.
 | Command | What it does |
 |---|---|
 | `.playerbot self on [<feature> ...]` | Starts the self bot. With features named, only those are on (as `only`); without, your last choice (at first: all). |
-| `.playerbot self set <feature> on\|off [...]` | Switches single features, e.g. `.playerbot self set move off loot off`. |
+| `.playerbot self set <feature> on\|off [...]` | Switches single features, e.g. `.playerbot self set move off loot off`. The short form `.playerbot self loot off` does the same. |
 | `.playerbot self only <feature> [...]` | Those features on, every other off, e.g. `.playerbot self only heal` (a heal bot you steer yourself) or `.playerbot self only combat pull` (a tank that pulls and fights while you walk). |
-| `.playerbot self status` | Whether the self bot runs, and each feature. |
-| `.playerbot self off` | Stops it and gives you full control back. |
+| `.playerbot self status` | One line: `attached=1 marked=1 keys=client features=63 combat=on heal=on ...`; also after every change. |
+| `.playerbot self reset` | Every feature on again. |
+| `.playerbot self help` | The command words and features. |
+| `.playerbot self off` | Stops it and gives you full control back: the bot's last move stops and the movement keys are yours. |
 
 The ForeverBots addon speaks the same thing over its channel: `SELF|set|<mask>` and `SELF|on|<mask>`, where `<mask>` is the sum of
-combat 1, heal 2, pull 4, move 8, npc 16, loot 32 (63 = all); `SELF_RESP` reports `features=<mask>`. With `move` off the addon's
-self toggle leaves your movement keys on.
+combat 1, heal 2, pull 4, move 8, npc 16, loot 32 (63 = all); `SELF_RESP` reports `attached`, `marked`, `features=<mask>` and
+`keys=client|server`. The addon's self toggle takes your movement keys while the bot may move (`.playerbot self on` never does);
+with `move` off you keep them. Full reference: `docs/selfbot/SELF_CONTROL_COMMANDS.md`.
 
 ## 3. The ForeverBots addon (`/fb`)
 
