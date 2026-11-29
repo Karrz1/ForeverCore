@@ -883,11 +883,34 @@ def clean_action(data, event, why=None):
             why.append(reason)
         return {}
     act = " ".join(str(data.get("do", "") or "").strip().lower().split())
-    # "trade water", "cast frostbolt", "emote wave": the action and its thing in one word (Gun, 2026-11-09)
-    if " " in act and act.split(" ", 1)[0] in ACTIONS:
-        act, rest = act.split(" ", 1)
+    # No "do" at all, but the answer carries an action's field (llama3.1:8b writes {"emote": "wave"}): it meant the action.
+    if not act:
+        for field, implied in (("emote", "emote"), ("order", "order"), ("spell", "cast"), ("place", "go_to"),
+                               ("items", "trade"), ("dir", "step")):
+            if data.get(field):
+                act = implied
+                break
+    # The emote's name as the action (gemma4:e4b writes "do": "wave").
+    if act in EMOTES:
+        if not data.get("emote"):
+            data = dict(data, emote=act)
+        act = "emote"
+    # "trade water", "cast frostbolt", "emote wave": the action and its thing in one word (Gun, 2026-11-09). Small models
+    # write it with a colon ("emote: wave") or cram the fields in with it ("step dir: away yards: 5", gemma4:e4b 2026-11-29):
+    # the "field: value" pairs come out first, what is left is the action's own thing.
+    m = re.match(r"^(\w+?)[: ]+\s*(.*)$", act)
+    if m and m.group(1) in ACTIONS:
+        act, rest = m.group(1), m.group(2)
+        data = dict(data)
+        def pull(match):
+            key, val = match.group(1), match.group(2).strip()
+            if not data.get(key):
+                data[key] = val
+            return " "
+        rest = re.sub(r"\b(dir|yards|emote|spell|place|order|items|ref|target|quest)\s*:\s*([^:]*?)(?=\s+\w+\s*:|$)", pull, rest)
+        rest = " ".join(rest.split())
         field = {"trade": "items", "cast": "spell", "emote": "emote", "order": "order", "go_to": "place", "step": "dir"}.get(act)
-        if field and not data.get(field):
+        if field and rest and not data.get(field):
             data = dict(data, **{field: rest})
     if act == "cast_spell":
         act = "cast"
