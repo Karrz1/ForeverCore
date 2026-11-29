@@ -223,8 +223,10 @@ std::string LazyKeyPress(Player* p, std::string const& roleArg)
             if (attacker->IsAlive() && p->GetDistance(attacker) <= kCloseRange)
                 ++in.attackers_close;
 
-        // Melee swing and the pet join the fight; neither costs a global cooldown.
-        if (LazyKey::WantsAutoAttack(in) && in.target_in_melee && p->GetVictim() != target)
+        // Melee swing and the pet join the fight; neither costs a global cooldown. The swing is armed at any range, like the
+        // client's /startattack: it lands once the player is in reach, so a press while closing in (or with every spell on
+        // cooldown) still starts it. Only an enemy: start_attack refuses a friendly or out-of-sight target.
+        if (LazyKey::WantsAutoAttack(in) && p->GetVictim() != target)
             api.start_attack(target->GetGUID());
         Pet* pet = p->GetPet();
         if (pet && pet->IsAlive() && p->IsInCombat() && pet->GetVictim() != target)
