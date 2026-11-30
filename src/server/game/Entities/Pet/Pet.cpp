@@ -421,7 +421,7 @@ bool Pet::LoadPetFromDB(Player* owner, uint32 petEntry, uint32 petnumber, bool c
         owner->ToPlayer()->SetLastPetNumber(petInfo->PetNumber);
 
     owner->GetSession()->AddQueryHolderCallback(CharacterDatabase.DelayQueryHolder(std::make_shared<PetLoadQueryHolder>(ownerid, petInfo->PetNumber)))
-        .AfterComplete([this, owner, session = owner->GetSession(), isTemporarySummon, current, savedhealth, savedmana, createMaxHealth = GetMaxHealth(), lastSaveTime = petInfo->LastSaveTime, specializationId = petInfo->SpecializationId, petNumber = petInfo->PetNumber](SQLQueryHolderBase const& holder)
+        .AfterComplete([this, owner, session = owner->GetSession(), isTemporarySummon, current, savedhealth, savedmana, lastSaveTime = petInfo->LastSaveTime, specializationId = petInfo->SpecializationId, petNumber = petInfo->PetNumber](SQLQueryHolderBase const& holder)
     {
         if (session->GetPlayer() != owner || owner->GetPet() != this)
             return;
@@ -466,22 +466,14 @@ bool Pet::LoadPetFromDB(Player* owner, uint32 petEntry, uint32 petnumber, bool c
             }
         }
 
-        // The scaling auras dressed above raise the pet's max health far beyond the unscaled base
-        // creation filled it to. Carry current health up by the gained amount first — a fresh pet
-        // thereby arrives actually full — then apply the saved-state restoration over it.
-        if (uint32 maxNow = GetMaxHealth(); maxNow > createMaxHealth)
-            SetHealth(std::min<uint64>(GetHealth() + (maxNow - createMaxHealth), maxNow));
-
-        // Current health and mana are restored only now that dressing is complete: SetHealth/SetPower
-        // clamp to their maxima, which have reached their final owner-scaled values through the auras
-        // applied above. Restoring earlier (at load start) clamped both to the unscaled base maxima and
-        // silently discarded the rest — the pet entered the world looking injured, then visibly
-        // regenerated the difference on every login or teleport.
+        // Health and mana are restored here, once dressing is complete: the scaling auras applied
+        // above have raised the maxima to their final owner-scaled values, so the saved state lands
+        // unclamped. The saved health is the pet's honest condition at dismissal — removal snapshots
+        // it before any aura stripping can eat it — so a pet comes back exactly as it left rather
+        // than topped off (no free healing through mount cycling) or torn down.
         if (getPetType() == SUMMON_PET && !current)
         {
-            // A freshly summoned demon is a new pet at full strength. Its health must be filled
-            // here, after the scaling auras have raised its max — creation filled it only to the
-            // unscaled base, leaving a re-cast demon visibly most-of-a-bar short.
+            // A freshly summoned demon is a new pet at full strength.
             SetFullHealth();
             SetFullPower(POWER_MANA);
         }
@@ -542,7 +534,7 @@ bool Pet::LoadPetFromDB(Player* owner, uint32 petEntry, uint32 petnumber, bool c
     return true;
 }
 
-void Pet::SavePetToDB(PetSaveMode mode)
+void Pet::SavePetToDB(PetSaveMode mode, uint32 healthAtRemoval /*= 0*/)
 {
     if (!GetEntry())
         return;
@@ -569,7 +561,11 @@ void Pet::SavePetToDB(PetSaveMode mode)
         mode = PET_SAVE_NOT_IN_SLOT;
     }
 
-    uint32 curhealth = GetHealth();
+    // Removal snapshots the pet's health before CombatStop, area-trigger exits and aura stripping
+    // can run: stripping max-health contributors (stamina buffs, the owner-scaling aura) clamps
+    // current health downward at every step, and capturing after that point saved the torn-down
+    // value instead of the pet's honest condition at dismissal.
+    uint32 curhealth = healthAtRemoval ? healthAtRemoval : GetHealth();
     uint32 curmana = GetPower(HasHappiness() ? POWER_HAPPINESS : POWER_MANA);    // Classic 1.60: hunter pets save happiness
 
     CharacterDatabaseTransaction trans = CharacterDatabase.BeginTransaction();
@@ -609,8 +605,55 @@ void Pet::SavePetToDB(PetSaveMode mode)
         // save pet
         std::string actionBar = GenerateActionBarData();
 
-        ASSERT(owner->GetPetStable()->GetCurrentPet() && owner->GetPetStable()->GetCurrentPet()->PetNumber == m_charmInfo->GetPetNumber());
-        FillPetInfo(owner->GetPetStable()->GetCurrentPet(), owner->GetTemporaryPetReactState());
+        PetStable* petStable = owner->GetPetStable();
+        uint32 const petNumber = m_charmInfo->GetPetNumber();
+        PetStable::PetInfo* currentPet = petStable->GetCurrentPet();
+        if (!currentPet || currentPet->PetNumber != petNumber)
+        {
+            bool repaired = false;
+            if (owner->GetPet() == this)
+            {
+                // The controlled pet is the authoritative current pet. Async load/removal can leave
+                // CurrentPetIndex cleared while the pet itself is still owned and resolvable; rebuild
+                // the index from the pet number instead of crashing or writing the wrong stable row.
+                for (uint32 activeIndex = 0; activeIndex < petStable->ActivePets.size(); ++activeIndex)
+                {
+                    if (petStable->ActivePets[activeIndex] && petStable->ActivePets[activeIndex]->PetNumber == petNumber)
+                    {
+                        petStable->SetCurrentActivePetIndex(activeIndex);
+                        repaired = true;
+                        break;
+                    }
+                }
+
+                if (!repaired)
+                {
+                    for (uint32 unslottedIndex = 0; unslottedIndex < petStable->UnslottedPets.size(); ++unslottedIndex)
+                    {
+                        if (petStable->UnslottedPets[unslottedIndex].PetNumber == petNumber)
+                        {
+                            petStable->SetCurrentUnslottedPetIndex(unslottedIndex);
+                            repaired = true;
+                            break;
+                        }
+                    }
+                }
+            }
+
+            if (!repaired)
+            {
+                TC_LOG_ERROR("entities.pet", "Pet::SavePetToDB: pet {} number {} owner {} has no matching stable record (owner pet {}), skipping save",
+                    GetGUID().ToString(), petNumber, owner->GetGUID().ToString(), owner->GetPetGUID().ToString());
+                return;
+            }
+
+            currentPet = petStable->GetCurrentPet();
+            TC_LOG_ERROR("entities.pet", "Pet::SavePetToDB: repaired current stable index for pet {} number {} owner {}",
+                GetGUID().ToString(), petNumber, owner->GetGUID().ToString());
+        }
+
+        ASSERT(currentPet && currentPet->PetNumber == petNumber);
+        FillPetInfo(currentPet, owner->GetTemporaryPetReactState(), curhealth);
 
         stmt = CharacterDatabase.GetPreparedStatement(CHAR_INS_PET);
         stmt->setUInt32(0, m_charmInfo->GetPetNumber());
@@ -647,7 +690,7 @@ void Pet::SavePetToDB(PetSaveMode mode)
     }
 }
 
-void Pet::FillPetInfo(PetStable::PetInfo* petInfo, Optional<ReactStates> forcedReactState /*= {}*/) const
+void Pet::FillPetInfo(PetStable::PetInfo* petInfo, Optional<ReactStates> forcedReactState /*= {}*/, uint32 healthOverride /*= 0*/) const
 {
     petInfo->PetNumber = m_charmInfo->GetPetNumber();
     petInfo->CreatureId = GetEntry();
@@ -657,7 +700,7 @@ void Pet::FillPetInfo(PetStable::PetInfo* petInfo, Optional<ReactStates> forcedR
     petInfo->ReactState = forcedReactState.value_or(GetReactState());
     petInfo->Name = GetName();
     petInfo->WasRenamed = !HasPetFlag(UNIT_PET_FLAG_CAN_BE_RENAMED);
-    petInfo->Health = GetHealth();
+    petInfo->Health = healthOverride ? healthOverride : GetHealth();
     petInfo->Mana = GetPower(HasHappiness() ? POWER_HAPPINESS : POWER_MANA);
     petInfo->ActionBar = GenerateActionBarData();
     petInfo->LastSaveTime = GameTime::GetGameTime();
