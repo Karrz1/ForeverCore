@@ -100,7 +100,16 @@ TEST_CASE("SelfControl: the feature bits are fixed (the add-on sends them as a n
     CHECK(Mask(AutoDefense) == 524288u);
     CHECK(Mask(Interrupt)  == 1048576u);
     CHECK(Mask(Cooldowns)  == 2097152u);
-    CHECK(kAll == 4194303u);
+    CHECK(Mask(HealSelf)   == 4194304u);
+    CHECK(Mask(HealGroup)  == 8388608u);
+    CHECK(Mask(HealRaid)   == 16777216u);
+    CHECK(Mask(ManaManagement) == 33554432u);
+    CHECK(Mask(Threat)     == 67108864u);
+    CHECK(Mask(Aggro)      == 134217728u);
+    CHECK(Mask(AoeAggro)   == 268435456u);
+    CHECK(Mask(Dot)        == 536870912u);
+    CHECK(Mask(Avoidance)  == 1073741824u);
+    CHECK(kAll == 2147483647u);
     // Every bit of kAll has its row in the name table, once.
     Mask seen = 0;
     for (FeatureName const& n : kFeatures)
@@ -222,36 +231,36 @@ TEST_CASE("SelfControl: names, aliases and the status text", "[SelfControl]")
     CHECK(ParseFeature("defensive") == Mask(AutoDefense));   // the tank section's word for the same switch
     CHECK(ParseFeature("interrupt") == Mask(Interrupt));
     CHECK(ParseFeature("cooldowns") == Mask(Cooldowns));
-    CHECK(Describe(kAll) == "move=on autoattack=on autobuff=on autopotion=on autorecovery=on loot=on npc=on targeting=on facing=on "
-                            "autodefense=on interrupt=on combat=on pull=on engage=on aoe=on cooldowns=on taunt=on heal=on resurrect=on "
-                            "dispel=on cleanse=on pet=on");
+    // Every feature once, all on.
+    std::string const all = Describe(kAll);
+    for (FeatureName const& n : kFeatures)
+        CHECK(all.find(std::string(n.name) + "=on") != std::string::npos);
+    CHECK(all.find("=off") == std::string::npos);
+    CHECK(Describe(0u).find("=on") == std::string::npos);
     FeatureGroup const healer = FeatureGroup::Healer;
-    CHECK(Describe(Heal | Dispel, &healer) == "heal=on resurrect=off dispel=on cleanse=off");
+    CHECK(Describe(Heal | Dispel, &healer) ==
+          "heal=on resurrect=off dispel=on cleanse=off healself=off healgroup=off healraid=off manamanagement=off");
     FeatureGroup const tank = FeatureGroup::Tank;
-    CHECK(Describe(0u, &tank) == "taunt=off");
+    CHECK(Describe(0u, &tank) == "taunt=off aggro=off aoeaggro=off");
+    FeatureGroup const dps = FeatureGroup::Dps;
+    CHECK(Describe(kAll, &dps) == "pet=on dotmanagement=on");
 }
 
-TEST_CASE("SelfControl: names of the specification without an effect yet are refused, not faked", "[SelfControl]")
+TEST_CASE("SelfControl: names of the specification without an effect are refused, not faked", "[SelfControl]")
 {
-    for (char const* w : { "threat", "avoidance", "aggro", "aoeaggro", "healself", "healgroup", "healraid", "manamanagement",
-                           "dotmanagement" })
+    // Every command name of the specification (section 15) is either a feature, a command, or refused with its reason.
+    for (char const* w : { "movement", "targeting", "facing", "autobuff", "autodefense", "autoattack", "interrupt", "autopotion",
+                           "autoloot", "autorecovery", "pull", "engage", "rotation", "aoe", "cooldowns", "threat", "avoidance", "aggro",
+                           "taunt", "defensive", "aoeaggro", "heal", "healself", "healgroup", "healraid", "resurrect", "cleanse",
+                           "dispel", "manamanagement", "dotmanagement", "pet" })
     {
         INFO(w);
-        CHECK(ParseFeature(w) == 0u);
-        CHECK(NotYet(w) != nullptr);
-        Command const c = Parse(std::string(w) + " on");
-        CHECK(c.verb == Verb::Invalid);
-        CHECK(c.error.find("not available yet") != std::string::npos);
+        CHECK(ParseFeature(w) != 0u);
     }
-    // "single target" is written with a blank in the specification.
+    // "single target" is written with a blank in the specification; it cannot be switched off sensibly.
     Command const st = Parse("single target on");
     CHECK(st.verb == Verb::Invalid);
-    CHECK(st.error.find("'singletarget' is not available yet") != std::string::npos);
-    CHECK(Parse("mode raid").verb == Verb::Invalid);
-    CHECK(Parse("mode raid").error.find("not available yet") != std::string::npos);
-    CHECK(Parse("profile list").verb == Verb::Invalid);
-    CHECK(Parse("preset solo").verb == Verb::Invalid);
-    CHECK(Parse("status raid").error.find("not available yet") != std::string::npos);
+    CHECK(st.error.find("'singletarget' is not supported") != std::string::npos);
     CHECK(Parse("role hybrid").verb == Verb::Invalid);
     for (FeatureName const& f : kFeatures)
         CHECK(NotYet(f.name) == nullptr);   // a feature that exists is never also listed as missing
@@ -304,7 +313,8 @@ TEST_CASE("SelfControl: a pull without combat is reported", "[SelfControl]")
     CHECK(Warnings(kAll).empty());
     CHECK(Warnings(Mask(Pull | Heal)).size() == 1);
     CHECK(Warnings(Mask(Heal)).empty());
-    CHECK(Warnings(kAll & ~Mask(Combat)).size() == 6);   // pull, engage, autoattack, aoe, taunt, interrupt
+    CHECK(Warnings(kAll & ~Mask(Combat)).size() == 9);   // pull, engage, autoattack, aoe, taunt, interrupt, dot, aggro, aoeaggro
+    CHECK(Warnings(kAll & ~Mask(Heal)).size() == 3);     // healself, healgroup, healraid
 }
 
 // ---- Command words ----
@@ -375,8 +385,9 @@ TEST_CASE("SelfControl: what a cast needs", "[SelfControl]")
         set(x);
         return SpellNeed(x);
     };
-    CHECK(friendly([](SpellFacts& x) { x.heals = true; }) == Mask(Heal));                          // a heal on another
-    CHECK(friendly([](SpellFacts& x) { x.heals = true; x.on_self = true; }) == Mask(Heal));        // and on itself
+    CHECK(friendly([](SpellFacts& x) { x.heals = true; }) == Mask(Heal | HealGroup));              // a heal on another (party)
+    CHECK(friendly([](SpellFacts& x) { x.heals = true; x.raid_group = true; }) == Mask(Heal | HealRaid));   // in a raid group
+    CHECK(friendly([](SpellFacts& x) { x.heals = true; x.on_self = true; }) == Mask(Heal | HealSelf));      // on itself
     CHECK(friendly([](SpellFacts& x) { x.heals = true; x.on_pet = true; }) == Mask(Pet));          // Mend Pet
     CHECK(friendly([](SpellFacts& x) { x.resurrects = true; }) == Mask(Resurrect));
     CHECK(friendly([](SpellFacts& x) { x.dispels = true; }) == Mask(Dispel));
@@ -462,9 +473,10 @@ TEST_CASE("SelfControl: idle rules and their features", "[SelfControl]")
     CHECK(IdleRuleSelfFeatures("idle:wander") == Mask(Npc | Move));   // town life since Phase 4: the CombatBot mode does not wander
     CHECK(IdleRuleSelfFeatures("idle:quest_kill") == Mask(Npc));
     CHECK(IdleRuleSelfFeatures("idle:travel_plan_walk") == Mask(Move));
-    // Survival and rest run whatever the player switched off.
-    CHECK(IdleRuleSelfFeatures("idle:flee_hazard") == 0u);
+    // Survival runs whatever the player switched off (hazard zones have their own switch since Phase 9: avoidance).
+    CHECK(IdleRuleSelfFeatures("idle:flee_hazard") == Mask(Avoidance));
     CHECK(IdleRuleSelfFeatures("idle:surface_to_breathe") == 0u);
+    CHECK(IdleRuleSelfFeatures("idle:flee_damaging_liquid") == 0u);
 }
 
 TEST_CASE("SelfControl: every idle rule prefix still names a rule in the source", "[SelfControl]")
@@ -512,7 +524,7 @@ TEST_CASE("SelfControl: who holds the movement keys", "[SelfControl]")
 TEST_CASE("SelfControl: the status line shows the real state", "[SelfControl]")
 {
     SelfStatus st;
-    CHECK(StatusLine(st) == "attached=0 marked=0 keys=client mode=auto role=auto features=4194303 " + Describe(kAll));
+    CHECK(StatusLine(st) == "attached=0 marked=0 keys=client mode=auto role=auto features=2147483647 " + Describe(kAll));
     st.attached = true;
     st.marked = true;
     st.client_keys = false;
@@ -521,7 +533,8 @@ TEST_CASE("SelfControl: the status line shows the real state", "[SelfControl]")
     st.mode = SelfMode::Custom;
     FeatureGroup const combat = FeatureGroup::Combat;
     CHECK(StatusLine(st, &combat) ==
-          "attached=1 marked=1 keys=server mode=custom role=tank features=9 combat=on pull=off engage=off aoe=off cooldowns=off");
+          "attached=1 marked=1 keys=server mode=custom role=tank features=9 combat=on pull=off engage=off aoe=off cooldowns=off "
+          "threat=off");
 }
 
 TEST_CASE("SelfControl: on and off share one controller", "[SelfControl]")
@@ -593,7 +606,7 @@ TEST_CASE("SelfControl: targeting, interrupts and cooldowns", "[SelfControl]")
     SpellFacts prayer = reck;
     prayer.first_rank = 13908;   // Desperate Prayer: a heal and a defensive cooldown
     prayer.heals = true;
-    CHECK(SpellNeed(prayer) == Mask(Heal | AutoDefense));
+    CHECK(SpellNeed(prayer) == Mask(Heal | HealSelf | AutoDefense));   // no target: on itself
     CHECK(CooldownNeed(0) == 0u);
     CHECK(CooldownNeed(78) == 0u);   // Heroic Strike: no cooldown list
     for (uint32_t a : kDefensiveCooldowns)
@@ -657,4 +670,169 @@ TEST_CASE("SelfControl: facing off also stops the turn before a cast", "[SelfCon
     size_t const a = api.find("static bool FaceUnitForCast(Player* p, Unit* tu)");
     REQUIRE(a != std::string::npos);
     CHECK(api.find("SelfKeepsFacing(p)", a) < api.find("SetFacingToPoint", a));
+}
+
+// ---- Phase 5 / 6: rotations and roles ----
+
+TEST_CASE("SelfControl: heals on itself, in a party and in a raid are separate", "[SelfControl]")
+{
+    SpellFacts h;
+    h.known = h.positive = h.heals = h.has_target = true;
+    Mask const no_raid = kAll & ~Mask(HealRaid);
+    CHECK(Allows(no_raid, SpellNeed(h)));                 // party heals go on
+    h.raid_group = true;
+    CHECK_FALSE(Allows(no_raid, SpellNeed(h)));           // raid heals do not
+    SpellFacts self;
+    self.known = self.positive = self.heals = true;       // no target: itself
+    CHECK_FALSE(Allows(kAll & ~Mask(HealSelf), SpellNeed(self)));
+    CHECK(Allows(kAll & ~Mask(HealGroup | HealRaid), SpellNeed(self)));
+    // heal off stops every heal; the three only narrow it.
+    CHECK_FALSE(Allows(kAll & ~Mask(Heal), SpellNeed(self)));
+}
+
+TEST_CASE("SelfControl: damage over time", "[SelfControl]")
+{
+    SpellFacts dot;
+    dot.known = dot.has_target = dot.periodic_damage = true;
+    CHECK(SpellNeed(dot) == Mask(Combat | Dot));
+    CHECK_FALSE(Allows(kAll & ~Mask(Dot), SpellNeed(dot)));
+    SpellFacts bolt;
+    bolt.known = bolt.has_target = true;
+    CHECK(Allows(kAll & ~Mask(Dot), SpellNeed(bolt)));   // direct damage goes on
+}
+
+TEST_CASE("SelfControl: the role helpers read the switches from the snapshot", "[SelfControl]")
+{
+    // threat / aggro / aoeaggro / manamanagement decide without an intent, so the helpers read BotSnapshot::self_features.
+    std::string const view = ReadSourceFile(ModuleDir() / "Bot/BotSnapshotView.cpp");
+    CHECK(view.find("!self_allows(SelfControl::Threat)") != std::string::npos);
+    CHECK(view.find("if (!self_allows(SelfControl::Aggro))") != std::string::npos);
+    std::string const tank = ReadSourceFile(ModuleDir() / "Combat/Apl/ApTankThreat.h");
+    CHECK(tank.find("s.self_allows(SelfControl::AoeAggro)") != std::string::npos);
+    CHECK(tank.find("s.self_allows(SelfControl::Aggro)") != std::string::npos);
+    std::string const heal = ReadSourceFile(ModuleDir() / "Combat/Apl/ApClassicHeal.h");
+    CHECK(heal.find("s.self_allows(SelfControl::ManaManagement) ? ManaPct(s) : 100") != std::string::npos);
+    CHECK(heal.find("int32 const mana = ManaPct(s);") == std::string::npos);   // every planning spot uses PlanManaPct
+    std::string const builder = ReadSourceFile(ModuleDir() / "Bot/BotSnapshotBuilder.cpp");
+    CHECK(builder.find("snap->self_features = bot_ai->self_features();") != std::string::npos);
+}
+
+TEST_CASE("SelfControl: every role a class can pick has a Classic rotation", "[SelfControl]")
+{
+    // Phase 5: the combat routine layer is the APL registry (Combat/ApRegistry.h). Each role ClassCanRole allows must have its rotation
+    // registered for the spec ClassTables pins it to, so `.playerbot self role` never leaves a class without a routine.
+    std::string apl;
+    for (auto const& e : std::filesystem::directory_iterator(ModuleDir() / "Combat/Apl"))
+        if (e.path().filename().string().starts_with("Apl_Classic_"))
+            apl += ReadSourceFile(e.path());
+    struct C { uint8_t id; char const* name; };
+    for (C c : { C{ 1, "CLASS_WARRIOR" }, C{ 2, "CLASS_PALADIN" }, C{ 3, "CLASS_HUNTER" }, C{ 4, "CLASS_ROGUE" }, C{ 5, "CLASS_PRIEST" },
+                 C{ 7, "CLASS_SHAMAN" }, C{ 8, "CLASS_MAGE" }, C{ 9, "CLASS_WARLOCK" }, C{ 11, "CLASS_DRUID" } })
+    {
+        INFO(c.name);
+        std::string const reg = std::string("RegisterRotationOverride(") + c.name + ", ";
+        CHECK(apl.find(reg + "0,") != std::string::npos);   // auto / no talents
+        CHECK(apl.find(reg) != std::string::npos);
+    }
+    // The tank and healer specs the controller pins are registered (numeric or named constant in the Apl file).
+    CHECK(apl.find("RegisterRotationOverride(CLASS_WARRIOR, SPEC_PROTECTION, tank)") != std::string::npos);
+    CHECK(apl.find("RegisterRotationOverride(CLASS_PALADIN, SPEC_PROT, tank)") != std::string::npos);
+    CHECK(apl.find("RegisterRotationOverride(CLASS_PALADIN, SPEC_HOLY, healer)") != std::string::npos);
+    CHECK(apl.find("RegisterRotationOverride(CLASS_PRIEST, 257, healer)") != std::string::npos);
+    CHECK(apl.find("RegisterRotationOverride(CLASS_SHAMAN, SPEC_RESTO, resto)") != std::string::npos);
+    CHECK(apl.find("RegisterRotationOverride(CLASS_DRUID, 104, bear)") != std::string::npos);
+    CHECK(apl.find("RegisterRotationOverride(CLASS_DRUID, 105, healer)") != std::string::npos);
+    CHECK(Playerbot::TankSpecForClass(11) == 104u);
+    CHECK(Playerbot::HealerSpecForClass(11) == 105u);
+    CHECK(Playerbot::HealerSpecForClass(5) == 257u);
+}
+
+// ---- Phase 8 / 9 / 11: RaidBot, avoidance, profiles ----
+
+TEST_CASE("SelfControl: the RaidBot mode and the presets", "[SelfControl]")
+{
+    CHECK(Parse("mode raid").verb == Verb::Mode);
+    CHECK(Parse("mode raid").mode == SelfMode::Raid);
+    CHECK(std::string(ModeName(SelfMode::Raid)) == "raid");
+    // RaidBot: the CombatBot that starts no fight of its own.
+    CHECK(kRaidMode == (kAll & ~Mask(Npc | Pull)));
+    CHECK(Apply(Parse("mode raid"), kAll) == kRaidMode);
+    CHECK(Allows(kRaidMode, Engage));
+    // The presets of section 15.11 are the modes.
+    CHECK(Parse("preset solo").verb == Verb::Mode);
+    CHECK(Parse("preset solo").mode == SelfMode::Auto);
+    CHECK(Parse("preset dungeon").mode == SelfMode::Combat);
+    CHECK(Parse("preset raid").mode == SelfMode::Raid);
+    CHECK(Parse("preset party").verb == Verb::Invalid);
+    CHECK(ModeAfter(Parse("preset raid"), SelfMode::Auto) == SelfMode::Raid);
+    // status raid: group and raid awareness.
+    CHECK(Parse("status raid").verb == Verb::Status);
+    CHECK(Parse("status raid").raid_status);
+    CHECK_FALSE(Parse("status raid").has_group);
+    CHECK_FALSE(Parse("status").raid_status);
+}
+
+TEST_CASE("SelfControl: avoidance", "[SelfControl]")
+{
+    CHECK(ParseFeature("avoidance") == Mask(Avoidance));
+    CHECK(IdleRuleSelfFeatures("idle:flee_hazard") == Mask(Avoidance));
+    CHECK(IdleRuleSelfFeatures("idle:dungeon_step_out_dangerous_aura") == Mask(Avoidance));
+    CHECK(IdleRuleSelfFeatures("idle:surface_to_breathe") == 0u);   // breathing stays
+    std::string const idle = ReadSourceFile(ModuleDir() / "Bot/States/State_Idle.cpp");
+    size_t const a = idle.find("bool RaidHazardStepOut(BotSnapshotView const& s");
+    REQUIRE(a != std::string::npos);
+    CHECK(idle.find("if (!s.self_allows(SelfControl::Avoidance)) return false;", a) < idle.find("\n}\n", a));
+    // A self bot also steps out in the open world; other bots keep it to instances.
+    CHECK(idle.find("(!s.is_in_instance() && !s.raw().self_bot)", a) < idle.find("\n}\n", a));
+    std::string const builder = ReadSourceFile(ModuleDir() / "Bot/BotSnapshotBuilder.cpp");
+    CHECK(builder.find("if (haz_instance || (snap->self_bot && haz_combat))") != std::string::npos);
+}
+
+TEST_CASE("SelfControl: profiles", "[SelfControl]")
+{
+    CHECK(Parse("profile list").verb == Verb::Profile);
+    CHECK(Parse("profile list").profile == ProfileAction::List);
+    Command const s = Parse("profile save heal-raid_2");
+    CHECK(s.verb == Verb::Profile);
+    CHECK(s.profile == ProfileAction::Save);
+    CHECK(s.name == "heal-raid_2");
+    CHECK(Parse("profile load x").profile == ProfileAction::Load);
+    CHECK(Parse("profile delete x").profile == ProfileAction::Delete);
+    for (char const* bad : { "profile", "profile save", "profile wipe x", "profile save a b", "profile save abcdefghijklmnopqrstuvwxy",
+                             "profile save it's", "profile save a;b" })
+    {
+        INFO(bad);
+        CHECK(Parse(bad).verb == Verb::Invalid);
+    }
+    CHECK(ValidProfileName("tank"));
+    CHECK_FALSE(ValidProfileName(""));
+    CHECK_FALSE(ValidProfileName("a'b"));
+
+    // Round trip, and every damaged form is refused whole.
+    uint8_t const druid = 11, mage = 8;
+    ProfileData d;
+    d.features = kRaidMode & ~Mask(Loot);
+    d.role = SelfRole::Healer;
+    d.mode = SelfMode::Custom;
+    std::string const text = EncodeProfile(d);
+    CHECK(text == "self1;features=" + std::to_string(unsigned(d.features)) + ";role=healer;mode=custom");
+    ProfileData back;
+    REQUIRE(DecodeProfile(text, druid, back));
+    CHECK(back.features == d.features);
+    CHECK(back.role == SelfRole::Healer);
+    CHECK(back.mode == SelfMode::Custom);
+    CHECK_FALSE(DecodeProfile(text, mage, back));   // a mage cannot heal: the profile is not applied
+    for (char const* bad : { "", "self1", "self2;features=1;role=auto;mode=auto", "self1;features=1;role=auto",
+                             "self1;features=x;role=auto;mode=auto", "self1;features=99999999999;role=auto;mode=auto",
+                             "self1;features=1;role=king;mode=auto", "self1;features=1;role=auto;mode=fast",
+                             "self1;features=1;role=auto;mode=auto;extra=1", "self1;features=1;role=auto;mode" })
+    {
+        INFO(bad);
+        ProfileData x;
+        CHECK_FALSE(DecodeProfile(bad, druid, x));
+    }
+    // Unknown feature bits in a stored mask are dropped, not applied.
+    ProfileData z;
+    REQUIRE(DecodeProfile("self1;features=4294967295;role=auto;mode=auto", mage, z));
+    CHECK(z.features == kAll);
 }

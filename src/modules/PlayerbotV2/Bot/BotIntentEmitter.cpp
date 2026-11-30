@@ -1,4 +1,5 @@
 #include "BotIntentEmitter.h"
+#include "ClassTables.h"   // IsTankSpec: the tank area-aggro gate
 #include <atomic>
 #include <mutex>
 #include "BotAI.h"
@@ -263,6 +264,7 @@ SelfControl::Mask BotIntentEmitter::self_spell_need(uint32 spell_id, ObjectGuid 
     f.on_pet      = f.has_target && !my_pet.IsEmpty() && target == my_pet;
     f.pet_cast    = pet;
     f.auto_repeat = si->IsAutoRepeatRangedSpell();
+    f.raid_group  = school_snap_ && school_snap_->combat.raid_group;
     // Magic / curse vs poison / disease removal, read from a dispel effect's dispel type (also through a periodic triggered spell:
     // Abolish Poison / Disease cure by a spell they trigger).
     auto const note_dispel = [&f](SpellEffectInfo const& eff)
@@ -286,6 +288,8 @@ SelfControl::Mask BotIntentEmitter::self_spell_need(uint32 spell_id, ObjectGuid 
             f.summons_pet = true;
         if (eff.IsEffect(SPELL_EFFECT_ATTACK_ME) || eff.IsAura(SPELL_AURA_MOD_TAUNT))
             f.taunts = true;
+        if (eff.IsAura(SPELL_AURA_PERIODIC_DAMAGE) || eff.IsAura(SPELL_AURA_PERIODIC_DAMAGE_PERCENT) || eff.IsAura(SPELL_AURA_PERIODIC_LEECH))
+            f.periodic_damage = true;
         note_dispel(eff);
         if (eff.IsAura(SPELL_AURA_PERIODIC_TRIGGER_SPELL) && eff.TriggerSpell)
             if (SpellInfo const* trig = sSpellMgr->GetSpellInfo(eff.TriggerSpell, DIFFICULTY_NONE))
@@ -359,8 +363,13 @@ SelfControl::FightStart BotIntentEmitter::fight_start(ObjectGuid target, bool gr
 
 bool BotIntentEmitter::aoe_denied(uint32 spell_id) const
 {
-    // The owner's "aoe off" (snapshot), or a self bot's player who switched the aoe feature off (SelfControl::Aoe).
-    if (!school_snap_ || !spell_id || !(school_snap_->aoe_denied || !self_allows(SelfControl::Aoe)))
+    // The owner's "aoe off" (snapshot), or a self bot's player who switched the aoe feature off (SelfControl::Aoe), or the area
+    // threat of a self bot tank whose player keeps it (SelfControl::AoeAggro).
+    if (!school_snap_ || !spell_id)
+        return false;
+    bool const tank_area_kept = !self_allows(SelfControl::AoeAggro) &&
+        IsTankSpec(school_snap_->identity.cls, uint16(school_snap_->identity.spec));
+    if (!(school_snap_->aoe_denied || !self_allows(SelfControl::Aoe) || tank_area_kept))
         return false;
     SpellInfo const* si = sSpellMgr->GetSpellInfo(spell_id, DIFFICULTY_NONE);
     if (!si)

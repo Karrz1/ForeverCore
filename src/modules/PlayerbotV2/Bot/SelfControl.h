@@ -58,11 +58,21 @@ enum Feature : Mask
     AutoDefense = 1u << 19,  // defensive cooldowns (kDefensiveCooldowns: Shield Wall, Evasion, Ice Block, Divine Shield ...)
     Interrupt  = 1u << 20,   // interrupting and silencing a casting enemy (Pummel, Kick, Counterspell, Earth Shock on a caster ...)
     Cooldowns  = 1u << 21,   // offensive and healing cooldowns (kOffensiveCooldowns: Recklessness, Arcane Power, Rapid Fire ...)
+    HealSelf   = 1u << 22,   // heals on itself
+    HealGroup  = 1u << 23,   // heals on others while in a party (not a raid group)
+    HealRaid   = 1u << 24,   // heals on others while in a raid group
+    ManaManagement = 1u << 25,   // the healer's mana saving: smaller ranks and no top-ups when low (ApClassicHeal PlanManaPct)
+    Threat     = 1u << 26,   // threat awareness: a DPS holds back while the tank builds threat (BotSnapshotView::threat_hold)
+    Aggro      = 1u << 27,   // tank: picks up mobs on other members (loose attackers, threat spread)
+    AoeAggro   = 1u << 28,   // tank: area threat (Thunder Clap, Consecration, Swipe, Challenging Shout / Roar)
+    Dot        = 1u << 29,   // damage over time spells (Rend, Corruption, Shadow Word: Pain, Serpent Sting ...)
+    Avoidance  = 1u << 30,   // stepping out of hostile damaging ground zones (Rain of Fire, poison clouds, void zones, traps)
 };
 
 // Every feature that exists. A bit that is not in here is cleared wherever a mask comes in (command, add-on, profile).
 constexpr Mask kAll = Combat | Heal | Pull | Move | Npc | Loot | AutoAttack | Engage | Aoe | Taunt | Resurrect | Dispel | Cleanse |
-                      Pet | Buff | Potion | Recovery | Targeting | Facing | AutoDefense | Interrupt | Cooldowns;
+                      Pet | Buff | Potion | Recovery | Targeting | Facing | AutoDefense | Interrupt | Cooldowns | HealSelf | HealGroup |
+                      HealRaid | ManaManagement | Threat | Aggro | AoeAggro | Dot | Avoidance;
 
 // The groups of `.playerbot self status <group>` (the specification's command sections).
 enum class FeatureGroup : uint8_t { General, Combat, Tank, Healer, Dps };
@@ -80,17 +90,26 @@ inline constexpr FeatureName kFeatures[] = {
     { Facing,     "facing",       "turning to the target",  FeatureGroup::General },
     { AutoDefense, "autodefense", "defensive cooldowns",    FeatureGroup::General },
     { Interrupt,  "interrupt",    "interrupts",             FeatureGroup::General },
+    { Avoidance,  "avoidance",    "leaving hazard zones",   FeatureGroup::General },
     { Combat,     "combat",       "combat rotation",        FeatureGroup::Combat  },
     { Pull,       "pull",         "pulling",                FeatureGroup::Combat  },
     { Engage,     "engage",       "joining fights",         FeatureGroup::Combat  },
     { Aoe,        "aoe",          "area spells",            FeatureGroup::Combat  },
     { Cooldowns,  "cooldowns",    "offensive cooldowns",    FeatureGroup::Combat  },
+    { Threat,     "threat",       "threat awareness",       FeatureGroup::Combat  },
     { Taunt,      "taunt",        "taunts",                 FeatureGroup::Tank    },
+    { Aggro,      "aggro",        "picking up loose mobs",  FeatureGroup::Tank    },
+    { AoeAggro,   "aoeaggro",     "area threat",            FeatureGroup::Tank    },
     { Heal,       "heal",         "heals",                  FeatureGroup::Healer  },
     { Resurrect,  "resurrect",    "resurrection",           FeatureGroup::Healer  },
     { Dispel,     "dispel",       "magic and curses",       FeatureGroup::Healer  },
     { Cleanse,    "cleanse",      "poisons and diseases",   FeatureGroup::Healer  },
+    { HealSelf,   "healself",     "heals on itself",        FeatureGroup::Healer  },
+    { HealGroup,  "healgroup",    "heals in a party",       FeatureGroup::Healer  },
+    { HealRaid,   "healraid",     "heals in a raid",        FeatureGroup::Healer  },
+    { ManaManagement, "manamanagement", "mana saving",      FeatureGroup::Healer  },
     { Pet,        "pet",          "pet",                    FeatureGroup::Dps     },
+    { Dot,        "dotmanagement", "damage over time",      FeatureGroup::Dps     },
 };
 
 inline char const* NameOf(Feature f)
@@ -127,6 +146,15 @@ inline Mask ParseFeature(std::string_view w)
     if (w == "autodefense" || w == "defense" || w == "defensive" || w == "defensives") return AutoDefense;
     if (w == "interrupt" || w == "interrupts" || w == "kick")           return Interrupt;
     if (w == "cooldowns" || w == "cooldown" || w == "cds" || w == "burst") return Cooldowns;
+    if (w == "healself")                                                return HealSelf;
+    if (w == "healgroup" || w == "healparty")                           return HealGroup;
+    if (w == "healraid")                                                return HealRaid;
+    if (w == "manamanagement" || w == "mana" || w == "manasaving")     return ManaManagement;
+    if (w == "threat")                                                  return Threat;
+    if (w == "aggro")                                                   return Aggro;
+    if (w == "aoeaggro")                                                return AoeAggro;
+    if (w == "dotmanagement" || w == "dot" || w == "dots")              return Dot;
+    if (w == "avoidance" || w == "avoid")                               return Avoidance;
     return 0;
 }
 
@@ -134,11 +162,8 @@ inline Mask ParseFeature(std::string_view w)
 // switch that does nothing; each one moves to ParseFeature when its phase gives it an effect.
 inline char const* NotYet(std::string_view w)
 {
-    if (w == "aggro" || w == "aoeaggro" || w == "threat" || w == "healself" || w == "healgroup" ||
-        w == "healraid" || w == "manamanagement" || w == "singletarget" || w == "dotmanagement")
-        return "comes with the tank / healer / DPS phase";
-    if (w == "avoidance")
-        return "comes with the avoidance phase";
+    if (w == "singletarget")
+        return "not supported: every rotation needs its single-target spells; use aoe off for single target only";
     return nullptr;
 }
 
@@ -163,8 +188,12 @@ inline std::string Describe(Mask mask, FeatureGroup const* only = nullptr)
 inline std::vector<std::string> Warnings(Mask mask)
 {
     std::vector<std::string> w;
+    if (!(mask & Heal))
+        for (Feature f : { HealSelf, HealGroup, HealRaid })
+            if (mask & f)
+                w.push_back(std::string(NameOf(f)) + " is on but heal is off: it does nothing");
     if (!(mask & Combat))
-        for (Feature f : { Pull, Engage, AutoAttack, Aoe, Taunt, Interrupt })
+        for (Feature f : { Pull, Engage, AutoAttack, Aoe, Taunt, Interrupt, Dot, Aggro, AoeAggro })
             if (mask & f)
                 w.push_back(std::string(NameOf(f)) + " is on but combat is off: it does nothing");
     return w;
@@ -172,8 +201,10 @@ inline std::vector<std::string> Warnings(Mask mask)
 
 // ---- Modes ----
 // AUTO: everything (the full bot life). COMBAT: the CombatBot - fights, moves, pulls, loots and recovers, but no quests, NPCs or town
-// life (the npc feature off). CUSTOM: the player's own mix; any feature change makes the mode custom. RAID comes with RaidBot.
-enum class SelfMode : uint8_t { Auto = 0, Combat, Custom };
+// life (the npc feature off). RAID: the RaidBot - as combat, and it starts no fight of its own (pull off): it joins the group's
+// fights and follows the raid layer's assignments (marks, interrupt and heal slots, boss tactics). CUSTOM: the player's own mix;
+// any feature change makes the mode custom.
+enum class SelfMode : uint8_t { Auto = 0, Combat, Custom, Raid };
 
 inline char const* ModeName(SelfMode m)
 {
@@ -181,11 +212,13 @@ inline char const* ModeName(SelfMode m)
     {
         case SelfMode::Combat: return "combat";
         case SelfMode::Custom: return "custom";
+        case SelfMode::Raid:   return "raid";
         default:               return "auto";
     }
 }
 
 constexpr Mask kCombatMode = kAll & ~Mask(Npc);
+constexpr Mask kRaidMode   = kAll & ~Mask(Npc | Pull);
 
 // The features a mode switches to; Custom keeps the player's mix.
 inline Mask ModeMask(SelfMode m, Mask current)
@@ -194,6 +227,7 @@ inline Mask ModeMask(SelfMode m, Mask current)
     {
         case SelfMode::Auto:   return kAll;
         case SelfMode::Combat: return kCombatMode;
+        case SelfMode::Raid:   return kRaidMode;
         default:               return current;
     }
 }
@@ -329,6 +363,8 @@ struct SpellFacts
     bool target_casting = false;   // the target is casting right now (NearbyUnit::is_casting)
     bool on_selection = true;   // the target is the player's own selected target (or the spell has no unit target)
     uint32_t first_rank = 0;    // the spell's first rank (SpellMgr::GetFirstSpellInChain), for the cooldown lists
+    bool periodic_damage = false;   // a periodic damage aura (a DoT)
+    bool raid_group  = false;   // the bot is in a raid group (heals on others then need HealRaid, else HealGroup)
 };
 
 // The cooldowns the Classic rotations use (Combat/Apl/Apl_Classic_*.cpp constants, vanilla rank-1 ids). A test checks every id here
@@ -392,7 +428,8 @@ inline Mask SpellKindNeed(SpellFacts const& f)
         if (f.pet_cast)                  return Pet;
         if (f.resurrects)                return Resurrect;
         if (f.on_pet || f.summons_pet)   return Pet;
-        if (f.heals)                     return Heal;
+        if (f.heals)
+            return Mask(Heal | (f.on_self || !f.has_target ? HealSelf : f.raid_group ? HealRaid : HealGroup));
         if (f.dispels)                   return Dispel;
         if (f.cleanses)                  return Cleanse;
         return f.has_target && !f.on_self ? Mask(Buff) : Mask(0);
@@ -405,6 +442,7 @@ inline Mask SpellKindNeed(SpellFacts const& f)
     if (f.pet_cast)    need |= Pet;
     if (f.interrupts && f.target_casting) need |= Interrupt;
     if (f.has_target && !f.on_selection)  need |= Targeting;
+    if (f.periodic_damage)                need |= Dot;
     return need;
 }
 
@@ -441,7 +479,21 @@ inline Mask IntentNeed(IntentKind k, FightStart fight, bool on_selection = true)
 constexpr bool Allows(Mask have, Mask need) { return (have & need) == need; }
 
 // ---- The `.playerbot self` command words (pure parse; the handler in cs_playerbot_v2.cpp carries it out) ----
-enum class Verb : uint8_t { Status, On, Off, Help, Reset, Set, Only, Role, Mode, Invalid };
+enum class Verb : uint8_t { Status, On, Off, Help, Reset, Set, Only, Role, Mode, Profile, Invalid };
+
+enum class ProfileAction : uint8_t { List, Save, Load, Delete };
+
+// A profile name: 1-24 characters a-z, 0-9, '_' or '-' (already lower case from SplitWords). Kept short and plain so it is safe in
+// SQL, in the add-on wire and in a chat line.
+inline bool ValidProfileName(std::string_view n)
+{
+    if (n.empty() || n.size() > 24)
+        return false;
+    for (char c : n)
+        if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-'))
+            return false;
+    return true;
+}
 
 struct Command
 {
@@ -451,7 +503,10 @@ struct Command
     bool        has_group = false;     // Status: only this group
     FeatureGroup group = FeatureGroup::General;
     SelfRole    role = SelfRole::Auto; // Role
-    SelfMode    mode = SelfMode::Auto; // Mode
+    SelfMode    mode = SelfMode::Auto; // Mode (also preset solo / dungeon / raid)
+    bool        raid_status = false;   // Status: `status raid` (group and raid awareness)
+    ProfileAction profile = ProfileAction::List;   // Profile
+    std::string name;                  // Profile: the profile name
     std::string error;                 // Invalid: what is wrong, for the reply
 };
 
@@ -487,7 +542,9 @@ inline std::vector<std::string> SplitWords(std::string_view arg)
 //   only <feature> [<feature> ...]
 //   <feature> on|off [<feature> on|off ...]    (the short form of set: `.playerbot self loot off`)
 //   role auto|tank|healer|dps
-//   mode auto|combat|custom
+//   mode auto|combat|raid|custom          preset solo|dungeon|raid   (solo = auto, dungeon = combat, raid = raid)
+//   status raid
+//   profile list | profile save|load|delete <name>
 inline Command Parse(std::string_view arg)
 {
     std::vector<std::string> const words = SplitWords(arg);
@@ -496,7 +553,12 @@ inline Command Parse(std::string_view arg)
     auto const unknown = [](std::string const& w)
     {
         if (char const* why = NotYet(w))
-            return "'" + w + "' is not available yet (" + why + ")";
+        {
+            std::string const reason = why;
+            if (reason.starts_with("not supported"))
+                return "'" + w + "' is " + reason;
+            return "'" + w + "' is not available yet (" + reason + ")";
+        }
         return "unknown feature '" + w + "'";
     };
     auto const features_from = [&](size_t from, Mask& out) -> bool
@@ -542,7 +604,7 @@ inline Command Parse(std::string_view arg)
         else if (g == "tank")    c.group = FeatureGroup::Tank;
         else if (g == "healer")  c.group = FeatureGroup::Healer;
         else if (g == "dps")     c.group = FeatureGroup::Dps;
-        else if (g == "raid")    return fail("'status raid' is not available yet (comes with the RaidBot phase)");
+        else if (g == "raid")    { c.raid_status = true; c.has_group = false; }
         else                     return fail("unknown status group '" + g + "'");
         c.verb = Verb::Status;
         return c;
@@ -565,18 +627,42 @@ inline Command Parse(std::string_view arg)
     }
     if (w0 == "mode")
     {
-        if (words.size() != 2) return fail("expected mode auto|combat|custom");
+        if (words.size() != 2) return fail("expected mode auto|combat|raid|custom");
         std::string const& m = words[1];
         if (m == "auto")                   c.mode = SelfMode::Auto;
         else if (m == "combat")            c.mode = SelfMode::Combat;
+        else if (m == "raid")              c.mode = SelfMode::Raid;
         else if (m == "custom")            c.mode = SelfMode::Custom;
-        else if (m == "raid")              return fail("'mode raid' is not available yet (comes with the RaidBot phase)");
         else                               return fail("unknown mode '" + m + "'");
         c.verb = Verb::Mode;
         return c;
     }
-    if (w0 == "profile" || w0 == "preset")
-        return fail("'" + w0 + "' is not available yet (comes with its phase)");
+    if (w0 == "preset")
+    {
+        if (words.size() != 2) return fail("expected preset solo|dungeon|raid");
+        std::string const& p = words[1];
+        if (p == "solo")                   c.mode = SelfMode::Auto;
+        else if (p == "dungeon")           c.mode = SelfMode::Combat;
+        else if (p == "raid")              c.mode = SelfMode::Raid;
+        else                               return fail("unknown preset '" + p + "'");
+        c.verb = Verb::Mode;
+        return c;
+    }
+    if (w0 == "profile")
+    {
+        if (words.size() == 2 && words[1] == "list") { c.verb = Verb::Profile; c.profile = ProfileAction::List; return c; }
+        if (words.size() != 3) return fail("expected profile list | profile save|load|delete <name>");
+        std::string const& a = words[1];
+        if (a == "save")        c.profile = ProfileAction::Save;
+        else if (a == "load")   c.profile = ProfileAction::Load;
+        else if (a == "delete") c.profile = ProfileAction::Delete;
+        else                    return fail("unknown profile action '" + a + "'");
+        if (!ValidProfileName(words[2]))
+            return fail("a profile name is 1-24 letters, digits, '_' or '-'");
+        c.name = words[2];
+        c.verb = Verb::Profile;
+        return c;
+    }
     if (w0 == "on")
     {
         if (!features_from(1, c.on)) return fail(c.error);
@@ -633,6 +719,80 @@ inline SelfMode ModeAfter(Command const& c, SelfMode current)
     }
 }
 
+// ---- Profiles: what is stored (playerbot_v2_squad_preset.payload_json, preset_name "self:<name>") ----
+// "self1;features=<mask>;role=<role>;mode=<mode>". Decode validates every part: an unknown version, a missing or broken field, a
+// role the class cannot play or a mode name it does not know make the whole profile invalid, so a damaged row never half-applies.
+struct ProfileData { Mask features = kAll; SelfRole role = SelfRole::Auto; SelfMode mode = SelfMode::Auto; };
+
+inline std::string EncodeProfile(ProfileData const& d)
+{
+    return std::string("self1;features=") + std::to_string(unsigned(Sanitize(d.features))) + ";role=" + RoleName(d.role) +
+           ";mode=" + ModeName(d.mode);
+}
+
+inline bool DecodeProfile(std::string_view text, uint8_t cls, ProfileData& out)
+{
+    ProfileData d;
+    bool has_features = false, has_role = false, has_mode = false;
+    size_t pos = 0;
+    bool first = true;
+    while (pos <= text.size())
+    {
+        size_t end = text.find(';', pos);
+        if (end == std::string_view::npos) end = text.size();
+        std::string_view const part = text.substr(pos, end - pos);
+        pos = end + 1;
+        if (first)
+        {
+            if (part != "self1") return false;
+            first = false;
+            continue;
+        }
+        size_t const eq = part.find('=');
+        if (eq == std::string_view::npos) return false;
+        std::string_view const key = part.substr(0, eq), val = part.substr(eq + 1);
+        if (key == "features")
+        {
+            if (val.empty() || val.size() > 10) return false;
+            uint64_t v = 0;
+            for (char ch : val)
+            {
+                if (ch < '0' || ch > '9') return false;
+                v = v * 10 + uint64_t(ch - '0');
+            }
+            if (v > 0xFFFFFFFFull) return false;
+            d.features = Sanitize(Mask(v));
+            has_features = true;
+        }
+        else if (key == "role")
+        {
+            if (val == "auto") d.role = SelfRole::Auto;
+            else if (val == "tank") d.role = SelfRole::Tank;
+            else if (val == "healer") d.role = SelfRole::Healer;
+            else if (val == "dps") d.role = SelfRole::Dps;
+            else return false;
+            if (!ClassCanRole(cls, d.role)) return false;
+            has_role = true;
+        }
+        else if (key == "mode")
+        {
+            if (val == "auto") d.mode = SelfMode::Auto;
+            else if (val == "combat") d.mode = SelfMode::Combat;
+            else if (val == "raid") d.mode = SelfMode::Raid;
+            else if (val == "custom") d.mode = SelfMode::Custom;
+            else return false;
+            has_mode = true;
+        }
+        else
+            return false;
+        if (end == text.size()) break;
+    }
+    if (first || !has_features || !has_role || !has_mode)
+        return false;
+    out = d;
+    return true;
+}
+
 // ---- Idle rules: the features a rule needs, by its name ----
 // IdleRuleRegistry::tick skips the rule while one of them is off. 0 = the rule runs whatever the mask (survival, rest, group invites,
 // upkeep the bot does where it stands).
@@ -680,6 +840,10 @@ inline Mask IdleRuleSelfFeatures(std::string_view name)
     // Potions in and out of combat (the combat survival item is gated in State_InCombat MaybeUseSurvivalItem).
     if (starts("idle:ic_potion") || starts("idle:ooc_potion"))
         need |= Potion;
+    // Stepping out of hazards (the in-combat ground-zone step-out is gated in State_Idle RaidHazardStepOut / AreaAttackStepOut).
+    if (starts("idle:flee_hazard") || starts("idle:dungeon_step_out_dangerous_aura") || starts("idle:dungeon_spread_on_self_aura") ||
+        starts("idle:phase_aware_spread") || starts("idle:arena_avoid_hazard"))
+        need |= Avoidance;
     // The pet: calling, healing, recalling, assisting, swapping and taming.
     if (starts("idle:pet") || starts("idle:assist_pet") || starts("idle:bg_pet") || starts("idle:tame_beast"))
         need |= Pet;

@@ -13,6 +13,7 @@
 
 #include "Bot/SelfControl.h"
 #include <string>
+#include <vector>
 
 class Player;
 
@@ -58,6 +59,18 @@ RoleResult SetRole(Player* me, SelfRole role);
 
 // Records the mode a command leaves (SelfControl::ModeAfter); the features it brings are set with SetFeatures.
 void SetMode(Player* me, SelfMode mode);
+
+// Group and raid awareness for `status raid`, read live from the player's Group on the world thread:
+// "group=raid members=12 online=11 alive=10 dead=1 subgroup=2 maintank=Name mainassist=none" ("group=none" outside a group).
+std::string GroupStatusLine(Player const* me);
+
+// Profiles: the player's switches, role and mode under a name, per account, in playerbot_v2_squad_preset (preset_name
+// "self:<name>"; no new table). Names are checked by SelfControl::ValidProfileName before they get here.
+enum class ProfileResult : uint8_t { Ok, NotFound, Invalid, NotReady };
+ProfileResult SaveProfile(Player* me, std::string const& name);
+ProfileResult LoadProfile(Player* me, std::string const& name);      // applies features, role and mode
+ProfileResult DeleteProfile(Player* me, std::string const& name);
+std::vector<std::string> ListProfiles(Player const* me);
 
 // One line, key=value, the same for the chat reply and the add-on:
 // "attached=1 marked=1 keys=client mode=auto role=auto features=4194303 move=on ...". With a group only that group's features.

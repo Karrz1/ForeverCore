@@ -44,6 +44,11 @@ Results (Phase 4, 2026-11-29): `tests.exe` (whole suite): All tests passed (3413
 New test cases: targeting / interrupts / cooldowns, cooldown ids checked against the Classic APL constants, modes, facing off also
 stops the turn before a cast. Checks 25-32 below are not done yet.
 
+Results (Phases 5-11, 2026-11-30): `tests.exe` (whole suite): All tests passed (341750 assertions in 1246 test cases).
+New test cases: heals on itself / in a party / in a raid, damage over time, the role helpers read the snapshot switches, every role
+has a Classic rotation, the RaidBot mode and presets, avoidance (incl. the open-world step-out of a self bot), profiles (parse,
+names, encode / decode, damaged rows, a role the class cannot play). Checks 33-44 and the class check below are not done yet.
+
 ## Manual in-game checks (cannot be automated: they need a live client)
 
 | # | Step | Expected |
@@ -80,3 +85,33 @@ stops the turn before a cast. Checks 25-32 below are not done yet.
 | 30 | `.playerbot self mode combat` | status `mode=combat`, `npc=off`; the bot fights, pulls and loots but takes no quests, visits no vendors, does not wander through towns |
 | 31 | `.playerbot self loot off` after `mode combat` | status `mode=custom` |
 | 32 | `.playerbot self mode auto`, then `mode raid` | all features on, `mode=auto`; `mode raid` is refused as not available yet |
+| 33 | `.playerbot self healself off` as a healer, take damage | heals the group, not itself |
+| 34 | `.playerbot self healgroup off` in a party / `healraid off` in a raid | no heals on others in that setting; healing itself goes on |
+| 35 | `.playerbot self manamanagement off` as a healer at low mana | keeps casting its normal / big heals instead of saving mana |
+| 36 | `.playerbot self threat off` as DPS next to a bot tank on a fresh pull | does not wait for the tank's threat |
+| 37 | `.playerbot self aggro off` as a tank while a mob hits the healer | does not run to pick it up (taunt is a separate switch) |
+| 38 | `.playerbot self aoeaggro off` as a tank in a pack | no Thunder Clap / Consecration / Swipe / Challenging Shout |
+| 39 | `.playerbot self dotmanagement off` as warlock / priest / hunter | no Corruption / Shadow Word: Pain / Serpent Sting; direct damage goes on |
+| 40 | stand in a mob's Rain of Fire / poison cloud in the open world with the self bot on | it steps out; with `avoidance off` it stays |
+| 41 | `.playerbot self mode raid` (or `preset raid`) | status `mode=raid`, `npc=off pull=off`; joins the group's fights, starts none |
+| 42 | `.playerbot self status raid` in a party / raid | real numbers: members, online, alive, dead, subgroup (raid), main tank / assist |
+| 43 | `.playerbot self profile save test`, change switches, `profile load test`, `profile list`, `profile delete test` | the saved switches, role and mode come back; list shows `test`; after delete `no profile 'test'` |
+| 44 | `profile save healer` on a druid with `role healer`, then `profile load healer` on a mage | refused: invalid for this character, nothing changed |
+
+## Class check (Phase 7, in game)
+
+For each class and role: `.playerbot self role <role>`, fight a few mobs (a group for tank / healer), and note anything wrong
+(a spell it never uses, one it spams, one it should not have yet, running out of resources). The rotations are the existing Classic
+APLs; this checks them with a self bot.
+
+| Class | Roles to check | Result |
+| --- | --- | --- |
+| Warrior | tank, dps | open |
+| Paladin | tank, healer, dps | open |
+| Hunter | dps (with pet) | open |
+| Rogue | dps | open |
+| Priest | healer, dps | open |
+| Shaman | healer, dps | open |
+| Mage | dps | open |
+| Warlock | dps (with pet) | open |
+| Druid | tank, healer, dps | open |

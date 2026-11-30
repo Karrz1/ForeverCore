@@ -15,6 +15,9 @@
 #include "Util/ConfigReader.h"
 #include "Api/ClassicSpec.h"
 #include "Bot/ClassTables.h"
+#include "DatabaseEnv.h"
+#include "Group.h"
+#include "ObjectAccessor.h"
 #include "Log.h"
 #include "MotionMaster.h"
 #include "Player.h"
@@ -207,6 +210,110 @@ void SetMode(Player* me, SelfMode mode)
     if (!me)
         return;
     Prefs::Instance().SetMode(IdOf(me), mode);
+}
+
+std::string GroupStatusLine(Player const* me)
+{
+    if (!me)
+        return "group=none";
+    Group const* g = me->GetGroup();
+    if (!g)
+        return "group=none";
+    uint32 members = 0, online = 0, alive = 0, dead = 0;
+    std::string main_tank = "none", main_assist = "none";
+    for (Group::MemberSlot const& slot : g->GetMemberSlots())
+    {
+        ++members;
+        if (slot.flags & MEMBER_FLAG_MAINTANK)   main_tank = slot.name;
+        if (slot.flags & MEMBER_FLAG_MAINASSIST) main_assist = slot.name;
+        Player const* m = ObjectAccessor::FindConnectedPlayer(slot.guid);
+        if (!m)
+            continue;
+        ++online;
+        if (m->IsAlive()) ++alive; else ++dead;
+    }
+    std::string out = std::string("group=") + (g->isRaidGroup() ? "raid" : "party");
+    out += " members=" + std::to_string(members) + " online=" + std::to_string(online) + " alive=" + std::to_string(alive) +
+           " dead=" + std::to_string(dead);
+    if (g->isRaidGroup())
+        out += " subgroup=" + std::to_string(unsigned(g->GetMemberGroup(me->GetGUID())) + 1);
+    out += " maintank=" + main_tank + " mainassist=" + main_assist;
+    return out;
+}
+
+namespace {
+std::string ProfileKey(std::string const& name) { return "self:" + name; }   // ValidProfileName: nothing to escape
+}
+
+ProfileResult SaveProfile(Player* me, std::string const& name)
+{
+    if (!me || !me->GetSession() || !ValidProfileName(name))
+        return me ? ProfileResult::Invalid : ProfileResult::NotReady;
+    BotId const id = IdOf(me);
+    ProfileData d;
+    d.features = Prefs::Instance().Get(id);
+    d.role     = Prefs::Instance().GetRole(id);
+    d.mode     = Prefs::Instance().GetMode(id);
+    CharacterDatabase.DirectPExecute(
+        "REPLACE INTO playerbot_v2_squad_preset (owner_account_id, preset_name, payload_json) VALUES ({}, '{}', '{}')",
+        me->GetSession()->GetAccountId(), ProfileKey(name), EncodeProfile(d));
+    return ProfileResult::Ok;
+}
+
+ProfileResult LoadProfile(Player* me, std::string const& name)
+{
+    if (!me || !me->GetSession())
+        return ProfileResult::NotReady;
+    if (!ValidProfileName(name))
+        return ProfileResult::Invalid;
+    QueryResult r = CharacterDatabase.PQuery(
+        "SELECT payload_json FROM playerbot_v2_squad_preset WHERE owner_account_id = {} AND preset_name = '{}'",
+        me->GetSession()->GetAccountId(), ProfileKey(name));
+    if (!r)
+        return ProfileResult::NotFound;
+    ProfileData d;
+    if (!DecodeProfile(r->Fetch()[0].GetString(), me->GetClass(), d))
+        return ProfileResult::Invalid;   // damaged, or a role this character's class cannot play: nothing is applied
+    SetFeatures(me, d.features);
+    SetMode(me, d.mode);
+    SetRole(me, d.role);
+    return ProfileResult::Ok;
+}
+
+ProfileResult DeleteProfile(Player* me, std::string const& name)
+{
+    if (!me || !me->GetSession())
+        return ProfileResult::NotReady;
+    if (!ValidProfileName(name))
+        return ProfileResult::Invalid;
+    QueryResult r = CharacterDatabase.PQuery(
+        "SELECT 1 FROM playerbot_v2_squad_preset WHERE owner_account_id = {} AND preset_name = '{}'",
+        me->GetSession()->GetAccountId(), ProfileKey(name));
+    if (!r)
+        return ProfileResult::NotFound;
+    CharacterDatabase.DirectPExecute(
+        "DELETE FROM playerbot_v2_squad_preset WHERE owner_account_id = {} AND preset_name = '{}'",
+        me->GetSession()->GetAccountId(), ProfileKey(name));
+    return ProfileResult::Ok;
+}
+
+std::vector<std::string> ListProfiles(Player const* me)
+{
+    std::vector<std::string> out;
+    if (!me || !me->GetSession())
+        return out;
+    QueryResult r = CharacterDatabase.PQuery(
+        "SELECT preset_name FROM playerbot_v2_squad_preset WHERE owner_account_id = {} AND preset_name LIKE 'self:%' "
+        "ORDER BY preset_name", me->GetSession()->GetAccountId());
+    if (!r)
+        return out;
+    do
+    {
+        std::string const key = r->Fetch()[0].GetString();
+        if (key.size() > 5)
+            out.push_back(key.substr(5));
+    } while (r->NextRow());
+    return out;
 }
 
 SelfStatus Query(Player const* me)

@@ -8970,7 +8970,8 @@ public:
         {
             handler->SendSysMessage("Usage: .playerbot self on [<feature> ...] | off | status [general|combat|tank|healer|dps] | help | reset");
             handler->SendSysMessage("       .playerbot self set <feature> on|off [...] | <feature> on|off | only <feature> [...]");
-            handler->SendSysMessage("       .playerbot self role auto|tank|healer|dps | mode auto|combat|custom");
+            handler->SendSysMessage("       .playerbot self role auto|tank|healer|dps | mode auto|combat|raid|custom | preset solo|dungeon|raid");
+            handler->SendSysMessage("       .playerbot self status raid | profile list | profile save|load|delete <name>");
             std::string names;
             for (SC::FeatureName const& f : SC::kFeatures)
             {
@@ -8983,8 +8984,52 @@ public:
         switch (cmd.verb)
         {
             case SC::Verb::Status:
+                if (cmd.raid_status)
+                {
+                    SC::SelfStatus const st = SC::Query(me);
+                    handler->PSendSysMessage("Self-bot raid: %s mode=%s role=%s", SC::GroupStatusLine(me).c_str(),
+                                             SC::ModeName(st.mode), SC::RoleName(st.role));
+                    return true;
+                }
                 status_line(cmd.has_group ? &cmd.group : nullptr);
                 return true;
+            case SC::Verb::Profile:
+            {
+                if (cmd.profile == SC::ProfileAction::List)
+                {
+                    std::vector<std::string> const names = SC::ListProfiles(me);
+                    std::string joined;
+                    for (std::string const& n : names) { if (!joined.empty()) joined += ' '; joined += n; }
+                    handler->PSendSysMessage("Self-bot profiles: %s", joined.empty() ? "none" : joined.c_str());
+                    return true;
+                }
+                SC::ProfileResult r = SC::ProfileResult::NotReady;
+                char const* done = "";
+                switch (cmd.profile)
+                {
+                    case SC::ProfileAction::Save:   r = SC::SaveProfile(me, cmd.name);   done = "saved";   break;
+                    case SC::ProfileAction::Load:   r = SC::LoadProfile(me, cmd.name);   done = "loaded";  break;
+                    case SC::ProfileAction::Delete: r = SC::DeleteProfile(me, cmd.name); done = "deleted"; break;
+                    default: break;
+                }
+                switch (r)
+                {
+                    case SC::ProfileResult::Ok:
+                        handler->PSendSysMessage("Self-bot profile %s: %s.", cmd.name.c_str(), done);
+                        if (cmd.profile == SC::ProfileAction::Load)
+                            status_line(nullptr);
+                        return true;
+                    case SC::ProfileResult::NotFound:
+                        handler->PSendSysMessage("Self-bot: no profile '%s'.", cmd.name.c_str());
+                        return false;
+                    case SC::ProfileResult::Invalid:
+                        handler->PSendSysMessage("Self-bot: profile '%s' is invalid for this character; nothing changed.", cmd.name.c_str());
+                        return false;
+                    default:
+                        handler->SendSysMessage("Self-bot: could not reach the profiles.");
+                        return false;
+                }
+            }
             case SC::Verb::Role:
                 switch (SC::SetRole(me, cmd.role))
                 {

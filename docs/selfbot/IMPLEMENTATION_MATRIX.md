@@ -11,7 +11,7 @@ self bot:
 
 The older branch `feature/selfbot-features` was ported to 0.1.40 in Phase 2 (six features: combat, heal, pull, move, npc, loot).
 
-Last update: Phase 4, 2026-11-29. `TESTED` = unit tested and passed the in-game checks of SELF_CONTROL_TESTING.md (runs 1 and 2). `IMPLEMENTED` = in code on `feature/selfcontrol`, unit tested where marked, **not yet checked in game** (SELF_CONTROL_TESTING.md lists the in-game checks).
+Last update: Phase 11, 2026-11-30. `TESTED` = unit tested and passed the in-game checks of SELF_CONTROL_TESTING.md (runs 1 and 2). `IMPLEMENTED` = in code on `feature/selfcontrol`, unit tested where marked, **not yet checked in game** (SELF_CONTROL_TESTING.md lists the in-game checks).
 
 ## Core
 
@@ -23,7 +23,7 @@ Last update: Phase 4, 2026-11-29. `TESTED` = unit tested and passed the in-game 
 | Status | EXISTING | `SelfControl::StatusLine` (attached, marked, keys, role, features; `status <group>`) | TESTED + unit tested (`status raid`, mode, profile follow their phases) |
 | Help / reset | — | `HandleSelf`, `SelfControl::Parse/Apply` | TESTED + unit tested (parse) |
 | Feature manager (independent states) | — | `Bot/SelfControl.h` (32-bit mask, stable bits, Prefs, Parse/Apply, warnings) | TESTED + unit tested (6 features; more per phase) |
-| Mode combat / raid / auto / custom | — | `SelfControl::SelfMode`, `ModeMask`, `ModeAfter` | IMPLEMENTED + unit tested (combat, auto, custom); raid NOT IMPLEMENTED (Phase 8) |
+| Mode combat / raid / auto / custom | — | `SelfControl::SelfMode`, `ModeMask`, `ModeAfter` | IMPLEMENTED + unit tested (all four) |
 | Role auto / tank / healer / dps / hybrid | EXISTING (`setrole`, `setspec`, `Classic::EffectiveSpecId`) | `SelfControl::SetRole` (role override + Classic spec override, no DB write) | TESTED + unit tested (class table checked against ClassTables); hybrid BLOCKED (no mixed rotation) |
 | Manual override (client input wins) | EXISTING | `KeyPolicy` / `ClientKeepsKeys`; Move off stops a running bot move and frees the keys; `off` clears MotionMaster | TESTED + unit tested (key policy); in-game checks 3, 7, 9 open |
 | Debug / explain decisions | PARTIALLY IMPLEMENTED (log categories, named APL rules) | `playerbot.v2.*`, `Diagnostics/` | NOT IMPLEMENTED (per-player switch) |
@@ -57,7 +57,7 @@ Last update: Phase 4, 2026-11-29. `TESTED` = unit tested and passed the in-game 
 | Multi-target / AoE | EXISTING | APL AoE rules, `AoeDeny.h` (`aoe on/off` owner order) | TESTED (`aoe` reuses the owner's AoE gate) |
 | Execute behaviour | EXISTING | Execute (Warrior), finisher rules (Rogue, Druid cat) | NOT IMPLEMENTED |
 | Crowd-control awareness | EXISTING | `CcDeny.h`, `CcPick.h`, `ApCrowdControl.h`, `MarkCc.h` | NOT IMPLEMENTED |
-| Threat awareness | EXISTING | `ThreatDiscipline.h`, `ThreatLimits.h` | NOT IMPLEMENTED |
+| Threat awareness | EXISTING | `ThreatDiscipline.h`, `ThreatLimits.h`, `BotSnapshotView::threat_hold` | IMPLEMENTED (`threat`) |
 | Resource management | EXISTING | rage/energy/mana gates in APLs, `RaidManaLedger.h` | NOT IMPLEMENTED |
 | Pull intelligence (safe pull) | PARTIALLY IMPLEMENTED (pack gate, delay, marks gate; no explicit "too dangerous" check for solo) | `PackPullGate.h`, `PullDelay.h`, `MarkGate.h` | NOT IMPLEMENTED |
 
@@ -65,10 +65,10 @@ Last update: Phase 4, 2026-11-29. `TESTED` = unit tested and passed the in-game 
 
 | Feature | Behaviour | Where | Self control |
 | --- | --- | --- | --- |
-| Auto Aggro / threat | EXISTING | tank APLs, `ApTankThreat.h` | NOT IMPLEMENTED |
+| Auto Aggro / threat | EXISTING | tank APLs, `ApTankThreat.h` | IMPLEMENTED (`aggro`: loose-mob pickup, threat spread) |
 | Auto Taunt (no spam) | EXISTING | `ApTankThreat.h` | TESTED (`taunt`: Attack Me effect / taunt aura; unit tested) |
-| AoE aggro | EXISTING | Thunder Clap, Challenging Shout, Consecration, Swipe rules | NOT IMPLEMENTED |
-| Add management / pick up loose mobs | EXISTING | `classic_prot:pick_up_loose`, `tab_sunder` | NOT IMPLEMENTED |
+| AoE aggro | EXISTING | Thunder Clap, Challenging Shout, Consecration, Swipe rules | IMPLEMENTED (`aoeaggro`: tank AoE + area taunts) |
+| Add management / pick up loose mobs | EXISTING | `classic_prot:pick_up_loose`, `tab_sunder` | IMPLEMENTED (`aggro`) |
 | Defensive abilities | EXISTING | tank APLs | NOT IMPLEMENTED |
 | Healer protection | EXISTING | loose-mob pickup on healer | NOT IMPLEMENTED |
 | Tank positioning | EXISTING | `TankStill.h`, raid movement data | NOT IMPLEMENTED |
@@ -78,11 +78,11 @@ Last update: Phase 4, 2026-11-29. `TESTED` = unit tested and passed the in-game 
 | Feature | Behaviour | Where | Self control |
 | --- | --- | --- | --- |
 | Heal (prioritised, tank weight, preheal, overheal guard) | EXISTING | `ApClassicHeal.h`, `HealClaimStore.h` | TESTED (`heal`: heal spells only; buffs, dispels, rez have their own switches) |
-| Self heal / group heal / raid heal separately | PARTIALLY IMPLEMENTED (one picker; scope via `focus heal`) | `ApClassicHeal.h`, `ClassicHealScope.h` | NOT IMPLEMENTED |
+| Self heal / group heal / raid heal separately | PARTIALLY IMPLEMENTED (one picker; scope via `focus heal`) | `ApClassicHeal.h`, emit gate | IMPLEMENTED (`healself`, `healgroup` = others in a party, `healraid` = others in a raid group) |
 | HoT management | EXISTING | `PriestRenewRules.h`, Rejuvenation/Regrowth rules | NOT IMPLEMENTED |
 | Resurrection | EXISTING | `RezRule.h`, `RezClaims.h`, `idle:kind_rez` | TESTED (`resurrect`) |
 | Cleanse / dispel | EXISTING | `ApDispelHelpers.h`, `DispelWorth.h` | TESTED (`dispel` = magic + curse, `cleanse` = poison + disease) |
-| Mana management | EXISTING | mana tiers in `ApClassicHeal.h`, `RaidManaLedger.h` | NOT IMPLEMENTED |
+| Mana management | EXISTING | mana tiers in `ApClassicHeal.h`, `RaidManaLedger.h` | IMPLEMENTED (`manamanagement`: `PlanManaPct`) |
 | Healing cooldowns | EXISTING (where Classic has them, e.g. Nature's Swiftness, Inner Focus) | healer APLs | NOT IMPLEMENTED |
 
 ## DPS
@@ -90,7 +90,7 @@ Last update: Phase 4, 2026-11-29. `TESTED` = unit tested and passed the in-game 
 | Feature | Behaviour | Where | Self control |
 | --- | --- | --- | --- |
 | Rotation | EXISTING | DPS APLs | TESTED (`combat`) |
-| DoT management | EXISTING | DoT rules in Warlock / Priest / Druid APLs | NOT IMPLEMENTED |
+| DoT management | EXISTING | DoT rules in Warlock / Priest / Druid APLs | IMPLEMENTED (`dotmanagement`: periodic damage / leech auras) |
 | Pet damage | EXISTING | pet attack intents | TESTED (`pet`) |
 
 ## Classes (behaviour exists; per-class in-game verification for self bots is Phase 7)
@@ -114,23 +114,23 @@ when the class can heal". Status: NOT IMPLEMENTED, definition to be agreed.
 
 | Feature | Behaviour | Where | Self control |
 | --- | --- | --- | --- |
-| Group awareness (members, HP, roles, dead/alive, map) | EXISTING | `Group/GroupSnapshot.h` | NOT IMPLEMENTED (status view) |
-| Raid awareness (roster, heal slots, mana) | EXISTING | `Bot/Raid/*` | NOT IMPLEMENTED |
-| Role awareness (main tank / off tank / main healer) | PARTIALLY IMPLEMENTED (tank assignment by marks, heal slots) | `Bot/Raid/RaidRoster.h`, `RaidHealSlots.h`, `assign` orders | NOT IMPLEMENTED |
-| Respect assigned targets / no stray pulls in encounter | EXISTING | marks, `MarksNeedOrder`, `PveGroupCoordinator` | NOT IMPLEMENTED |
+| Group awareness (members, HP, roles, dead/alive, map) | EXISTING | `Group/GroupSnapshot.h`, `SelfControl::GroupStatusLine` | IMPLEMENTED (`status raid`) |
+| Raid awareness (roster, heal slots, mana) | EXISTING | `Bot/Raid/*` | IMPLEMENTED (`mode raid` uses it; `status raid` shows group, subgroup, main tank / assist) |
+| Role awareness (main tank / off tank / main healer) | PARTIALLY IMPLEMENTED (tank assignment by marks, heal slots) | `Bot/Raid/RaidRoster.h`, `RaidHealSlots.h`, `assign` orders | PARTIALLY IMPLEMENTED (shown in `status raid`; set with the existing raid / `assign` orders) |
+| Respect assigned targets / no stray pulls in encounter | EXISTING | marks, `MarksNeedOrder`, `PveGroupCoordinator` | IMPLEMENTED (`mode raid`: pull off) |
 | Navigation (MMAP) | EXISTING | MotionMaster + `Travel/*` | — (reused) |
 | Melee range / ranged distance / follow | EXISTING | `MeleeReach.h`, `Formation`, `Placement.h` | PARTIALLY IMPLEMENTED (via `move`) |
 | Unreachable target detection | EXISTING | `Travel/ReachMemory.h` | — |
-| Scripted avoidance (boss keep-out circles) | EXISTING | `RaidOrder::keep_out`, `RaidEncounterData_*_Movement.cpp` | NOT IMPLEMENTED (toggle) |
-| Generic avoidance (any hostile ground effect) | NOT IMPLEMENTED | — | NOT IMPLEMENTED |
-| Encounter engine (MC, BWL, Ony, ZG, AQ20, AQ40, Naxx; dungeon scripts) | EXISTING | `Bot/Raid/RaidEncounters*`, `Bot/Dungeon/*` | — (extension point to document) |
+| Scripted avoidance (boss keep-out circles) | EXISTING | `RaidOrder::keep_out`, `RaidEncounterData_*_Movement.cpp` | EXISTING (follows `move`) |
+| Generic avoidance (any hostile ground effect) | EXISTING in instances (`RaidHazardStepOut`) | builder ground-hazard scan, `RaidHazardStepOut` | IMPLEMENTED (`avoidance`; a self bot also in the open world) |
+| Encounter engine (MC, BWL, Ony, ZG, AQ20, AQ40, Naxx; dungeon scripts) | EXISTING | `Bot/Raid/RaidEncounters*`, `Bot/Dungeon/*` | EXISTING (extension point documented in SELF_CONTROL_ARCHITECTURE.md) |
 
 ## Profiles, presets, add-on
 
 | Feature | Behaviour | Where | Self control |
 | --- | --- | --- | --- |
-| Profile save / load / list / delete | — | store candidate `playerbot_v2_squad_preset` | NOT IMPLEMENTED |
-| Presets solo / dungeon / raid | — | — | NOT IMPLEMENTED |
+| Profile save / load / list / delete | — | `playerbot_v2_squad_preset` (`self:<name>`), `EncodeProfile` / `DecodeProfile` | IMPLEMENTED + unit tested (encode / decode / validation) |
+| Presets solo / dungeon / raid | — | `preset` = modes auto / combat / raid | IMPLEMENTED + unit tested |
 | Structured replies for a future add-on | EXISTING protocol (PBC, verb `SELF`) | `AddonControl.cpp` | IMPLEMENTED for the Phase 3 state (`SELF|set|<mask>`, `SELF|role|<role>`, `SELF_RESP` with features, keys, role) |
 
 ## Blocked or limited

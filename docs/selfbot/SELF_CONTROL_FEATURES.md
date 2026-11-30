@@ -1,6 +1,6 @@
 # Self-control features
 
-State: Phase 4. 22 features exist; each has its own bit and is switched alone. Bits never change and are never reused.
+State: Phase 11. 31 features exist; each has its own bit and is switched alone. Bits never change and are never reused.
 All are on by default. The choice is per character and kept until the server restarts (profiles: Phase 11).
 
 | Bit | Feature (aliases) | Group | While on, the bot … | While off | Gates |
@@ -29,7 +29,18 @@ All are on by default. The choice is per character and kept until the server res
 | 1048576 | `interrupt` (kick) | general | interrupts / silences casting enemies | does not; the same spell at a mob that is not casting (Earth Shock as damage) goes on | emit: a spell with an interrupt effect or silence aura at a target that is casting |
 | 2097152 | `cooldowns` (cds, burst) | combat | uses offensive and healing cooldowns | does not | spells on `kOffensiveCooldowns`: Recklessness, Death Wish, Arcane Power, Presence of Mind, Combustion, Cold Snap, Adrenaline Rush, Blade Flurry, Cold Blood, Rapid Fire, Bestial Wrath, Power Infusion, Inner Focus, Elemental Mastery, Nature's Swiftness, Innervate, Tranquility |
 
-All on = 4194303. The cooldown ids are the constants of the Classic rotations (`Combat/Apl/Apl_Classic_*.cpp`); a test checks each one.
+| 4194304 | `healself` | healer | heals itself | heals nobody on itself (needs `heal`) | emit: heal spells on itself / without a target |
+| 8388608 | `healgroup` (healparty) | healer | heals others in a party | does not | emit: heal spells on another unit while not in a raid group |
+| 16777216 | `healraid` | healer | heals others in a raid group | does not | emit: heal spells on another unit while in a raid group |
+| 33554432 | `manamanagement` (mana) | healer | saves mana: smaller ranks, no top-ups when low, raid low-mana hold | heals as with full mana | `ApClassicHeal` `PlanManaPct` (heal planning, raid low-mana rules) |
+| 67108864 | `threat` | combat | holds back while the tank builds threat / stays under the tank's threat | ignores threat | `BotSnapshotView::threat_hold` |
+| 134217728 | `aggro` | tank | picks up mobs on other members, spreads threat | does not | `BotSnapshotView::loose_attacker(s_within)`, `ApTankThreat` `SpreadTarget`, `UnclaimedLooseWithin` |
+| 268435456 | `aoeaggro` | tank | area threat (Thunder Clap, Consecration, Swipe) and area taunts | as a tank: no area spells, no Challenging Shout / Roar | emit: AoE gate for a tank spec; `ApTankThreat::AreaTauntWorth` |
+| 536870912 | `dotmanagement` (dot) | dps | casts damage-over-time spells | does not; direct damage goes on | emit: harmful spells with a periodic damage / leech aura |
+| 1073741824 | `avoidance` | general | steps out of hostile damaging ground zones (also in the open world) | stays where it is | `RaidHazardStepOut`, `AreaAttackStepOut`; idle `flee_hazard`, `dungeon_step_out_dangerous_aura`, `dungeon_spread_on_self_aura`, `phase_aware_spread`, `arena_avoid_hazard` |
+
+All on = 2147483647. The cooldown ids are the constants of the Classic rotations (`Combat/Apl/Apl_Classic_*.cpp`); a test checks each one.
+`single target` is refused for good: every rotation needs its single-target spells (`aoe off` gives single-target play).
 
 ## Modes (`.playerbot self mode …`)
 
@@ -38,7 +49,9 @@ All on = 4194303. The cooldown ids are the constants of the Classic rotations (`
 | `auto` | all on (the whole bot life) |
 | `combat` | the CombatBot: all on except `npc` (no quests, NPCs or town life); it fights, moves, pulls, loots and recovers |
 | `custom` | your own mix; every feature change sets it |
-| `raid` | refused: comes with the RaidBot phase |
+| `raid` | the RaidBot: as `combat`, and `pull` off: it starts no fight of its own, joins the group's fights and follows the raid layer (marks, interrupt and heal slots, boss tactics) |
+
+Presets (`.playerbot self preset …`): `solo` = `auto`, `dungeon` = `combat`, `raid` = `raid`.
 
 ## What stays whatever the features say
 

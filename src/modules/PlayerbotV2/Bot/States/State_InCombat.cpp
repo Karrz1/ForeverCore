@@ -2949,7 +2949,7 @@ void DispatchInCombat(BotAI& ai,
     // (LoS reposition, loose-mob escape, healer follow / gap-close, the melee
     // gap-close) or roots it in a cast. Instances only; also run from
     // DungeonCombatPositioning further down (a no-op the second time).
-    if (snapshot.is_in_instance() && !snapshot.in_battleground() &&
+    if ((snapshot.is_in_instance() || snapshot.raw().self_bot) && !snapshot.in_battleground() &&
         RaidHazardStepOut(snapshot, ai, group, emit))
         return;
 

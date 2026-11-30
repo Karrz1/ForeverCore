@@ -1,6 +1,6 @@
 # Self-control architecture
 
-State: Phase 2 (core controller and feature manager). See IMPLEMENTATION_MATRIX.md for what each feature does today.
+State: Phase 11 (all phases but the final test and optimisation pass). See IMPLEMENTATION_MATRIX.md for what each feature does today.
 
 ## Principle
 
@@ -34,7 +34,8 @@ the bot worker threads from the snapshot; everything that touches the player run
 | Add-on wire | `Session/AddonControl.cpp` `HandleSelfToggle` | Existing PBC verb `SELF`; reply `SELF_RESP`. |
 | Debug / logging | log category `playerbot.v2.self` | `INFO` on on/off, `DEBUG` on feature changes. Decision explain mode: later phase. |
 
-Modes (CombatBot / RaidBot), roles, presets, profiles, avoidance and encounters are later phases; nothing for them is registered yet.
+Modes (`auto`, `combat` = CombatBot, `raid` = RaidBot, `custom`), presets (solo / dungeon / raid = the modes), roles, profiles and
+avoidance are part of the same layer (SELF_CONTROL_FEATURES.md, SELF_CONTROL_COMMANDS.md).
 
 ## Gates in detail
 
@@ -66,3 +67,61 @@ never a second attachment. Death, resurrection, teleport and map change are hand
 
 `SelfControl::Prefs` and the controller's key-policy map are mutex-guarded; `BotAI::self_features_` is an atomic read by the
 worker. The controller runs only on the world thread (command and add-on handlers).
+
+
+## Combat routine system (Phase 5)
+
+The routine layer is PlayerbotV2's Action Priority List system, unchanged:
+
+- `Combat/ApRotation.h`: an `ApRotation` is an ordered list of `ApRule { predicate, action, name }`; the first rule whose predicate holds
+  acts. An action that emits nothing (because a gate refused it) lets the next rule run. This is the priority selector of the
+  specification (emergency > interrupt > heal > rotation is the rule order of each list).
+- `Combat/ApRegistry.h`: (class, spec) → rotation. The Classic 1.60 rotations (`Combat/Apl/Apl_Classic_<Class>.cpp`) register over the
+  retail ones with `RegisterRotationOverride`; spec 0 (no talents) has a rotation for every class.
+- Rotation choice: `State_InCombat` asks `Classic::EffectiveSpecId` (talents, or the role / spec override). `.playerbot self role`
+  sets that override (`SelfBotController::ApplyRole`), so a role always lands on a registered rotation (test "every role a class can
+  pick has a Classic rotation").
+- Shared helpers the rotations call: `ApInterrupt.h`, `ApTankThreat.h`, `ApClassicHeal.h`, `ApCrowdControl.h`, `ApDispelHelpers.h`.
+- Learned spells and ranks: rules name rank-1 ids; `BotSnapshotView::resolve_rank` / the cast API use the highest rank the character
+  knows, and a spell it does not know is not cast. Talent spells are tested on the snapshot before use.
+
+Self control reaches the routines in two ways, never by editing a rotation:
+
+1. the intent gate (`BotIntentEmitter::self_denied`): a refused cast makes the rule fall through;
+2. the snapshot (`BotSnapshot::self_features`, `BotSnapshotView::self_allows`) for helpers that decide without an intent: threat hold,
+   loose-mob pickup, area taunt, the healer's mana planning, the hazard step-outs.
+
+## Encounter extension (Phase 10)
+
+Generic behaviour runs without any encounter data: target choice, threat, heal priority, the generic ground-hazard step-out
+(`State_Idle RaidHazardStepOut`: any hostile damaging DynamicObject / AreaTrigger / trigger creature / trap; a self bot also in the open
+world). Encounter knowledge is added as data, in the two existing registries:
+
+| Content | Where | How to add one |
+| --- | --- | --- |
+| Raids (MC, BWL, Onyxia, ZG, AQ20, AQ40, Naxx) | `Bot/Raid/RaidEncounters.h` (rule types), `RaidEncounterData_<Raid>.cpp` (data only), `RaidMechanics_<Raid>.cpp` / `RaidFightScript.cpp` (scripted parts), read by `RaidBrain.cpp` | add the rule rows for the boss / adds by creature entry and spell id to the raid's data file: avoid zones (`AvoidEnemyAura`, `AvoidGroundEffect`, `AvoidFrontal`, `AvoidCarrier`, `KeepOut`), positions (`Stand`, `Spread`, `DragOut`), `Priority` (kill order), `Dispel`, `PurgeEnemy`, `CrowdControl`, `NoControl`, `ThreatDrop`, `NoAoe`, `Spare` |
+| Dungeons | `Bot/Dungeon/DungeonScript.h` (`DungeonScript`, `DungeonAdvice`), one file per dungeon in `Bot/Dungeon/Scripts/`, registered with `DungeonScriptMgr::Register` | subclass `DungeonScript` for the map and return `DungeonAdvice` (priorities, interrupts, positions, keep-clear) |
+
+The self bot uses these like any bot; its switches still apply (e.g. `avoidance off` stops the step-outs, `interrupt off` the
+interrupt assignments, `move off` every move an encounter rule asks for). Universal boss-mechanic support is **not** claimed: a boss
+without data is fought with the generic behaviour only.
+
+## Profiles (Phase 11)
+
+`playerbot_v2_squad_preset` (existing table, no migration), one row per account and profile: `preset_name = "self:<name>"`,
+`payload_json = "self1;features=<mask>;role=<role>;mode=<mode>"`. `SelfControl::DecodeProfile` validates the whole row (version, every
+field, role against the character's class) before anything is applied. Names: 1-24 of `a-z 0-9 _ -` (nothing to escape). Profiles
+are never loaded automatically: a login does not start the self bot (HumanLogin.h).
+
+## Performance (Phase 12)
+
+What the self-control layer costs a server with hundreds of ordinary bots:
+
+- Every ordinary bot carries all features (`kAll`): `BotIntentEmitter::self_denied` returns on its first comparison, before any
+  `SpellInfo` lookup; the idle-rule need is computed once per rule at `IdleRuleRegistry::finalize`, the tick compares two masks.
+- `BotSnapshot::self_features` is one integer copied per build; `self_allows` is a mask test.
+- `SelfKeepsFacing` (the turn before a cast) leaves headless bot sessions on the first check; only a real client looks up `Prefs`.
+- The open-world ground-hazard scan runs only for a self bot in combat (other bots keep the instance-only scan).
+- Profiles and `status raid` touch the database / the group only when the player types the command (world thread, small queries).
+- No new per-tick database query, no new thread, no shared state without a lock (`Prefs` and the key-policy map are mutex-guarded;
+  `BotAI::self_features_` is atomic).
