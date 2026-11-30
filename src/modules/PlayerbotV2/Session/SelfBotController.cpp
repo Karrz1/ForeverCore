@@ -166,6 +166,16 @@ OffResult Deactivate(Player* me)
     return OffResult::Detached;
 }
 
+void OnLogout(Player* me)
+{
+    if (!me)
+        return;
+    BotId const id = IdOf(me);
+    ErasePolicy(id);
+    if (Prefs::Instance().GetRole(id) != SelfRole::Auto)
+        Classic::SetSpecOverride(me, 0);
+}
+
 void SetFeatures(Player* me, Mask mask)
 {
     if (!me || !Services::Initialized())
@@ -329,6 +339,10 @@ SelfStatus Query(Player const* me)
     st.mode     = Prefs::Instance().GetMode(id);
     st.keys     = PolicyOf(id);
     st.client_keys = !st.attached || ClientKeepsKeys(st.keys, st.features);
+    if (st.attached)
+        if (BotAI const* ai = Services::Registry().ai(id))
+            if (char const* rule = ai->last_rule_fired())   // a static rule name or a registry name: stable for the copy
+                st.doing = rule;
     return st;
 }
 

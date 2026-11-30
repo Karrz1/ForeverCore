@@ -299,7 +299,13 @@ SelfControl::Mask BotIntentEmitter::self_spell_need(uint32 spell_id, ObjectGuid 
     if (!f.positive && !f.on_self && !f.on_pet)
     {
         f.fight = fight_start(target, ground);
-        f.on_selection = on_selection(target);
+        // A harmful spell that needs a unit target but was sent without one goes at the bot's victim: that is the unit the targeting
+        // gate checks. Ground spells and area spells around the caster (Thunder Clap, Arcane Explosion) pick no target: not gated.
+        ObjectGuid const aim = !target.IsEmpty() ? target
+                             : (ground || !school_snap_ || !si->NeedsExplicitUnitTarget()) ? ObjectGuid::Empty
+                             : school_snap_->combat.victim;
+        f.has_target = !aim.IsEmpty();
+        f.on_selection = on_selection(aim);
         for (SpellEffectInfo const& eff : si->GetEffects())
             if (eff.IsEffect(SPELL_EFFECT_INTERRUPT_CAST) || eff.IsAura(SPELL_AURA_MOD_SILENCE))
                 f.interrupts = true;

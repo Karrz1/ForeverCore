@@ -836,3 +836,39 @@ TEST_CASE("SelfControl: profiles", "[SelfControl]")
     REQUIRE(DecodeProfile("self1;features=4294967295;role=auto;mode=auto", mage, z));
     CHECK(z.features == kAll);
 }
+
+// ---- Phase 12: review fixes ----
+
+TEST_CASE("SelfControl: nothing of the self bot outlives a logout", "[SelfControl]")
+{
+    // The module's logout hook hands a real client's logout to the controller, which drops the key policy and a pinned role's spec
+    // override (Classic::EffectiveSpecId would read it for the player afterwards).
+    std::string const mod = ReadSourceFile(ModuleDir() / "PlayerbotV2.cpp");
+    size_t const a = mod.find("void Module::OnPlayerLogout(Player* p)");
+    REQUIRE(a != std::string::npos);
+    CHECK(mod.find("SelfControl::OnLogout(p);", a) < mod.find("\n}\n", a));
+    std::string const ctl = ReadSourceFile(ModuleDir() / "Session/SelfBotController.cpp");
+    size_t const b = ctl.find("void OnLogout(Player* me)");
+    REQUIRE(b != std::string::npos);
+    CHECK(ctl.find("ErasePolicy(id);", b) < ctl.find("\n}\n", b));
+    CHECK(ctl.find("Classic::SetSpecOverride(me, 0);", b) < ctl.find("\n}\n", b));
+}
+
+TEST_CASE("SelfControl: targeting checks the unit a spell really goes at", "[SelfControl]")
+{
+    // A harmful spell sent without a target goes at the victim: the gate checks the victim, but not a ground or self-centred area spell.
+    std::string const em = ReadSourceFile(ModuleDir() / "Bot/BotIntentEmitter.cpp");
+    CHECK(em.find("!si->NeedsExplicitUnitTarget()) ? ObjectGuid::Empty") != std::string::npos);
+    CHECK(em.find("f.on_selection = on_selection(aim);") != std::string::npos);
+}
+
+TEST_CASE("SelfControl: the status line says what the bot did last", "[SelfControl]")
+{
+    SelfStatus st;
+    st.doing = "classic_war:execute";
+    CHECK(StatusLine(st).find("doing=") == std::string::npos);   // only while attached
+    st.attached = true;
+    CHECK(StatusLine(st).ends_with(" doing=classic_war:execute"));
+    st.doing.clear();
+    CHECK(StatusLine(st).find("doing=") == std::string::npos);
+}

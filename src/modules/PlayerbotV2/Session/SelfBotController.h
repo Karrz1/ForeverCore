@@ -40,6 +40,7 @@ struct SelfStatus
     SelfMode  mode        = SelfMode::Auto;   // auto / combat / custom (Prefs)
     KeyPolicy keys        = KeyPolicy::KeepKeys;
     bool      client_keys = true;    // the client holds the movement keys right now
+    std::string doing;               // the bot logic's last fired rule (BotAI::last_rule_fired: "classic_war:execute", "idle:loot_corpse")
 };
 
 enum class OnResult : uint8_t { Attached, AlreadyAttached, NotReady };
@@ -47,6 +48,10 @@ enum class OffResult : uint8_t { Detached, NotAttached, NotReady };
 
 OnResult  Activate(Player* me, KeyPolicy policy);
 OffResult Deactivate(Player* me);
+// A real client logs out (Module::OnPlayerLogout, which unregisters a self bot itself): drops what the controller keeps for the
+// session, so nothing of the self bot outlives it - the key policy, and a pinned role's Classic spec override (read by
+// Classic::EffectiveSpecId for the player too). The player's switches, role and mode (Prefs) stay for the next `on`.
+void      OnLogout(Player* me);
 // Stores the player's choice, hands it to the running bot logic at once, and moves the keys where the policy says.
 void      SetFeatures(Player* me, Mask mask);
 SelfStatus Query(Player const* me);
@@ -88,6 +93,8 @@ inline std::string StatusLine(SelfStatus const& st, FeatureGroup const* only = n
     out += " role=";
     out += RoleName(st.role);
     out += " features=" + std::to_string(unsigned(st.features)) + ' ' + Describe(st.features, only);
+    if (st.attached && !st.doing.empty())
+        out += " doing=" + st.doing;   // what the bot did last, as Honorbuddy's status text
     return out;
 }
 

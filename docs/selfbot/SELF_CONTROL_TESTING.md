@@ -49,6 +49,11 @@ New test cases: heals on itself / in a party / in a raid, damage over time, the 
 has a Classic rotation, the RaidBot mode and presets, avoidance (incl. the open-world step-out of a self bot), profiles (parse,
 names, encode / decode, damaged rows, a role the class cannot play). Checks 33-44 and the class check below are not done yet.
 
+Results (Phase 12 review, 2026-11-30): `tests.exe` (whole suite): All tests passed (341782 assertions in 1249 test cases).
+Review fixes: a logout with the self bot on now drops its key policy and a pinned role's spec override; the targeting gate checks the
+unit a harmful spell really goes at (the victim when none is named; not ground or self-centred area spells). New: `doing=` in the
+status line. Final acceptance against specification section 25: ACCEPTANCE.md.
+
 ## Manual in-game checks (cannot be automated: they need a live client)
 
 | # | Step | Expected |
