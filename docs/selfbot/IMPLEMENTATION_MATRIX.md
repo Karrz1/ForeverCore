@@ -95,17 +95,17 @@ Last update: Phase 12, 2026-11-30 (in-game checks 1-44 passed). `TESTED` = unit 
 
 ## Classes (behaviour exists; per-class in-game verification for self bots is Phase 7)
 
-| Class | Roles in code | Behaviour | Verified for self bot |
+| Class | Roles in code | Behaviour | Verified for self bot (class check, SELF_CONTROL_TESTING.md) |
 | --- | --- | --- | --- |
-| Warrior | Tank, DPS | EXISTING | NOT IMPLEMENTED (unverified) |
-| Paladin | Tank, Healer, DPS | EXISTING | unverified |
-| Hunter | DPS | EXISTING | unverified |
-| Rogue | DPS | EXISTING | unverified |
-| Priest | Healer, DPS | EXISTING | unverified |
-| Shaman | Healer, DPS | EXISTING | unverified |
-| Mage | DPS | EXISTING | unverified |
-| Warlock | DPS | EXISTING | unverified |
-| Druid | Tank, Healer, DPS | EXISTING | unverified |
+| Warrior | Tank, DPS | EXISTING | TESTED (in game, 2026-11-30) |
+| Paladin | Tank, Healer, DPS | EXISTING | TESTED (in game, 2026-11-30) |
+| Hunter | DPS | EXISTING | TESTED (in game, 2026-11-30) |
+| Rogue | DPS | EXISTING | TESTED (in game, 2026-11-30) |
+| Priest | Healer, DPS | EXISTING | TESTED (in game, 2026-11-30) |
+| Shaman | Healer, DPS | EXISTING | TESTED (in game, 2026-11-30) |
+| Mage | DPS | EXISTING | TESTED (in game, 2026-11-30) |
+| Warlock | DPS | EXISTING | TESTED (in game, 2026-11-30) |
+| Druid | Tank, Healer, DPS | EXISTING | TESTED (in game, 2026-11-30) |
 
 `HYBRID` role: no rotation mixes roles today; Hybrid can only mean "keep the talent/spec rotation and allow heals on others
 when the class can heal". Status: BLOCKED - `role hybrid` is refused (no Classic rotation mixes roles).

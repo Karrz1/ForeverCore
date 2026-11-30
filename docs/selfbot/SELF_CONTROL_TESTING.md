@@ -55,7 +55,7 @@ unit a harmful spell really goes at (the victim when none is named; not ground o
 status line. Final acceptance against specification section 25: ACCEPTANCE.md.
 
 In-game run 3 (2026-11-30, worldserver built from 8b49ea7d409, by the user): checks 25-44 passed. With runs 1 and 2, all 44 in-game
-checks have passed. The class check below is still open.
+checks have passed. The class check below passed for all nine classes and their roles (user, 2026-11-30).
 
 ## Manual in-game checks (cannot be automated: they need a live client)
 
@@ -114,12 +114,12 @@ APLs; this checks them with a self bot.
 
 | Class | Roles to check | Result |
 | --- | --- | --- |
-| Warrior | tank, dps | open |
-| Paladin | tank, healer, dps | open |
-| Hunter | dps (with pet) | open |
-| Rogue | dps | open |
-| Priest | healer, dps | open |
-| Shaman | healer, dps | open |
-| Mage | dps | open |
-| Warlock | dps (with pet) | open |
-| Druid | tank, healer, dps | open |
+| Warrior | tank, dps | passed (2026-11-30) |
+| Paladin | tank, healer, dps | passed (2026-11-30) |
+| Hunter | dps (with pet) | passed (2026-11-30) |
+| Rogue | dps | passed (2026-11-30) |
+| Priest | healer, dps | passed (2026-11-30) |
+| Shaman | healer, dps | passed (2026-11-30) |
+| Mage | dps | passed (2026-11-30) |
+| Warlock | dps (with pet) | passed (2026-11-30) |
+| Druid | tank, healer, dps | passed (2026-11-30) |
