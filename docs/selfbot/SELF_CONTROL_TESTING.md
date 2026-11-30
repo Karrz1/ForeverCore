@@ -54,6 +54,9 @@ Review fixes: a logout with the self bot on now drops its key policy and a pinne
 unit a harmful spell really goes at (the victim when none is named; not ground or self-centred area spells). New: `doing=` in the
 status line. Final acceptance against specification section 25: ACCEPTANCE.md.
 
+In-game run 3 (2026-11-30, worldserver built from 8b49ea7d409, by the user): checks 25-44 passed. With runs 1 and 2, all 44 in-game
+checks have passed. The class check below is still open.
+
 ## Manual in-game checks (cannot be automated: they need a live client)
 
 | # | Step | Expected |
