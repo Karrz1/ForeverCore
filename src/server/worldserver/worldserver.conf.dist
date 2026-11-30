@@ -3941,6 +3941,25 @@ GameObject.CheckInvalidPosition = 0
 Loot.EnableAELoot = 0
 
 #
+#     Loot.JunkToGold
+#        Description: Looted grey (poor quality) items are paid out at their vendor price instead of going into the bags,
+#                     with a chat line. Their appearance is still collected, as looting them would have. Quest items,
+#                     greys without a sell price and bots are left alone; at the gold cap the item is looted normally.
+#                     Read at every loot (reload config applies it).
+#        Default:     0  - (Disabled, greys go into the bags)
+#                     1  - (Enabled)
+
+Loot.JunkToGold = 0
+
+#
+#     Loot.JunkToGold.Message
+#        Description: With Loot.JunkToGold, a chat line names each grey item sold and its price.
+#        Default:     1  - (Enabled)
+#                     0  - (Disabled)
+
+Loot.JunkToGold.Message = 1
+
+#
 #     Loot.SharedEncounterLoot
 #        Description: Dungeon and raid bosses drop their whole loot table on one corpse that the group loots
 #                     under its loot method, like vanilla. Disabled: retail personal encounter loot, where each

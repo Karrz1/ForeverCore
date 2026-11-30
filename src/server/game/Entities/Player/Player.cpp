@@ -84,6 +84,7 @@
 #include "InstanceLockMgr.h"
 #include "InstancePackets.h"
 #include "InstanceScript.h"
+#include "ItemBonusMgr.h"
 #include "ItemPackets.h"
 #include "Language.h"
 #include "LanguageMgr.h"
@@ -29272,6 +29273,50 @@ void Player::StoreLootItem(ObjectGuid lootWorldObjectGuid, uint8 lootSlot, Loot*
     {
         case LootItemType::Item:
         {
+            // Loot.JunkToGold = 1: a looted grey item is paid out at its vendor price instead of going into the bags (like
+            // AzerothCore's mod-junk-to-gold). Done here, before the item exists: destroying a just-stored item in the
+            // OnPlayerLootItem hook would free it while the code below still uses it. Not for bots, quest items or
+            // greys without a sell price; at the gold cap the item is looted normally.
+            if (!GetSession()->IsBot() && sConfigMgr->GetBoolDefault("Loot.JunkToGold", false))
+            {
+                ItemTemplate const* proto = sObjectMgr->GetItemTemplate(item->itemid);
+                if (proto && proto->GetQuality() == ITEM_QUALITY_POOR && proto->GetSellPrice() > 0
+                    && proto->GetBonding() != BIND_QUEST && !proto->GetStartQuest())
+                {
+                    uint64 const money = uint64(proto->GetSellPrice()) * item->count;
+                    if (ModifyMoney(int64(money), false))
+                    {
+                        // Looting it would have collected its appearance (CollectionMgr::AddItemAppearance: items that never
+                        // bind, or bind on pickup, count as soon as the player has one). The item is never created here, so
+                        // collect it the same way, with the appearance its bonuses give it (as StoreNewItem below would).
+                        if (proto->GetBonding() == BIND_NONE || proto->GetBonding() == BIND_ON_ACQUIRE)
+                        {
+                            BonusData bonusData;
+                            bonusData.Initialize(proto);
+                            for (int32 bonusListId : ItemBonusMgr::GetBonusListsForItem(item->itemid, item->context))
+                                bonusData.AddBonusList(bonusListId);
+                            if (item->randomBonusListId)
+                                bonusData.AddBonusList(item->randomBonusListId);
+                            GetSession()->GetCollectionMgr()->AddItemAppearance(item->itemid, bonusData.AppearanceModID);
+                        }
+
+                        loot->LogGiven(GetMap(), GetName().c_str(), *item, "sold as junk (Loot.JunkToGold)");
+                        if (!sConfigMgr->GetBoolDefault("Loot.JunkToGold.Message", true))
+                            break;
+                        std::string price;
+                        if (money >= 10000) price += Trinity::StringFormat("{}g ", money / 10000);
+                        if (money >= 100 && (money % 10000) / 100) price += Trinity::StringFormat("{}s ", (money % 10000) / 100);
+                        if (money % 100 || money < 100) price += Trinity::StringFormat("{}c", money % 100);
+                        std::string const itemName = proto->GetName(GetSession()->GetSessionDbcLocale());
+                        if (item->count > 1)
+                            ChatHandler(GetSession()).PSendSysMessage("|cff9d9d9d[%s]|r x%u sold for %s.", itemName.c_str(), uint32(item->count), price.c_str());
+                        else
+                            ChatHandler(GetSession()).PSendSysMessage("|cff9d9d9d[%s]|r sold for %s.", itemName.c_str(), price.c_str());
+                        break;
+                    }
+                }
+            }
+
             ItemPosCountVec dest;
             InventoryResult msg = CanStoreNewItem(NULL_BAG, NULL_SLOT, dest, item->itemid, item->count);
             if (msg != EQUIP_ERR_OK)
