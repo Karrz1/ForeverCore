@@ -5327,6 +5327,14 @@ Forever.VanillaAoE = 0
 
 Classic.AutoEquipNewBags = 0
 
+#    Classic.StackResourceTracking
+#        Description: Find Herbs, Find Minerals and Find Treasure stay on together, and alongside one creature tracking
+#                     (Track Beasts, Sense Undead...), instead of one tracker at a time. Needs a restart.
+#        Default:     0 - (Disabled, WoW Forever: one tracker at a time; the dwarf racial Find Treasure stacks on top)
+#                     1 - (Enabled, every resource tracking stacks)
+
+Classic.StackResourceTracking = 0
+
 #    Classic.FirstTagOwnsMob
 #        Description: Classic mob tagging. The first player or bot to hit a mob owns it, together with their group: only
 #                     they get its loot, experience and quest credit, and the mob shows grey to everyone else. Others can

@@ -17,6 +17,7 @@
 
 #include "SpellInfo.h"
 #include "Battleground.h"
+#include "Config.h"
 #include "Containers.h"
 #include "Corpse.h"
 #include "DB2Stores.h"
@@ -3247,6 +3248,10 @@ void SpellInfo::_LoadSpellSpecific()
                     case SPELL_AURA_TRACK_STEALTHED:
                         return SPELL_SPECIFIC_TRACKER;
                     case SPELL_AURA_TRACK_RESOURCES:
+                        // Classic.StackResourceTracking = 1: Find Herbs, Find Minerals and Find Treasure stay on together, and alongside
+                        // one creature tracking, instead of Classic's one tracker at a time. Needs a restart.
+                        if (sConfigMgr->GetBoolDefault("Classic.StackResourceTracking", false))
+                            return SPELL_SPECIFIC_NORMAL;
                         // Forever: one tracker at a time; the dwarf racial Find Treasure (misc 6) stacks on top
                         if (effect.MiscValue == 6)
                             return SPELL_SPECIFIC_NORMAL;
