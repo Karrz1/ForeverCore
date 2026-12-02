@@ -485,13 +485,14 @@ bool FollowMovementGenerator::Update(Unit* owner, uint32 diff)
                 float const targetSpeed = std::sqrt(velocityX * velocityX + velocityY * velocityY + velocityZ * velocityZ);
                 if (targetSpeed > 0.1f)
                 {
-                    // Formation pets aim at the officially measured lead (~7 y ahead of the leader, capture
-                    // median +6.37 y). The lead is the formation-keeping mechanism, not an overshoot device:
+                    // Formation pets aim at the officially measured lead: aim-point distances in the capture
+                    // cluster around 10 y (mean 10.6 y, median 9.8 y over 2879 follow splines). The lead is
+                    // the formation-keeping mechanism, not an overshoot device:
                     // the flank slot retreats as the leader moves, and only aiming ahead of it keeps the pet
                     // abreast instead of perpetually trailing. The repath hold is decoupled and short
                     // (~0.45 s, inside the official 300-850 ms band) so replacements always land mid-flight.
-                    float const predictDist = formationPet ? 7.0f : FOLLOW_BOT_PREDICT_DISTANCE;
-                    float const maxSeconds = formationPet ? 1.2f : FOLLOW_BOT_PREDICT_MAX_SECONDS;
+                    float const predictDist = formationPet ? 10.0f : FOLLOW_BOT_PREDICT_DISTANCE;
+                    float const maxSeconds = formationPet ? 1.5f : FOLLOW_BOT_PREDICT_MAX_SECONDS;
                     float const aheadSeconds = std::clamp(predictDist / targetSpeed,
                         FOLLOW_BOT_PREDICT_MIN_SECONDS, maxSeconds);
                     if (formationPet && std::fabs(_aimOmega) > 0.05f)
