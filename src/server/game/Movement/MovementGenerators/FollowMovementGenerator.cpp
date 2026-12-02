@@ -530,6 +530,11 @@ bool FollowMovementGenerator::Update(Unit* owner, uint32 diff)
                     }
                 }
                 init.SetVelocity(std::clamp(pathLen / FORMATION_SPLINE_SECONDS, 0.1f, baseSpeed * FORMATION_MAX_SPEED_MULT));
+                // Bit 31 of the spline flags: unidentified in every public implementation (TrinityCore marks it
+                // NOT VERIFIED), but the official capture sets it on 4302/4302 pet splines - and only on fluid,
+                // continuously replaced steering locomotion, never on precise target-facing or scripted paths.
+                // Consistent with a seamless-continuation hint: blend the replacement instead of restarting.
+                init.SetSplineContinuation();
             }
             else
                 init.SetFacing(target->GetOrientation());
