@@ -2347,6 +2347,51 @@ void ScriptMgr::OnPlayerLfgProposal(Player* player, uint32 proposalId)
     FOREACH_SCRIPT(PlayerScript)->OnLfgProposal(player, proposalId);
 }
 
+bool ScriptMgr::CanPlayerChat(Player* player, uint32 type, uint32 lang, std::string const& msg)
+{
+    bool allowed = true;
+    FOR_SCRIPTS_RET(PlayerScript, itr, end, true)
+        if (!itr->second->OnChatAllowed(player, type, lang, msg))
+            allowed = false;
+    return allowed;
+}
+
+bool ScriptMgr::CanPlayerChat(Player* player, uint32 type, uint32 lang, std::string const& msg, Player* receiver)
+{
+    bool allowed = true;
+    FOR_SCRIPTS_RET(PlayerScript, itr, end, true)
+        if (!itr->second->OnChatAllowed(player, type, lang, msg, receiver))
+            allowed = false;
+    return allowed;
+}
+
+bool ScriptMgr::CanPlayerChat(Player* player, uint32 type, uint32 lang, std::string const& msg, Group* group)
+{
+    bool allowed = true;
+    FOR_SCRIPTS_RET(PlayerScript, itr, end, true)
+        if (!itr->second->OnChatAllowed(player, type, lang, msg, group))
+            allowed = false;
+    return allowed;
+}
+
+bool ScriptMgr::CanPlayerChat(Player* player, uint32 type, uint32 lang, std::string const& msg, Guild* guild)
+{
+    bool allowed = true;
+    FOR_SCRIPTS_RET(PlayerScript, itr, end, true)
+        if (!itr->second->OnChatAllowed(player, type, lang, msg, guild))
+            allowed = false;
+    return allowed;
+}
+
+bool ScriptMgr::CanPlayerChat(Player* player, uint32 type, uint32 lang, std::string const& msg, Channel* channel)
+{
+    bool allowed = true;
+    FOR_SCRIPTS_RET(PlayerScript, itr, end, true)
+        if (!itr->second->OnChatAllowed(player, type, lang, msg, channel))
+            allowed = false;
+    return allowed;
+}
+
 void ScriptMgr::OnPlayerChoiceResponse(WorldObject* object, Player* player, PlayerChoice const* choice, PlayerChoiceResponse const* response, uint16 clientIdentifier)
 {
     ASSERT(choice);
@@ -3419,6 +3464,31 @@ void PlayerScript::OnGroupFinderSearch(Player* /*searcher*/)
 
 void PlayerScript::OnLfgProposal(Player* /*player*/, uint32 /*proposalId*/)
 {
+}
+
+bool PlayerScript::OnChatAllowed(Player* /*player*/, uint32 /*type*/, uint32 /*lang*/, std::string const& /*msg*/)
+{
+    return true;
+}
+
+bool PlayerScript::OnChatAllowed(Player* /*player*/, uint32 /*type*/, uint32 /*lang*/, std::string const& /*msg*/, Player* /*receiver*/)
+{
+    return true;
+}
+
+bool PlayerScript::OnChatAllowed(Player* /*player*/, uint32 /*type*/, uint32 /*lang*/, std::string const& /*msg*/, Group* /*group*/)
+{
+    return true;
+}
+
+bool PlayerScript::OnChatAllowed(Player* /*player*/, uint32 /*type*/, uint32 /*lang*/, std::string const& /*msg*/, Guild* /*guild*/)
+{
+    return true;
+}
+
+bool PlayerScript::OnChatAllowed(Player* /*player*/, uint32 /*type*/, uint32 /*lang*/, std::string const& /*msg*/, Channel* /*channel*/)
+{
+    return true;
 }
 
 AccountScript::AccountScript(char const* name) noexcept

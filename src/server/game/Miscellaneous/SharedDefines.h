@@ -6606,7 +6606,8 @@ enum class ChatMessageResult : uint32
     NotInGroup,
     NotLeaderOrAssistant,
     RaidWarningInPartyDisabled,
-    ChannelIsReadOnly
+    ChannelIsReadOnly,
+    BlockedByScript
 };
 
 // Values from ItemPetFood (power of (value-1) used for compare with CreatureFamilyEntry.PetFoodMask

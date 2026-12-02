@@ -870,6 +870,22 @@ class TC_GAME_API PlayerScript : public ScriptObject
 
         virtual void OnChat(Player* player, uint32 type, uint32 lang, std::string& msg, Channel* channel);
 
+        // VETO hook. Default true: no change without a script. Returning false drops a player's say/yell/emote/whisper/
+        // group/guild/officer/channel message before anything is sent (ChatMessageResult::BlockedByScript). It does
+        // not apply to messages the core or creatures send. Called after the core's own checks and before OnChat and
+        // the send (world thread, in the chat opcode). Not called for AFK/DND and the addon message opcodes. A handler
+        // must not kill, despawn, delete, remove from the world or end combat inside the hook; defer it to the next
+        // update.
+        virtual bool OnChatAllowed(Player* player, uint32 type, uint32 lang, std::string const& msg);
+
+        virtual bool OnChatAllowed(Player* player, uint32 type, uint32 lang, std::string const& msg, Player* receiver);
+
+        virtual bool OnChatAllowed(Player* player, uint32 type, uint32 lang, std::string const& msg, Group* group);
+
+        virtual bool OnChatAllowed(Player* player, uint32 type, uint32 lang, std::string const& msg, Guild* guild);
+
+        virtual bool OnChatAllowed(Player* player, uint32 type, uint32 lang, std::string const& msg, Channel* channel);
+
         // The following methods are called after a player's say, yell, whisper, group or guild message was sent (map thread).
         virtual void OnChatSent(Player* player, uint32 type, uint32 lang, std::string const& msg);
 
@@ -1450,6 +1466,11 @@ class TC_GAME_API ScriptMgr
         void OnPlayerChat(Player* player, uint32 type, uint32 lang, std::string& msg, Group* group);
         void OnPlayerChat(Player* player, uint32 type, uint32 lang, std::string& msg, Guild* guild);
         void OnPlayerChat(Player* player, uint32 type, uint32 lang, std::string& msg, Channel* channel);
+        bool CanPlayerChat(Player* player, uint32 type, uint32 lang, std::string const& msg);
+        bool CanPlayerChat(Player* player, uint32 type, uint32 lang, std::string const& msg, Player* receiver);
+        bool CanPlayerChat(Player* player, uint32 type, uint32 lang, std::string const& msg, Group* group);
+        bool CanPlayerChat(Player* player, uint32 type, uint32 lang, std::string const& msg, Guild* guild);
+        bool CanPlayerChat(Player* player, uint32 type, uint32 lang, std::string const& msg, Channel* channel);
         void OnPlayerChatSent(Player* player, uint32 type, uint32 lang, std::string const& msg);
         void OnPlayerChatSent(Player* player, uint32 type, uint32 lang, std::string const& msg, Player* receiver);
         void OnPlayerChatSent(Player* player, uint32 type, uint32 lang, std::string const& msg, Group* group);
