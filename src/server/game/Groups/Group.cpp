@@ -39,6 +39,7 @@
 #include "PartyPackets.h"
 #include "Pet.h"
 #include "Player.h"
+#include "ScriptMgr.h"
 #include "UpdateData.h"
 #include "World.h"
 #include "WorldSession.h"

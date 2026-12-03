@@ -1838,6 +1838,9 @@ bool ScriptMgr::OnAreaTrigger(Player* player, AreaTriggerEntry const* trigger, b
     ASSERT(player);
     ASSERT(trigger);
 
+    // Also for triggers without an areatrigger_scripts row: AreaTriggerScript below only knows the trigger's own script.
+    FOREACH_SCRIPT(PlayerScript)->OnAreaTrigger(player, trigger, entered);
+
     GET_SCRIPT_RET(AreaTriggerScript, sObjectMgr->GetAreaTriggerScriptId(trigger->ID), tmpscript, false);
     return entered ? tmpscript->OnTrigger(player, trigger) : tmpscript->OnExit(player, trigger);
 }
@@ -2064,6 +2067,16 @@ bool ScriptMgr::CanCreateBattleground(uint32 battlemasterListId, uint8 bracketId
 void ScriptMgr::OnAfterReload(std::string_view command)
 {
     FOREACH_SCRIPT(WorldScript)->OnAfterReload(command);
+}
+
+void ScriptMgr::OnGameEventStart(uint16 eventId)
+{
+    FOREACH_SCRIPT(WorldScript)->OnGameEventStart(eventId);
+}
+
+void ScriptMgr::OnGameEventStop(uint16 eventId)
+{
+    FOREACH_SCRIPT(WorldScript)->OnGameEventStop(eventId);
 }
 
 // Achievement
@@ -2392,6 +2405,67 @@ bool ScriptMgr::CanPlayerChat(Player* player, uint32 type, uint32 lang, std::str
     return allowed;
 }
 
+void ScriptMgr::OnPlayerItemEquip(Player* player, Item* item, uint8 bag, uint8 slot)
+{
+    FOREACH_SCRIPT(PlayerScript)->OnItemEquip(player, item, bag, slot);
+}
+
+void ScriptMgr::OnPlayerItemUnequip(Player* player, Item* item, uint8 bag, uint8 slot)
+{
+    FOREACH_SCRIPT(PlayerScript)->OnItemUnequip(player, item, bag, slot);
+}
+
+void ScriptMgr::OnPlayerItemAdd(Player* player, Item* item)
+{
+    FOREACH_SCRIPT(PlayerScript)->OnItemAdd(player, item);
+}
+
+void ScriptMgr::OnPlayerTradeCompleted(Player* player, Player* trader)
+{
+    FOREACH_SCRIPT(PlayerScript)->OnTradeCompleted(player, trader);
+}
+
+void ScriptMgr::OnPlayerMailSent(Player* player, ObjectGuid receiverGuid, ObjectGuid mailbox, std::string const& subject,
+    std::string const& body, uint64 money, uint64 cod, bool hasItems)
+{
+    FOREACH_SCRIPT(PlayerScript)->OnMailSent(player, receiverGuid, mailbox, subject, body, money, cod, hasItems);
+}
+
+void ScriptMgr::OnPlayerLootMoney(Player* player, uint64 amount)
+{
+    FOREACH_SCRIPT(PlayerScript)->OnLootMoney(player, amount);
+}
+
+void ScriptMgr::OnPlayerQuestAbandon(Player* player, uint32 questId)
+{
+    FOREACH_SCRIPT(PlayerScript)->OnQuestAbandon(player, questId);
+}
+
+void ScriptMgr::OnPlayerLearnTalent(Player* player, uint32 talentId, uint32 spellId)
+{
+    FOREACH_SCRIPT(PlayerScript)->OnLearnTalent(player, talentId, spellId);
+}
+
+void ScriptMgr::OnPlayerSkillChange(Player* player, uint32 skillId, uint16 oldValue, uint16 newValue)
+{
+    FOREACH_SCRIPT(PlayerScript)->OnSkillChange(player, skillId, oldValue, newValue);
+}
+
+void ScriptMgr::OnPlayerLearnSpell(Player* player, uint32 spellId)
+{
+    FOREACH_SCRIPT(PlayerScript)->OnLearnSpell(player, spellId);
+}
+
+void ScriptMgr::OnPlayerDiscoverTaxi(Player* player, uint32 taxiNodeId)
+{
+    FOREACH_SCRIPT(PlayerScript)->OnDiscoverTaxi(player, taxiNodeId);
+}
+
+void ScriptMgr::OnPlayerEmote(Player* player, uint32 emote)
+{
+    FOREACH_SCRIPT(PlayerScript)->OnEmote(player, emote);
+}
+
 void ScriptMgr::OnPlayerChoiceResponse(WorldObject* object, Player* player, PlayerChoice const* choice, PlayerChoiceResponse const* response, uint16 clientIdentifier)
 {
     ASSERT(choice);
@@ -2399,6 +2473,26 @@ void ScriptMgr::OnPlayerChoiceResponse(WorldObject* object, Player* player, Play
 
     GET_SCRIPT(PlayerChoiceScript, choice->ScriptId, tmpscript);
     tmpscript->OnResponse(object, player, choice, response, clientIdentifier);
+}
+
+void ScriptMgr::OnPlayerEnterCombat(Player* player, Unit* enemy)
+{
+    FOREACH_SCRIPT(PlayerScript)->OnEnterCombat(player, enemy);
+}
+
+void ScriptMgr::OnPlayerLeaveCombat(Player* player)
+{
+    FOREACH_SCRIPT(PlayerScript)->OnLeaveCombat(player);
+}
+
+void ScriptMgr::OnPlayerResurrect(Player* player)
+{
+    FOREACH_SCRIPT(PlayerScript)->OnResurrect(player);
+}
+
+void ScriptMgr::OnPlayerEnvironmentalDeath(Player* player, uint8 type)
+{
+    FOREACH_SCRIPT(PlayerScript)->OnEnvironmentalDeath(player, type);
 }
 
 // Account
@@ -2530,6 +2624,19 @@ void ScriptMgr::OnGroupMemberRoleSet(Group* group, ObjectGuid setter, ObjectGuid
 {
     ASSERT(group);
     FOREACH_SCRIPT(GroupScript)->OnMemberRoleSet(group, setter, target, oldRole, newRole);
+}
+
+void ScriptMgr::OnGroupCreate(Group* group, ObjectGuid leaderGuid)
+{
+    ASSERT(group);
+    FOREACH_SCRIPT(GroupScript)->OnCreate(group, leaderGuid);
+}
+
+void ScriptMgr::OnGroupMemberAccepted(Group* group, Player* player)
+{
+    ASSERT(group);
+    ASSERT(player);
+    FOREACH_SCRIPT(GroupScript)->OnMemberAccepted(group, player);
 }
 
 // Unit
@@ -2763,6 +2870,14 @@ bool WorldScript::CanCreateBattleground(uint32 /*battlemasterListId*/, uint8 /*b
 }
 
 void WorldScript::OnAfterReload(std::string_view /*command*/)
+{
+}
+
+void WorldScript::OnGameEventStart(uint16 /*eventId*/)
+{
+}
+
+void WorldScript::OnGameEventStop(uint16 /*eventId*/)
 {
 }
 
@@ -3491,6 +3606,75 @@ bool PlayerScript::OnChatAllowed(Player* /*player*/, uint32 /*type*/, uint32 /*l
     return true;
 }
 
+void PlayerScript::OnEnterCombat(Player* /*player*/, Unit* /*enemy*/)
+{
+}
+
+void PlayerScript::OnLeaveCombat(Player* /*player*/)
+{
+}
+
+void PlayerScript::OnResurrect(Player* /*player*/)
+{
+}
+
+void PlayerScript::OnEnvironmentalDeath(Player* /*player*/, uint8 /*type*/)
+{
+}
+
+void PlayerScript::OnItemEquip(Player* /*player*/, Item* /*item*/, uint8 /*bag*/, uint8 /*slot*/)
+{
+}
+
+void PlayerScript::OnItemUnequip(Player* /*player*/, Item* /*item*/, uint8 /*bag*/, uint8 /*slot*/)
+{
+}
+
+void PlayerScript::OnItemAdd(Player* /*player*/, Item* /*item*/)
+{
+}
+
+void PlayerScript::OnTradeCompleted(Player* /*player*/, Player* /*trader*/)
+{
+}
+
+void PlayerScript::OnMailSent(Player* /*player*/, ObjectGuid /*receiverGuid*/, ObjectGuid /*mailbox*/, std::string const& /*subject*/,
+    std::string const& /*body*/, uint64 /*money*/, uint64 /*cod*/, bool /*hasItems*/)
+{
+}
+
+void PlayerScript::OnAreaTrigger(Player* /*player*/, AreaTriggerEntry const* /*trigger*/, bool /*entered*/)
+{
+}
+
+void PlayerScript::OnLootMoney(Player* /*player*/, uint64 /*amount*/)
+{
+}
+
+void PlayerScript::OnQuestAbandon(Player* /*player*/, uint32 /*questId*/)
+{
+}
+
+void PlayerScript::OnLearnTalent(Player* /*player*/, uint32 /*talentId*/, uint32 /*spellId*/)
+{
+}
+
+void PlayerScript::OnSkillChange(Player* /*player*/, uint32 /*skillId*/, uint16 /*oldValue*/, uint16 /*newValue*/)
+{
+}
+
+void PlayerScript::OnLearnSpell(Player* /*player*/, uint32 /*spellId*/)
+{
+}
+
+void PlayerScript::OnDiscoverTaxi(Player* /*player*/, uint32 /*taxiNodeId*/)
+{
+}
+
+void PlayerScript::OnEmote(Player* /*player*/, uint32 /*emote*/)
+{
+}
+
 AccountScript::AccountScript(char const* name) noexcept
     : ScriptObject(name)
 {
@@ -3610,6 +3794,14 @@ void GroupScript::OnSubgroupChange(Group* /*group*/, ObjectGuid /*guid*/, uint8 
 }
 
 void GroupScript::OnMemberRoleSet(Group* /*group*/, ObjectGuid /*setter*/, ObjectGuid /*target*/, uint8 /*oldRole*/, uint8 /*newRole*/)
+{
+}
+
+void GroupScript::OnCreate(Group* /*group*/, ObjectGuid /*leaderGuid*/)
+{
+}
+
+void GroupScript::OnMemberAccepted(Group* /*group*/, Player* /*player*/)
 {
 }
 

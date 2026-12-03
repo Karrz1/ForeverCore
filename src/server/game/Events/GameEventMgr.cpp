@@ -31,6 +31,7 @@
 #include "ObjectMgr.h"
 #include "Player.h"
 #include "PoolMgr.h"
+#include "ScriptMgr.h"
 #include "StringConvert.h"
 #include "World.h"
 #include "WorldStateMgr.h"
@@ -1107,6 +1108,8 @@ void GameEventMgr::UnApplyEvent(uint16 event_id)
     UpdateEventNPCFlags(event_id);
     // remove vendor items
     UpdateEventNPCVendor(event_id, false);
+
+    sScriptMgr->OnGameEventStop(event_id);
 }
 
 void GameEventMgr::ApplyNewEvent(uint16 event_id)
@@ -1134,6 +1137,8 @@ void GameEventMgr::ApplyNewEvent(uint16 event_id)
 
     //! Run SAI scripts with SMART_EVENT_GAME_EVENT_START
     RunSmartAIScripts(event_id, true);
+
+    sScriptMgr->OnGameEventStart(event_id);
 
     // check for seasonal quest reset.
     sWorld->ResetEventSeasonalQuests(event_id, GetLastStartTime(event_id));

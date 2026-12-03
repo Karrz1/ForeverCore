@@ -127,6 +127,7 @@
 #include "ReputationMgr.h"
 #include "RestMgr.h"
 #include "Scenario.h"
+#include "ScriptMgr.h"
 #include "SkillDiscovery.h"
 #include "SocialMgr.h"
 #include "Spell.h"
@@ -697,6 +698,8 @@ uint32 Player::EnvironmentalDamage(EnviromentalDamage type, uint32 damage)
         }
 
         UpdateCriteria(CriteriaType::DieFromEnviromentalDamage, 1, type);
+
+        sScriptMgr->OnPlayerEnvironmentalDeath(this, uint8(type));
     }
 
     return final_damage;
@@ -3605,6 +3608,8 @@ void Player::LearnSpell(uint32 spell_id, bool dependent, int32 fromSkill /*= 0*/
             learnedSpellInfo.TraitDefinitionID = int32(trait->DefinitionId);
         learnedSpells.SuppressMessaging = suppressMessaging;
         SendDirectMessage(learnedSpells.Write());
+
+        sScriptMgr->OnPlayerLearnSpell(this, spell_id);
     }
 
     // learn all disabled higher ranks and required spells (recursive)
@@ -4882,6 +4887,8 @@ void Player::ResurrectPlayer(float restore_percent, bool applySickness)
     // in the 1.60 data), so RemoveAllAurasOnDeath removed it and nothing cast it again until the item was re-equipped. Every raider
     // who died once was then open to Shadow Flame's burn 22682 with the cloak still on (BWL Nefarian, dev realm 2026-11-13).
     CastAllEquipSpellsLostOnDeath();
+
+    sScriptMgr->OnPlayerResurrect(this);
 
     if (!applySickness)
         return;
@@ -6390,6 +6397,15 @@ void Player::SetSkill(uint32 id, uint16 step, uint16 newVal, uint16 maxVal)
             maxVal = GetSkillMaxRankByPos(parent->second.pos);
         }
     }
+
+    // report the stored value at the end, after the child lines were synced
+    uint16 const oldSkillValue = GetPureSkillValue(id);
+    auto notifySkillChange = Trinity::make_unique_ptr_with_deleter(this, [id, oldSkillValue](Player* player)
+    {
+        uint16 const newSkillValue = player->GetPureSkillValue(id);
+        if (newSkillValue != oldSkillValue && !player->GetSession()->PlayerLoading())
+            sScriptMgr->OnPlayerSkillChange(player, id, oldSkillValue, newSkillValue);
+    });
 
     // after the profession itself changed, its child lines are updated to match (see the end of this function)
     auto syncChildren = Trinity::make_unique_ptr_with_deleter(this, [id, classicProfessionChild](Player* player)
@@ -12700,6 +12716,9 @@ Item* Player::StoreNewItem(ItemPosCountVec const& pos, uint32 itemId, bool updat
         // (the last arrows sold, mailed or destroyed instead of shot), and then new ammo was never picked up until a relog.
         if (item->GetTemplate()->GetClass() == ITEM_CLASS_PROJECTILE && (!GetAmmoId() || !HasItemCount(GetAmmoId())))
             AutoSelectAmmo();
+
+        if (!IsLoading())
+            sScriptMgr->OnPlayerItemAdd(this, item);
     }
 
     return item;
@@ -12841,6 +12860,12 @@ Item* Player::EquipNewItem(uint16 pos, uint32 item, ItemContext context, bool up
         UpdateCriteria(CriteriaType::ObtainAnyItem, item, 1);
         Item* equippedItem = EquipItem(pos, pItem, update);
         ItemAddedQuestCheck(item, 1);
+
+        // A new item equipped straight from the vendor, quest reward or character bank does not pass through
+        // StoreNewItem, so report it here as well
+        if (equippedItem && !IsLoading())
+            sScriptMgr->OnPlayerItemAdd(this, equippedItem);
+
         return equippedItem;
     }
 
@@ -12973,6 +12998,10 @@ Item* Player::EquipItem(uint16 pos, Item* pItem, bool update)
     UpdateCriteria(CriteriaType::EquipItemInSlot, slot, pItem->GetEntry());
 
     UpdateAverageItemLevelEquipped();
+
+    // Bags and profession gear are equipped through this function too, but the unequip hooks cover equipment slots only
+    if (!IsLoading() && slot < EQUIPMENT_SLOT_END)
+        sScriptMgr->OnPlayerItemEquip(this, pItem, bag, slot);
 
     return pItem;
 }
@@ -13344,6 +13373,9 @@ void Player::RemoveItem(uint8 bag, uint8 slot, bool update)
                 SetVisibleItemSlot(slot, nullptr);
                 if (slot == EQUIPMENT_SLOT_MAINHAND || slot == EQUIPMENT_SLOT_OFFHAND)
                     CheckTitanGripPenalty();
+
+                if (!IsLoading())
+                    sScriptMgr->OnPlayerItemUnequip(this, pItem, bag, slot);
             }
         }
         else if (Bag* pBag = GetBagByPos(bag))
@@ -13407,6 +13439,9 @@ void Player::MoveItemToInventory(ItemPosCountVec const& dest, Item* pItem, bool 
     // update quest counters
     ItemAddedQuestCheck(itemId, count);
     UpdateCriteria(CriteriaType::ObtainAnyItem, itemId, count);
+
+    // pItem can already be deleted after a stack merge, so report the stack it was stored in
+    sScriptMgr->OnPlayerItemAdd(this, pLastItem);
 }
 
 void Player::DestroyItem(uint8 bag, uint8 slot, bool update)
@@ -13481,6 +13516,10 @@ void Player::DestroyItem(uint8 bag, uint8 slot, bool update)
             }
 
             m_items[slot] = nullptr;
+
+            // Report once the slot is empty, as RemoveItem does; the item itself is deleted further below
+            if (!IsLoading() && slot < EQUIPMENT_SLOT_END)
+                sScriptMgr->OnPlayerItemUnequip(this, pItem, bag, slot);
         }
         else if (Bag* pBag = GetBagByPos(bag))
             pBag->RemoveItem(slot, update);
@@ -28908,6 +28947,8 @@ void Player::AtEnterCombat()
     Unit::AtEnterCombat();
     if (GetCombatManager().HasPvPCombat())
         EnablePvpRules(true);
+
+    sScriptMgr->OnPlayerEnterCombat(this, GetCombatManager().GetAnyTarget());
 }
 
 void Player::AtExitCombat()
@@ -28924,6 +28965,8 @@ void Player::AtExitCombat()
         if (int32 const duration = int32(lingeringRage->GetAmount()); duration > 0)
             CastSpell(this, 1323965, CastSpellExtraArgs(TRIGGERED_FULL_MASK).AddSpellMod(SPELLVALUE_DURATION, duration));
     }
+
+    sScriptMgr->OnPlayerLeaveCombat(this);
 }
 
 float Player::GetBlockPercent(uint8 attackerLevel) const
@@ -29763,6 +29806,8 @@ TalentLearnResult Player::LearnTalent(uint32 talentId, int32* spellOnCooldown)
         return TALENT_FAILED_UNKNOWN;
 
     TC_LOG_DEBUG("misc", "Player::LearnTalent: TalentID: {} Spell: {} Group: {}\n", talentId, spellid, GetActiveTalentGroup());
+
+    sScriptMgr->OnPlayerLearnTalent(this, talentId, spellid);
 
     return TALENT_LEARN_OK;
 }

@@ -858,6 +858,8 @@ void WorldSession::HandleTextEmoteOpcode(WorldPackets::Chat::CTextEmote& packet)
 
     Emote emote = static_cast<Emote>(em->EmoteID);
 
+    sScriptMgr->OnPlayerEmote(_player, uint32(emote));
+
     switch (emote)
     {
         case EMOTE_STATE_SIT:
