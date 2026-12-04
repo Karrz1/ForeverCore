@@ -350,30 +350,28 @@ bool Pet::LoadPetFromDB(Player* owner, uint32 petEntry, uint32 petnumber, bool c
     SetReactState(petInfo->ReactState);
     SetCanModifyStats(true);
 
-    if (getPetType() == SUMMON_PET && !current)              //all (?) summon pets come with full health when called, but not when they are current
-        SetFullPower(POWER_MANA);
-    else
-    {
-        uint32 savedhealth = petInfo->Health;
-        uint32 savedmana = petInfo->Mana;
-        // Classic 1.60: hunter pets have no mana; their curmana column keeps the happiness (pets saved before: content).
-        // A dead pet gets it too: loaded without it (its corpse had gone, a relog, a mount or a teleport), Revive Pet brought
-        // it back at 0 happiness, it lost loyalty every tick and a new pet ran away for good soon after (player report, 5 Nov).
-        if (HasHappiness())
-        {
-            SetMaxPower(POWER_HAPPINESS, HAPPINESS_MAX);
-            SetPower(POWER_HAPPINESS, savedmana ? std::min<int32>(savedmana, HAPPINESS_MAX) : HAPPINESS_MAX / 2);
-        }
+    uint32 savedhealth = petInfo->Health;
+    uint32 savedmana = petInfo->Mana;
 
-        if (!savedhealth && getPetType() == HUNTER_PET)
-            setDeathState(JUST_DIED);
-        else
-        {
-            SetHealth(savedhealth);
-            if (!HasHappiness())
-                SetPower(POWER_MANA, savedmana);
-        }
+    // Classic 1.60: hunter pets have no mana; their curmana column keeps the happiness (pets saved before: content).
+    // A dead pet gets it too: loaded without it (its corpse had gone, a relog, a mount or a teleport), Revive Pet brought
+    // it back at 0 happiness, it lost loyalty every tick and a new pet ran away for good soon after (player report, 5 Nov).
+    if (HasHappiness())
+    {
+        SetMaxPower(POWER_HAPPINESS, HAPPINESS_MAX);
+        SetPower(POWER_HAPPINESS, savedmana ? std::min<int32>(savedmana, HAPPINESS_MAX) : HAPPINESS_MAX / 2);
     }
+
+    if (!savedhealth && getPetType() == HUNTER_PET)
+        setDeathState(JUST_DIED);
+
+    // Current health and mana are deliberately NOT restored here: SetHealth/SetPower clamp to their
+    // maxima, and the maxima only reach their final owner-scaled values through the auras applied
+    // while dressing in the load callback. Restoring here clamped both to the unscaled base maxima
+    // and silently discarded the rest — the pet entered the world looking injured, then visibly
+    // regenerated the difference on every login or teleport. Restoration happens at the end of
+    // the load callback instead (all (?) summon pets come with full health when called, but not
+    // when they are current).
 
     // set current pet as current
     // 0-4=current
@@ -423,7 +421,7 @@ bool Pet::LoadPetFromDB(Player* owner, uint32 petEntry, uint32 petnumber, bool c
         owner->ToPlayer()->SetLastPetNumber(petInfo->PetNumber);
 
     owner->GetSession()->AddQueryHolderCallback(CharacterDatabase.DelayQueryHolder(std::make_shared<PetLoadQueryHolder>(ownerid, petInfo->PetNumber)))
-        .AfterComplete([this, owner, session = owner->GetSession(), isTemporarySummon, current, lastSaveTime = petInfo->LastSaveTime, specializationId = petInfo->SpecializationId](SQLQueryHolderBase const& holder)
+        .AfterComplete([this, owner, session = owner->GetSession(), isTemporarySummon, current, savedhealth, savedmana, lastSaveTime = petInfo->LastSaveTime, specializationId = petInfo->SpecializationId, petNumber = petInfo->PetNumber](SQLQueryHolderBase const& holder)
     {
         if (session->GetPlayer() != owner || owner->GetPet() != this)
             return;
@@ -450,6 +448,47 @@ bool Pet::LoadPetFromDB(Player* owner, uint32 petEntry, uint32 petnumber, bool c
 
             CastPetAuras(current);
         }
+
+        // forever-petscaling diagnostics: the dressing above is the sole source of the scaling auras
+        // (they are passive and never round-trip through the database), so verify them right after applying.
+        if (!isTemporarySummon && sWorld->getBoolConfig(CONFIG_CLASSIC_PET_GEAR_SCALING))
+        {
+            uint32 expectedScalingSpell = 0;
+            if (getPetType() == HUNTER_PET)
+                expectedScalingSpell = SPELL_FOREVER_HUNTER_PET_SCALING;
+            else if (getPetType() == SUMMON_PET && owner->GetClass() == CLASS_WARLOCK)
+                expectedScalingSpell = SPELL_FOREVER_WARLOCK_PET_SCALING;
+
+            if (expectedScalingSpell && !HasAura(expectedScalingSpell))
+            {
+                TC_LOG_ERROR("entities.pet", "pet_scaling: pet {} dressed but scaling aura {} missing (number {} entry {} type {})",
+                    GetGUID().ToString(), expectedScalingSpell, petNumber, GetEntry(), uint32(getPetType()));
+            }
+        }
+
+        // Health and mana are restored here, once dressing is complete: the scaling auras applied
+        // above have raised the maxima to their final owner-scaled values, so the saved state lands
+        // unclamped. The saved health is the pet's honest condition at dismissal — removal snapshots
+        // it before any aura stripping can eat it — so a pet comes back exactly as it left rather
+        // than topped off (no free healing through mount cycling) or torn down.
+        if (getPetType() == SUMMON_PET && !current)
+        {
+            // A freshly summoned demon is a new pet at full strength.
+            SetFullHealth();
+            SetFullPower(POWER_MANA);
+        }
+        else if (savedhealth || getPetType() != HUNTER_PET)
+        {
+            SetHealth(savedhealth);
+            if (!HasHappiness())
+                SetPower(POWER_MANA, savedmana);
+        }
+
+        // Focus is never persisted (the save slots carry health and mana/happiness only), so a
+        // focus-using pet would arrive empty and visibly climb on every login or teleport. It is
+        // a fast out-of-combat regen resource: the pet arrives combat-ready instead.
+        if (GetPowerType() == POWER_FOCUS)
+            SetFullPower(POWER_FOCUS);
 
         TC_LOG_DEBUG("entities.pet", "New Pet has {}", GetGUID().ToString());
 
@@ -495,7 +534,7 @@ bool Pet::LoadPetFromDB(Player* owner, uint32 petEntry, uint32 petnumber, bool c
     return true;
 }
 
-void Pet::SavePetToDB(PetSaveMode mode)
+void Pet::SavePetToDB(PetSaveMode mode, uint32 healthAtRemoval /*= 0*/)
 {
     if (!GetEntry())
         return;
@@ -522,7 +561,11 @@ void Pet::SavePetToDB(PetSaveMode mode)
         mode = PET_SAVE_NOT_IN_SLOT;
     }
 
-    uint32 curhealth = GetHealth();
+    // Removal snapshots the pet's health before CombatStop, area-trigger exits and aura stripping
+    // can run: stripping max-health contributors (stamina buffs, the owner-scaling aura) clamps
+    // current health downward at every step, and capturing after that point saved the torn-down
+    // value instead of the pet's honest condition at dismissal.
+    uint32 curhealth = healthAtRemoval ? healthAtRemoval : GetHealth();
     uint32 curmana = GetPower(HasHappiness() ? POWER_HAPPINESS : POWER_MANA);    // Classic 1.60: hunter pets save happiness
 
     CharacterDatabaseTransaction trans = CharacterDatabase.BeginTransaction();
@@ -562,8 +605,55 @@ void Pet::SavePetToDB(PetSaveMode mode)
         // save pet
         std::string actionBar = GenerateActionBarData();
 
-        ASSERT(owner->GetPetStable()->GetCurrentPet() && owner->GetPetStable()->GetCurrentPet()->PetNumber == m_charmInfo->GetPetNumber());
-        FillPetInfo(owner->GetPetStable()->GetCurrentPet(), owner->GetTemporaryPetReactState());
+        PetStable* petStable = owner->GetPetStable();
+        uint32 const petNumber = m_charmInfo->GetPetNumber();
+        PetStable::PetInfo* currentPet = petStable->GetCurrentPet();
+        if (!currentPet || currentPet->PetNumber != petNumber)
+        {
+            bool repaired = false;
+            if (owner->GetPet() == this)
+            {
+                // The controlled pet is the authoritative current pet. Async load/removal can leave
+                // CurrentPetIndex cleared while the pet itself is still owned and resolvable; rebuild
+                // the index from the pet number instead of crashing or writing the wrong stable row.
+                for (uint32 activeIndex = 0; activeIndex < petStable->ActivePets.size(); ++activeIndex)
+                {
+                    if (petStable->ActivePets[activeIndex] && petStable->ActivePets[activeIndex]->PetNumber == petNumber)
+                    {
+                        petStable->SetCurrentActivePetIndex(activeIndex);
+                        repaired = true;
+                        break;
+                    }
+                }
+
+                if (!repaired)
+                {
+                    for (uint32 unslottedIndex = 0; unslottedIndex < petStable->UnslottedPets.size(); ++unslottedIndex)
+                    {
+                        if (petStable->UnslottedPets[unslottedIndex].PetNumber == petNumber)
+                        {
+                            petStable->SetCurrentUnslottedPetIndex(unslottedIndex);
+                            repaired = true;
+                            break;
+                        }
+                    }
+                }
+            }
+
+            if (!repaired)
+            {
+                TC_LOG_ERROR("entities.pet", "Pet::SavePetToDB: pet {} number {} owner {} has no matching stable record (owner pet {}), skipping save",
+                    GetGUID().ToString(), petNumber, owner->GetGUID().ToString(), owner->GetPetGUID().ToString());
+                return;
+            }
+
+            currentPet = petStable->GetCurrentPet();
+            TC_LOG_ERROR("entities.pet", "Pet::SavePetToDB: repaired current stable index for pet {} number {} owner {}",
+                GetGUID().ToString(), petNumber, owner->GetGUID().ToString());
+        }
+
+        ASSERT(currentPet && currentPet->PetNumber == petNumber);
+        FillPetInfo(currentPet, owner->GetTemporaryPetReactState(), curhealth);
 
         stmt = CharacterDatabase.GetPreparedStatement(CHAR_INS_PET);
         stmt->setUInt32(0, m_charmInfo->GetPetNumber());
@@ -600,7 +690,7 @@ void Pet::SavePetToDB(PetSaveMode mode)
     }
 }
 
-void Pet::FillPetInfo(PetStable::PetInfo* petInfo, Optional<ReactStates> forcedReactState /*= {}*/) const
+void Pet::FillPetInfo(PetStable::PetInfo* petInfo, Optional<ReactStates> forcedReactState /*= {}*/, uint32 healthOverride /*= 0*/) const
 {
     petInfo->PetNumber = m_charmInfo->GetPetNumber();
     petInfo->CreatureId = GetEntry();
@@ -610,7 +700,7 @@ void Pet::FillPetInfo(PetStable::PetInfo* petInfo, Optional<ReactStates> forcedR
     petInfo->ReactState = forcedReactState.value_or(GetReactState());
     petInfo->Name = GetName();
     petInfo->WasRenamed = !HasPetFlag(UNIT_PET_FLAG_CAN_BE_RENAMED);
-    petInfo->Health = GetHealth();
+    petInfo->Health = healthOverride ? healthOverride : GetHealth();
     petInfo->Mana = GetPower(HasHappiness() ? POWER_HAPPINESS : POWER_MANA);
     petInfo->ActionBar = GenerateActionBarData();
     petInfo->LastSaveTime = GameTime::GetGameTime();
@@ -2291,6 +2381,38 @@ void Pet::LearnPetPassives()
     if (getPetType() == HUNTER_PET)
         if (ClassicPetAttackSpeed::Step const* step = ClassicPetAttackSpeed::ForWildAttackTime(cInfo->BaseAttackTime))
             addSpell(step->spellId, ACT_DECIDE, PETSPELL_NEW, PETSPELL_FAMILY);
+
+    // WoW Forever: permanent pets scale off their owner's gear through a hidden owner-power-scaling aura
+    // (see Pet::ScalingSpells in Pet.h). Official gates it behind warlock demons and every hunter pet family;
+    // guardians and temporary summons keep their own scaling and get neither aura.
+    if (sWorld->getBoolConfig(CONFIG_CLASSIC_PET_GEAR_SCALING))
+    {
+        if (getPetType() == HUNTER_PET)
+            addSpell(SPELL_FOREVER_HUNTER_PET_SCALING, ACT_DECIDE, PETSPELL_NEW, PETSPELL_FAMILY);
+        else if (getPetType() == SUMMON_PET && GetOwner() && GetOwner()->GetClass() == CLASS_WARLOCK)
+            addSpell(SPELL_FOREVER_WARLOCK_PET_SCALING, ACT_DECIDE, PETSPELL_NEW, PETSPELL_FAMILY);
+        else
+            return;
+
+        // 415431 is hidden but not passive (Attr0 0x40190 lacks SPELL_ATTR0_PASSIVE), so
+        // addSpell would only file it on the action bar — cast it to get the aura applied
+        CastSpell(this, SPELL_FOREVER_PET_AVOIDANCE, true);
+    }
+}
+
+void Pet::RecalculateOwnerScalingAuras()
+{
+    // A max-health gain through the scaling auras heals by the gained amount, the way a stamina
+    // buff does on a player: without it every owner stat improvement (gear swap, buff, level)
+    // would leave the pet visibly injured until slow regen caught up.
+    uint32 maxBefore = GetMaxHealth();
+    for (uint32 spellId : { SPELL_FOREVER_HUNTER_PET_SCALING, SPELL_FOREVER_WARLOCK_PET_SCALING })
+        if (Aura* aura = GetAura(spellId))
+            aura->RecalculateAmountOfEffects();
+
+    uint32 maxAfter = GetMaxHealth();
+    if (maxAfter > maxBefore)
+        SetHealth(std::min<uint64>(GetHealth() + (maxAfter - maxBefore), maxAfter));
 }
 
 void Pet::CastPetAuras(bool current)

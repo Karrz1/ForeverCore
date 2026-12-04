@@ -157,6 +157,10 @@ bool Player::UpdateStats(Stats stat)
     UpdateArmor();
     UpdateSpellDamageAndHealingBonus();
     UpdatePowerRegen(POWER_MANA);
+
+    // WoW Forever: owner stats feed the pet's hidden scaling aura (agility drives crit/dodge here too)
+    if (Pet* pet = GetPet())
+        pet->RecalculateOwnerScalingAuras();
     return true;
 }
 
@@ -213,6 +217,10 @@ void Player::UpdateSpellDamageAndHealingBonus()
         UpdateAttackPowerAndDamage(true);
     }
 
+    // WoW Forever: demon pets scale off the warlock's spell damage
+    if (Pet* pet = GetPet())
+        pet->RecalculateOwnerScalingAuras();
+
     inSpellDamageUpdate = false;
 }
 
@@ -266,7 +274,10 @@ void Player::UpdateResistances(uint32 school)
 
         Pet* pet = GetPet();
         if (pet)
+        {
             pet->UpdateResistances(school);
+            pet->RecalculateOwnerScalingAuras();
+        }
     }
     else
         UpdateArmor();
@@ -325,7 +336,10 @@ void Player::UpdateArmor()
 
     Pet* pet = GetPet();
     if (pet)
+    {
         pet->UpdateArmor();
+        pet->RecalculateOwnerScalingAuras();
+    }
 
     UpdateAttackPowerAndDamage();                           // armor dependent auras update for SPELL_AURA_MOD_ATTACK_POWER_OF_ARMOR
 }
@@ -604,6 +618,10 @@ void Player::UpdateAttackPowerAndDamage(bool ranged)
         if (guardian && guardian->IsSpiritWolf()) // At melee attack power change for Shaman feral spirit
             guardian->UpdateAttackPowerAndDamage();
     }
+
+    // WoW Forever: the pet scaling aura reads max(melee, ranged) AP, so either branch moving matters
+    if (pet)
+        pet->RecalculateOwnerScalingAuras();
 }
 
 void Player::CalculateMinMaxDamage(WeaponAttackType attType, bool normalized, bool addTotalPct, float& minDamage, float& maxDamage) const
@@ -737,6 +755,10 @@ void Player::UpdateCritPercentage(WeaponAttackType attType)
                 applyCritLimit(GetBaseModValue(CRIT_PERCENTAGE, FLAT_MOD) + GetBaseModValue(CRIT_PERCENTAGE, PCT_MOD) + GetRatingBonusValue(CR_CRIT_MELEE)));
             break;
     }
+
+    // WoW Forever: pets inherit the higher melee/ranged crit
+    if (Pet* pet = GetPet())
+        pet->RecalculateOwnerScalingAuras();
 }
 
 void Player::UpdateAllCritPercentages()
@@ -925,6 +947,10 @@ void Player::UpdateDodgePercentage()
          value = value > sWorld->getFloatConfig(CONFIG_STATS_LIMITS_DODGE) ? sWorld->getFloatConfig(CONFIG_STATS_LIMITS_DODGE) : value;
 
     SetUpdateFieldStatValue(m_values.ModifyValue(&Player::m_activePlayerData).ModifyValue(&UF::ActivePlayerData::DodgePercentage), value);
+
+    // WoW Forever: the hunter scaling aura carries a dodge slot
+    if (Pet* pet = GetPet())
+        pet->RecalculateOwnerScalingAuras();
 }
 
 void Player::UpdateSpellCritChance()
@@ -940,6 +966,10 @@ void Player::UpdateSpellCritChance()
 
     // Store crit value
     SetUpdateFieldValue(m_values.ModifyValue(&Player::m_activePlayerData).ModifyValue(&UF::ActivePlayerData::SpellCritPercentage), crit);
+
+    // WoW Forever: the warlock scaling aura carries a spell crit slot
+    if (Pet* pet = GetPet())
+        pet->RecalculateOwnerScalingAuras();
 }
 
 void Player::UpdateCorruption()
@@ -982,11 +1012,18 @@ void Player::UpdateMeleeHitChances()
     m_modMeleeHitChance = GetRatingBonusValue(CR_HIT_MELEE);
     SetUpdateFieldValue(m_values.ModifyValue(&Player::m_activePlayerData).ModifyValue(&UF::ActivePlayerData::UiHitModifier),
         m_modMeleeHitChance + GetTotalAuraModifier(SPELL_AURA_MOD_HIT_CHANCE));
+
+    // WoW Forever: pets inherit owner hit through the scaling aura
+    if (Pet* pet = GetPet())
+        pet->RecalculateOwnerScalingAuras();
 }
 
 void Player::UpdateRangedHitChances()
 {
     m_modRangedHitChance = GetRatingBonusValue(CR_HIT_RANGED);
+
+    if (Pet* pet = GetPet())
+        pet->RecalculateOwnerScalingAuras();
 }
 
 void Player::UpdateSpellHitChances()
@@ -994,6 +1031,9 @@ void Player::UpdateSpellHitChances()
     m_modSpellHitChance = GetTotalAuraModifier(SPELL_AURA_MOD_SPELL_HIT_CHANCE);
     m_modSpellHitChance += GetRatingBonusValue(CR_HIT_SPELL);
     SetUpdateFieldValue(m_values.ModifyValue(&Player::m_activePlayerData).ModifyValue(&UF::ActivePlayerData::UiSpellHitModifier), m_modSpellHitChance);
+
+    if (Pet* pet = GetPet())
+        pet->RecalculateOwnerScalingAuras();
 }
 
 void Player::UpdateExpertise(WeaponAttackType attack)
@@ -1139,6 +1179,11 @@ void Player::UpdatePowerRegen(Powers power)
 
     SetUpdateFieldValue(m_values.ModifyValue(&Unit::m_unitData).ModifyValue(&UF::UnitData::PowerRegenFlatModifier, powerIndex), result_regen);
     SetUpdateFieldValue(m_values.ModifyValue(&Unit::m_unitData).ModifyValue(&UF::UnitData::PowerRegenInterruptedFlatModifier, powerIndex), result_regen_interrupted);
+
+    // WoW Forever: the warlock scaling aura carries a mana regen slot
+    if (power == POWER_MANA)
+        if (Pet* pet = GetPet())
+            pet->RecalculateOwnerScalingAuras();
 }
 
 float Player::GetPowerRegen(Powers power) const
@@ -1542,20 +1587,23 @@ void Guardian::UpdateResistances(uint32 school)
 
 void Guardian::UpdateArmor()
 {
-    float baseValue = 0.0f;
-    float value = 0.0f;
-    float bonus_armor = 0.0f;
     UnitMods unitMod = UNIT_MOD_ARMOR;
+
+    // Same math as Player::UpdateArmor and Creature::UpdateArmor: the full total must land in the main armor field - it is
+    // what GetArmor() (combat damage reduction) reads and what the character sheet displays. Writing only BASE_VALUE there
+    // shunted every TOTAL_VALUE contribution (trained Natural Armor ranks, owner-scaling pass-through) into the unread
+    // bonus field.
+    float value = GetFlatModifierValue(unitMod, BASE_VALUE);
+    value *= GetPctModifierValue(unitMod, BASE_PCT);
+
+    float baseValue = value;
+
+    value += GetFlatModifierValue(unitMod, TOTAL_VALUE);
+    value *= GetPctModifierValue(unitMod, TOTAL_PCT);
 
     // Classic 1.60 (vanilla): pets do not inherit their owner's armor
 
-    value  = GetFlatModifierValue(unitMod, BASE_VALUE);
-    baseValue = value;
-    value *= GetPctModifierValue(unitMod, BASE_PCT);
-    value += GetFlatModifierValue(unitMod, TOTAL_VALUE) + bonus_armor;
-    value *= GetPctModifierValue(unitMod, TOTAL_PCT);
-
-    SetArmor(int32(baseValue), int32(value - baseValue));
+    SetArmor(int32(value), int32(value - baseValue));
 }
 
 void Guardian::UpdateMaxHealth()

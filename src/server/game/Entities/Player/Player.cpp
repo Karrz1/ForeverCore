@@ -47,6 +47,7 @@
 #include "Config.h"
 #include "ChatPackets.h"
 #include "ChatTextBuilder.h"
+#include "ClassicManaRegen.h"
 #include "ClassicOpcodes.h"
 #include "ClassicSpellRank.h"
 #include "CinematicMgr.h"
@@ -1709,6 +1710,18 @@ void Player::RegenerateAll()
     for (Powers power : GetPowerTypes())
         if (power != POWER_RUNES)
             Regenerate(power);
+
+    // WoW Forever: the demon scaling aura mirrors the owner's live mana regen rate, so the pet amount must be
+    // recalculated whenever the five-second rule (or an interrupt aura) changes which rate applies
+    bool const manaInterrupted = ClassicManaRegen::IsInterrupted(
+        std::chrono::duration_cast<Milliseconds>(GameTime::Now() - m_manaSpentTimestamp).count(),
+        HasAuraType(SPELL_AURA_INTERRUPT_REGEN));
+    if (manaInterrupted != m_manaRegenInterrupted)
+    {
+        m_manaRegenInterrupted = manaInterrupted;
+        if (Pet* pet = GetPet())
+            pet->RecalculateOwnerScalingAuras();
+    }
 
     // Runes act as cooldowns, and they don't need to send any data
     if (GetClass() == CLASS_DEATH_KNIGHT)
@@ -23891,13 +23904,19 @@ void Player::RemovePet(Pet* pet, PetSaveMode mode, bool returnreagent)
         return;
     }
 
+    // Snapshot health before anything in the removal can tear it down: CombatStop, area-trigger
+    // exits and the aura stripping inside the save path all potentially drop max health below
+    // current, and every such drop clamps current permanently. The snapshot is the pet's honest
+    // condition at dismissal and is what the save must preserve.
+    uint32 const healthAtRemoval = pet->GetHealth();
+
     pet->CombatStop();
 
     // exit areatriggers before saving to remove auras applied by them
     pet->ExitAllAreaTriggers();
 
     // only if current pet in slot
-    pet->SavePetToDB(mode);
+    pet->SavePetToDB(mode, healthAtRemoval);
 
     PetStable::PetInfo const* currentPet = m_petStable->GetCurrentPet();
     ASSERT(currentPet && currentPet->PetNumber == pet->GetCharmInfo()->GetPetNumber());
