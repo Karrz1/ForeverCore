@@ -1,0 +1,96 @@
+# WoW Forever (ForeverCore) in Docker: database, worldserver, bnetserver.
+# Usage:  cp .env.example .env  ->  fill it in  ->  docker compose up -d
+name: wowforever
+
+x-server: &server
+  # IMAGE is set in .env: the CI-built image, or your own tag. Without it compose builds from the Dockerfile here.
+  image: ${IMAGE:-forevercore:local}
+  build:
+    context: .
+    args:
+      GIT_COMMIT: ${GIT_COMMIT:-local}
+  restart: unless-stopped
+  stdin_open: true          # worldserver console: docker attach to create accounts, run GM commands
+  # the server must resolve the login hostname itself, otherwise bnetserver hands out no realm
+  extra_hosts:
+    - "trinity.actual.battle.net:127.0.0.1"
+  depends_on:
+    db:
+      condition: service_healthy
+  environment:
+    DB_HOST: db
+    DB_PORT: "3306"
+    DB_USER: trinity
+    DB_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD in .env}
+    TZ: ${TZ:-Europe/Moscow}
+
+services:
+  db:
+    image: mysql:8.4
+    container_name: wf-db
+    restart: unless-stopped
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_general_ci
+      - --max-allowed-packet=64M
+      - --innodb-buffer-pool-size=2G
+    environment:
+      MYSQL_ROOT_PASSWORD: ${DB_ROOT_PASSWORD:?set DB_ROOT_PASSWORD in .env}
+      MYSQL_DATABASE: world
+      DB_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD in .env}
+      TZ: ${TZ:-Europe/Moscow}
+    volumes:
+      - dbdata:/var/lib/mysql
+      # imported on the FIRST start of an empty volume: auth, characters, playerbot, world (~614 MB), hotfixes
+      - ./docker/db/init:/docker-entrypoint-initdb.d:ro
+    ports:
+      - "127.0.0.1:3307:3306"    # host-side debugging only
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p$$MYSQL_ROOT_PASSWORD --silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 90
+      start_period: 120s
+
+  worldserver:
+    <<: *server
+    container_name: wf-worldserver
+    command: ["worldserver", "-c", "/etc/forever/worldserver.conf"]
+    volumes:
+      - ./conf:/etc/forever
+      # the core reads <confdir>.d next to its compiled default config, not next to the -c file
+      - ./docker/conf.d:/opt/forever/etc/worldserver.conf.d:ro
+      - type: bind
+        source: ${DATA_DIR:?set DATA_DIR in .env}
+        target: /data
+        read_only: true
+      - ./logs/worldserver:/logs
+    ports:
+      - "8085:8085"
+
+  bnetserver:
+    <<: *server
+    container_name: wf-bnetserver
+    command: ["bnetserver", "-c", "/etc/forever/bnetserver.conf"]
+    volumes:
+      - ./conf:/etc/forever
+      - ./docker/certs:/certs:ro
+      - ./logs/bnetserver:/logs
+    ports:
+      - "1119:1119"   # Battle.net login (TLS)
+      - "8081:8081"   # LoginREST
+
+  # Extracts maps/navmesh from your own client (once, ~30-120 minutes).
+  #   docker compose run --rm extract
+  extract:
+    profiles: ["extract"]
+    image: ${IMAGE:-ghcr.io/boeing240/forevercore:forever-bots}
+    entrypoint: ["/opt/forever/bin/extract_client_data.sh"]
+    command: ["--client-path", "/client", "--output-path", "/data"]
+    volumes:
+      - ${CLIENT_DIR:?set CLIENT_DIR in .env}:/client:ro
+      - ${DATA_DIR:?set DATA_DIR in .env}:/data
+      - ./logs/extract:/logs
+
+volumes:
+  dbdata:

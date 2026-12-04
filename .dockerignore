@@ -1,0 +1,11 @@
+# Build context: the core sources are needed, .git and local artifacts are not.
+.git
+.github
+build
+*.md
+docker/db/init/*.sql
+docker/certs
+conf
+logs
+data
+.env

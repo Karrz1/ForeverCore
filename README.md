@@ -17,6 +17,21 @@ A server for the **WoW Forever client (Classic 1.60.1, build 70938)**, based on 
 [latest release](https://github.com/Karrz1/Karrz-playerbots-wow-forever/releases/latest) (the
 `WoW-Forever-Bots-<version>.zip` file). You turn bots on or off when you start it.
 
+## Run the server in Docker (optional)
+
+`Dockerfile` and `docker-compose.yml` build and run MySQL, `worldserver` and `bnetserver` from this branch —
+no C++ toolchain, no Windows; the game client stays on your PC.
+
+```powershell
+cp .env.example .env        # DB passwords, DATA_DIR (extracted maps), CLIENT_DIR (the client folder)
+docker compose up -d        # add --build to compile the core locally instead of pulling the image
+```
+
+Helpers live in `docker/`: `scripts/fetch-db` imports the database release, `scripts/make-certs` issues the
+local CA and the `trinity.actual.battle.net` certificate, the `extract` compose profile builds maps from your
+own client, `scripts/trust-windows.ps1` trusts the CA and adds the hosts line. Accounts are created in the
+worldserver console (`bnetaccount create`). Full guide: [docker/README.md](docker/README.md).
+
 ## Build it with us
 
 ForeverCore is made by the people who play on it. Every bug report, fix and packet capture makes it better for everyone,
