@@ -310,6 +310,7 @@ uint32 GameUtilities::GetRealmList(Session const* session,
         subRegionId = std::get<std::string>(*subRegion);
 
     std::vector<uint8> realmListJson = sRealmList->GetRealmList(session->GetBuild(), session->GetGameAccountInfo()->SecurityLevel, subRegionId);
+    TC_LOG_INFO("session.login", "{} realm list requested (build {}, sub-region '{}')", session->GetClientInfo(), session->GetBuild(), subRegionId);
 
     if (realmListJson.empty())
         return ERROR_UTIL_SERVER_FAILED_TO_SERIALIZE_RESPONSE;
@@ -344,6 +345,8 @@ uint32 GameUtilities::JoinRealm(Session const* session,
     RealmJoinResult result = sRealmList->JoinRealm(std::get<uint64>(*realmAddress), session->GetBuild(), session->GetBuildVariant(),
         session->GetRemoteIpAddress(), session->GetClientSecret(), GetLocaleByName(session->GetLocale()), session->GetOS(),
         session->GetTimezoneOffset(), session->GetGameAccountInfo()->Name, session->GetGameAccountInfo()->SecurityLevel);
+    TC_LOG_INFO("session.login", "{} joins realm {:#x} (build {}): result {}", session->GetClientInfo(), std::get<uint64>(*realmAddress),
+        session->GetBuild(), result.Result);
 
     if (result.Result == ERROR_OK)
     {
