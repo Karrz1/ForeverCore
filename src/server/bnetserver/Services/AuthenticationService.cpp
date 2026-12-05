@@ -35,6 +35,10 @@ namespace Shared
 uint32 Authentication::HandleLogon(Session* session, ClientBuild::Program::Id program, std::string_view platform,
     std::string_view locale, uint32 applicationVersion, std::string_view deviceId)
 {
+    // every logon request with what the client said it is, so a failed login can be read off the log (logger session.login)
+    TC_LOG_INFO("session.login", "{} logon request: program {}, platform {}, locale {}, build {}", session->GetClientInfo(),
+        program, platform, locale, applicationVersion);
+
     if (program != ClientBuild::Program::WoW)
     {
         TC_LOG_DEBUG("session", "[Battlenet::Authentication::LogonRequest] {} attempted to log in with game other than WoW (using {})!", session->GetClientInfo(), program);
@@ -91,6 +95,8 @@ uint32 Authentication::HandleVerifyAuthToken(Session* session, std::string_view 
     // every way the check ends answers the client through sendResponse: the login is over then
     sendResponse = [session, sendResponse = std::move(sendResponse)](uint32 result)
     {
+        if (result != ERROR_OK)
+            TC_LOG_INFO("session.login", "{} login refused: error {}", session->GetClientInfo(), result);
         session->EndLogin();
         sendResponse(result);
     };
@@ -208,6 +214,8 @@ uint32 Authentication::HandleVerifyAuthToken(Session* session, std::string_view 
             }
         }
 
+        TC_LOG_INFO("session.login", "{} logged in as {} (build {}, country {})", session->GetClientInfo(), accountInfo->Login,
+            session->GetBuild(), ipCountry.empty() ? "?" : ipCountry);
         sendResponse(ERROR_OK);
         sendLogonComplete(accountInfo.get(), ipCountry);
 
