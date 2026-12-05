@@ -142,10 +142,12 @@ private:
 
     ItemPool _itemPool[MAX_AUCTION_QUALITY][MAX_ITEM_CLASS];
     ItemPool _craftedStock;     // the pool's crafted items, kept listed by AuctionHouseBot.Items.Crafted.MinStock
+    ItemPool _tradeGoodsStock;  // the pool's trade goods, kept listed by AuctionHouseBot.Items.TradeGoods.MinStock
     bool _bonusQualityReported = false;
 
     bool PostAuction(SellerConfiguration& config, AuctionHouseObject* auctionHouse, uint32 itemId, CharacterDatabaseTransaction trans);
     void AddCraftedStock(SellerConfiguration& config, AuctionHouseObject* auctionHouse, CharacterDatabaseTransaction trans, uint32& budget, uint32& count);
+    void AddMinStock(ItemPool const& stock, uint32 minStock, SellerConfiguration& config, AuctionHouseObject* auctionHouse, CharacterDatabaseTransaction trans, uint32& budget, uint32& count);
     void LoadSellerValues(SellerConfiguration& config);
     uint32 SetStat(SellerConfiguration& config);
     bool GetItemsToSell(SellerConfiguration& config, ItemsToSellArray& itemsToSellArray, AllItemsArray const& addedItem);
