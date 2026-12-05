@@ -40,7 +40,8 @@ constexpr uint32_t HeroicStrike = 78, Rend = 772, Charge = 100, ThunderClap = 63
 constexpr uint32_t SealOfRighteousness = 21084, SealOfCommand = 20375, SealOfTheCrusader = 21082, Judgement = 20271,
                    HolyLight = 635, FlashOfLight = 19750, HolyShock = 20473, Consecration = 26573, HolyShield = 20925, Exorcism = 879,
                    HammerOfWrath = 24275, HammerOfJustice = 853, BlessingOfMight = 19740, BlessingOfWisdom = 19742,
-                   DevotionAura = 465, RetributionAura = 7294, RighteousFury = 25780, DivineShield = 642, LayOnHands = 633;
+                   DevotionAura = 465, RetributionAura = 7294, RighteousFury = 25780, DivineShield = 642, LayOnHands = 633,
+                   HolyStrike = 678, UnsealedWrath = 1310735, EchoOfCommand = 1311703;
 // Hunter
 constexpr uint32_t HuntersMark = 1130, SerpentSting = 1978, ArcaneShot = 3044, MultiShot = 2643, AimedShot = 19434,
                    RaptorStrike = 2973, MongooseBite = 1495, WingClip = 2974, RapidFire = 3045, BestialWrath = 19574,
@@ -80,7 +81,7 @@ inline std::vector<uint32_t> const& Spells(uint8_t cls)
         Pummel, SweepingStrikes, LastStand, BattleStance, DefensiveStance };
     static std::vector<uint32_t> const paladin = { SealOfRighteousness, SealOfCommand, SealOfTheCrusader, Judgement, HolyLight,
         FlashOfLight, HolyShock, Consecration, HolyShield, Exorcism, HammerOfWrath, HammerOfJustice, BlessingOfMight, BlessingOfWisdom,
-        DevotionAura, RetributionAura, RighteousFury, DivineShield, LayOnHands };
+        DevotionAura, RetributionAura, RighteousFury, DivineShield, LayOnHands, HolyStrike, UnsealedWrath };
     static std::vector<uint32_t> const hunter = { AutoShot, HuntersMark, SerpentSting, ArcaneShot, MultiShot, AimedShot, RaptorStrike,
         MongooseBite, WingClip, RapidFire, BestialWrath, AspectOfTheHawk, AspectOfTheMonkey, TrueshotAura };
     static std::vector<uint32_t> const rogue = { SinisterStrike, Eviscerate, SliceAndDice, Backstab, Kick, Hemorrhage, AdrenalineRush,
@@ -164,6 +165,9 @@ struct Input
     bool target_player = false;
     bool target_on_me = false;          // the target attacks the player
     bool target_undead_or_demon = false;
+    bool target_elite = false;          // elite or rare elite: a fight long enough for a debuff opener
+    bool crusader_judged = false;       // the player's Judgement of the Crusader is on the target
+    int echo_stacks = 0;                // paladin Unsealed Wrath: stored Echoes of Command on the player
     bool target_attacking = false;      // the target attacks someone (a tank's taunt check)
     bool stealthed = false;
     bool auto_shooting = false;         // Auto Shot / wand on auto-repeat
@@ -179,6 +183,7 @@ struct Input
     int combo = 0;
     int target_hp_pct = 100;
     int attackers_close = 0;            // enemies attacking the player within 8 yards
+    int enemies_close = 0;              // fighting enemies within 8 yards, whoever they attack (Consecration)
 
     // Healing: the most hurt friendly player in reach (the player included).
     bool has_healee = false;
@@ -344,6 +349,11 @@ inline Choice Warrior(Input const& in)
 
 inline Choice Paladin(Input const& in)
 {
+    // Retribution leveling priority (WoW Forever): keep the seal up, Judgement and Holy Strike on cooldown, Hammer of Wrath
+    // below 20 %, Exorcism on undead and demons to fill gaps. Against a target that will last (elite, boss, player) the
+    // opener is Seal of the Crusader judged first. Unsealed Wrath: swings store Echoes of Command; at 3 (or with the target
+    // nearly dead) one swing in Seal of Righteousness spends them, then back to Command. Consecration only for 3+ fighting enemies
+    // within 8 yards, whoever they attack (a tank: any). Hard-cast spells (Holy Wrath) are left out: they reset the swing timer.
     using namespace Id;
     bool const tank = in.role == Role::Tank;
     if (in.hp_pct <= 15 && Can(in, LayOnHands)) return Cast(LayOnHands, At::Self, "dying: Lay on Hands");
@@ -357,19 +367,40 @@ inline Choice Paladin(Input const& in)
         if (!OnSelf(in, aura) && Can(in, aura)) return Cast(aura, At::Self, "out of combat: aura");
     }
     if (!in.has_target) return Nothing("no target");
-    if (in.target_casting && Can(in, HammerOfJustice) && !in.target_boss) return Cast(HammerOfJustice, At::Target, "interrupt: Hammer of Justice");
-    if (in.target_hp_pct <= 20 && Can(in, HammerOfWrath)) return Cast(HammerOfWrath, At::Target, "execute range: Hammer of Wrath");
-    if (in.target_undead_or_demon && Can(in, Exorcism)) return Cast(Exorcism, At::Target, "undead / demon: Exorcism");
-    if (tank && in.in_combat && !OnSelf(in, HolyShield) && Can(in, HolyShield)) return Cast(HolyShield, At::Self, "tank: Holy Shield");
-    if (in.in_combat && in.attackers_close >= (tank ? 1 : 3) && in.mana_pct >= 30 && Can(in, Consecration))
-        return Cast(Consecration, At::Self, "enemies around me: Consecration");
-    bool const seal_up = OnSelf(in, SealOfRighteousness) || OnSelf(in, SealOfCommand) || OnSelf(in, SealOfTheCrusader);
-    if (!seal_up)
+    // Hammer of Justice is never pressed for the player: a 60 s stun they keep for runners, adds and emergencies.
+
+    bool const crusader_up = OnSelf(in, SealOfTheCrusader);
+    bool const seal_up = OnSelf(in, SealOfRighteousness) || OnSelf(in, SealOfCommand) || crusader_up;
+    bool const engaged = in.in_combat || in.target_in_melee;
+
+    // Opener on a target that will last: Seal of the Crusader, judged, before the damage seal.
+    bool const lasting = in.target_boss || in.target_player || in.target_elite;
+    bool const opener = !tank && lasting && !in.crusader_judged && Knows(in, SealOfTheCrusader) && Knows(in, Judgement) && in.target_hp_pct >= 35;
+    if (opener)
     {
-        uint32_t const seal = (!tank && Knows(in, SealOfCommand)) ? SealOfCommand : SealOfRighteousness;
-        if (Can(in, seal)) return Cast(seal, At::Self, "no seal: seal");
+        if (crusader_up && in.target_in_melee && Can(in, Judgement)) return Cast(Judgement, At::Target, "opener: judge the Crusader");
+        if (!crusader_up && In(in.ready, Judgement) && Can(in, SealOfTheCrusader))
+            return Cast(SealOfTheCrusader, At::Self, "opener on a lasting target: Seal of the Crusader");
     }
-    if (seal_up && in.target_in_melee && in.in_combat && Can(in, Judgement)) return Cast(Judgement, At::Target, "seal up: Judgement");
+
+    // The damage seal: Command once talented (Righteousness before, and for a tank); Righteousness for one swing to spend
+    // three stored Echoes of Command (Unsealed Wrath), or any Echoes when the target is nearly dead.
+    uint32_t const primary = (!tank && Knows(in, SealOfCommand)) ? SealOfCommand : SealOfRighteousness;
+    bool const spend = primary == SealOfCommand && Knows(in, UnsealedWrath)
+        && (in.echo_stacks >= 3 || (in.echo_stacks >= 1 && in.target_hp_pct <= 20));
+    uint32_t const wanted = spend ? SealOfRighteousness : primary;
+    bool const crusader_wanted = crusader_up && opener;   // keep it until it is judged
+    if (!OnSelf(in, wanted) && !crusader_wanted && Can(in, wanted))
+        return Cast(wanted, At::Self, spend ? "3 Echoes of Command: Seal of Righteousness to spend them" :
+                                     seal_up ? "back to the damage seal" : "no seal: seal");
+
+    if (seal_up && !crusader_wanted && in.target_in_melee && engaged && Can(in, Judgement)) return Cast(Judgement, At::Target, "Judgement on cooldown");
+    if (tank && in.in_combat && !OnSelf(in, HolyShield) && Can(in, HolyShield)) return Cast(HolyShield, At::Self, "tank: Holy Shield");
+    if (in.in_combat && in.enemies_close >= (tank ? 1 : 3) && in.mana_pct >= 30 && Can(in, Consecration))
+        return Cast(Consecration, At::Self, "enemies around me: Consecration");
+    if (in.target_hp_pct <= 20 && Can(in, HammerOfWrath)) return Cast(HammerOfWrath, At::Target, "execute range: Hammer of Wrath");
+    if (in.target_in_melee && engaged && Can(in, HolyStrike)) return Cast(HolyStrike, At::Target, "Holy Strike on cooldown");
+    if (in.target_undead_or_demon && engaged && Can(in, Exorcism)) return Cast(Exorcism, At::Target, "undead / demon: Exorcism");
     return Nothing("melee swings");
 }
 

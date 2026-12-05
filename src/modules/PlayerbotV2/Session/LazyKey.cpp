@@ -14,6 +14,8 @@
 #include "Creature.h"
 #include "DB2Stores.h"
 #include "GameTime.h"
+#include "GridNotifiers.h"
+#include "GridNotifiersImpl.h"
 #include "Group.h"
 #include "Item.h"
 #include "ItemTemplate.h"
@@ -25,6 +27,7 @@
 #include "SharedDefines.h"
 #include "Spell.h"
 #include "SpellAuraDefines.h"
+#include "SpellAuras.h"
 #include "SpellInfo.h"
 #include "SpellMgr.h"
 #include "World.h"
@@ -196,6 +199,8 @@ std::string LazyKeyPress(Player* p, std::string const& roleArg)
     in.rage           = DisplayPower(p, POWER_RAGE);
     in.energy         = DisplayPower(p, POWER_ENERGY);
     in.combo          = p->GetPower(POWER_COMBO_POINTS);
+    if (Aura const* echoes = p->GetAura(LazyKey::Id::EchoOfCommand))
+        in.echo_stacks = echoes->GetStackAmount();
 
     if (valid_target)
     {
@@ -210,13 +215,20 @@ std::string LazyKeyPress(Player* p, std::string const& roleArg)
         in.target_on_me           = target->GetVictim() == p;
         in.target_attacking       = target->GetVictim() != nullptr;
         in.target_undead_or_demon = (target->GetCreatureTypeMask() & CREATURE_TYPEMASK_DEMON_OR_UNDEAD) != 0;
+        in.target_elite           = c && c->IsElite();
+        // Judgement of the Crusader, any rank, from this player (the debuff is its own spell, not the seal's)
+        for (uint32 id : { 21183u, 20188u, 20300u, 20301u, 20302u, 20303u })
+            if (target->HasAura(id, p->GetGUID()))
+                in.crusader_judged = true;
         in.target_hp_pct          = Pct(target->GetHealth(), target->GetMaxHealth());
         for (Unit const* attacker : p->getAttackers())
             if (attacker->IsAlive() && p->GetDistance(attacker) <= kCloseRange)
                 ++in.attackers_close;
 
-        // Melee swing and the pet join the fight; neither costs a global cooldown.
-        if (LazyKey::WantsAutoAttack(in) && in.target_in_melee && p->GetVictim() != target)
+        // Melee swing and the pet join the fight; neither costs a global cooldown. The swing is armed at any range, like the
+        // client's /startattack: it lands once the player is in reach, so a press while closing in (or with every spell on
+        // cooldown) still starts it. Only an enemy: start_attack refuses a friendly or out-of-sight target.
+        if (LazyKey::WantsAutoAttack(in) && p->GetVictim() != target)
             api.start_attack(target->GetGUID());
         Pet* pet = p->GetPet();
         if (pet && pet->IsAlive() && p->IsInCombat() && pet->GetVictim() != target)
@@ -227,6 +239,17 @@ std::string LazyKeyPress(Player* p, std::string const& roleArg)
         for (Unit const* attacker : p->getAttackers())
             if (attacker->IsAlive() && p->GetDistance(attacker) <= kCloseRange)
                 ++in.attackers_close;
+    }
+
+    // Every fighting enemy within 8 yards, whoever it is hitting (a bot tank's pull counts): the area spells that ask for it.
+    {
+        std::list<Unit*> near;
+        Trinity::AnyUnfriendlyUnitInObjectRangeCheck check(p, p, kCloseRange);
+        Trinity::UnitListSearcher<Trinity::AnyUnfriendlyUnitInObjectRangeCheck> searcher(p, near, check);
+        Cell::VisitAllObjects(p, searcher, kCloseRange);
+        for (Unit const* u : near)
+            if (u->IsAlive() && u->IsInCombat() && !u->IsTotem() && p->IsValidAttackTarget(u))
+                ++in.enemies_close;
     }
 
     uint32 const now = GameTime::GetGameTimeMS();

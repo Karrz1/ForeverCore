@@ -653,7 +653,9 @@ bool ShouldRetJudgement(ApPredicateContext const& ctx)
 // own cooldown, refreshing Judgement effects with Sacred Arbiter. Mana-hungry (215 at rank 8), so only with mana to spare.
 bool ShouldRetHolyStrike(ApPredicateContext const& ctx)
 {
-    return HasLiveTarget(ctx) && ManaPct(ctx) >= 30 && (Ready(ctx, HOLY_STRIKE) && ctx.bot.victim_in_spell_range(HOLY_STRIKE));
+    // Scoon's DPS patch: 15% (was 30). At 30 the 0.1.40 scorecard ret struck 12 times in 120 s and half its damage was white swings;
+    // the judgements, Sanctified Judgement and the raid's Blessing of Wisdom give the mana back.
+    return HasLiveTarget(ctx) && ManaPct(ctx) >= 15 && (Ready(ctx, HOLY_STRIKE) && ctx.bot.victim_in_spell_range(HOLY_STRIKE));
 }
 void DoHolyStrike(ApPredicateContext const& ctx, BotIntentEmitter& e) { e.cast(HOLY_STRIKE, ctx.bot.victim()); }
 
@@ -674,7 +676,10 @@ void DoRetSelfHeal(ApPredicateContext const& ctx, BotIntentEmitter& e)
 
 bool ShouldRetConsecration(ApPredicateContext const& ctx)
 {
-    return ctx.bot.in_combat() && ctx.bot.enemies_within(8.0f) >= 3 && ManaPct(ctx) >= 40
+    // Scoon's DPS patch: also on a single boss with half the mana or more. Ret's damage is its weapon (0.1.40 scorecard: 47% white swings,
+    // 23% Seal of Command, Holy Strike on its cooldown) and the scorecard refills its mana at 45%, so the spare mana went unused.
+    bool const single_boss = Classic::BossFight(ctx.bot) && ctx.bot.enemies_within(8.0f) >= 1 && ManaPct(ctx) >= 50;
+    return ctx.bot.in_combat() && (ctx.bot.enemies_within(8.0f) >= 3 || single_boss) && ManaPct(ctx) >= 40
         && Ready(ctx, CONSECRATION)
         // Ret: not over a sheep, an unpulled mob or mobs the tank has not secured.
         && AoeSafeAroundSelf(ctx.bot, 8.0f, /*damaging*/ true, /*tank*/ false, "Consecration", CONSECRATION);

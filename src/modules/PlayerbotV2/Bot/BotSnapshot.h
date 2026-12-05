@@ -1877,6 +1877,15 @@ struct PetState
     // 0 = the pet has none. API::pet_cast needs the exact rank the pet holds.
     uint32                 pet_interrupt_spell = 0;
     bool                   pet_interrupt_ready = false;
+    // Scoon's DPS patch: the pet's own autocastable attacks (Bite, Claw, Lightning Breath, Scorpid Poison ...: a harmful spell with a
+    // damage effect that is not a taunt), every rank the pet holds, and which are on autocast. A hunter pet left every one of them off
+    // and only swung (dps_scorecard_raid 0.1.40: the beast mastery pet did 69-75 dps, all of it white). classic_hunter:pet_attack_autocast
+    // turns them on. pet_spell_count: every spell the pet holds, for the [pet_spells] line.
+    static constexpr size_t kMaxPetAttackSpells = 8;
+    std::array<uint32, kMaxPetAttackSpells> pet_attack_spells{};
+    uint8                  pet_attack_count = 0;
+    uint8                  pet_attack_autocast_mask = 0;
+    uint8                  pet_spell_count = 0;
 
     void reset()
     {
@@ -1900,6 +1909,10 @@ struct PetState
         pet_damage_school_mask = 0;
         pet_interrupt_spell = 0;
         pet_interrupt_ready = false;
+        pet_attack_spells.fill(0);
+        pet_attack_count = 0;
+        pet_attack_autocast_mask = 0;
+        pet_spell_count = 0;
     }
 };
 
@@ -2891,6 +2904,15 @@ struct BotSnapshot
     // The owner's "aoe off" (BotAI::aoe_denied, AoeDeny.h), mirrored by the builder: the emitter drops a spell that hits more than
     // one enemy.
     bool aoe_denied = false;
+    // A self bot's features (SelfControl.h; every other bot: all bits), mirrored by the builder so the rotation helpers that decide
+    // without an intent (threat hold, loose-mob pickup, area taunt, the healer's mana saving) can follow the player's switches.
+    uint32 self_features = 0xFFFFFFFFu;
+    // The character is a self bot: a real client driven by the bot logic (`.playerbot self on`). Its ground-hazard scan and step-out
+    // also run in the open world (other bots keep them to instances).
+    bool self_bot = false;
+    // The corpse whose loot window a self bot's client has open (the party loot window the bot opens and leaves to the client,
+    // PlayerbotAPI::LootCorpse), empty when none: out of combat the bot stands still for a few seconds while the client takes it.
+    ObjectGuid self_loot_window;
     // The owner's "focus heal <name>, <name>" (BotAI::heal_only), mirrored by the builder: when not empty the bot heals only these
     // players and itself. PickPatient keeps to them; the emitter drops any other friendly heal (the tank shield / Renew rules too).
     std::vector<ObjectGuid> heal_only;
@@ -3194,6 +3216,9 @@ struct BotSnapshot
         cc_deny = 0;
         owner_picks = {};
         aoe_denied = false;
+        self_features = 0xFFFFFFFFu;
+        self_bot = false;
+        self_loot_window = ObjectGuid::Empty;
         no_fight = false;
         fight_ignore.clear();
         fight_ignore_near = false;

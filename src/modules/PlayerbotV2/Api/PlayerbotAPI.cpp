@@ -11,6 +11,7 @@
 #include <unordered_map>
 #include "Api/ForeignClassSpell.h"
 #include "PlayerbotAPI.h"
+#include "Bot/SelfControl.h"   // SelfKeepsFacing
 #include "BotLanguage.h"
 #include "Bot/QuestLoot.h"
 #include "Bot/Quest/CompanionQuest.h"
@@ -908,8 +909,21 @@ static bool ClearStaleMoveFlags(Player* p)
     return true;
 }
 
+// A self bot's player who keeps the turning for himself (SelfControl::Facing off): the bot logic turns him neither to a target nor
+// before a cast; a spell that needs the target in front then fails as it would for him. Only a real client can be a self bot, so a
+// headless bot never takes the lookup.
+static bool SelfKeepsFacing(Player const* p)
+{
+    if (!p || !p->GetSession() || p->GetSession()->IsBot())
+        return false;
+    return !Playerbot::SelfControl::Allows(Playerbot::SelfControl::Prefs::Instance().Get(p->GetGUID().GetCounter()),
+                                           Playerbot::SelfControl::Facing);
+}
+
 static bool FaceUnitForCast(Player* p, Unit* tu)
 {
+    if (tu && tu != p && SelfKeepsFacing(p))
+        return p->HasInArc(float(M_PI), tu);
     if (!tu || tu == p)
         return true;
     ClearStaleMoveFlags(p);
@@ -6339,6 +6353,19 @@ Result API::pet_toggle_autocast(uint32 spell_id, bool enabled)
     if (!p_) return Result::Other;
     Pet* pet = p_->GetPet();
     if (!pet) return Result::NotKnown;
+    // Scoon's DPS patch: a hunter pet that holds no attack is taught Bite here (classic_hunter:pet_attack_autocast asks for the rank of
+    // its level). The starter-pet training never ran for the scorecard hunters: their Spider and Boars held Growl and Charge only and
+    // did 57-90 dps of white swings ([pet_spells], 0.1.40). Only the Bite ranks are taught this way, never another spell.
+    static constexpr uint32 kPetBiteRanks[] = { 17253, 17255, 17256, 17257, 17258, 17259, 17260, 17261 };
+    if (!pet->HasSpell(spell_id) && enabled && p_->GetClass() == CLASS_HUNTER
+        && std::find(std::begin(kPetBiteRanks), std::end(kPetBiteRanks), spell_id) != std::end(kPetBiteRanks))
+    {
+        SpellInfo const* bite = sSpellMgr->GetSpellInfo(spell_id, DIFFICULTY_NONE);
+        if (!bite || bite->SpellLevel > pet->GetLevel()) return Result::Locked;
+        pet->learnSpell(spell_id);
+        TC_LOG_INFO("playerbot.v2", "[pet_spells] {} pet {} taught Bite {}: {}", p_->GetName(), pet->GetName(), spell_id,
+                    pet->HasSpell(spell_id) ? "learned" : "refused");
+    }
     if (!pet->HasSpell(spell_id)) return Result::Locked;
     SpellInfo const* info = sSpellMgr->GetSpellInfo(spell_id, DIFFICULTY_NONE);
     if (!info || !info->IsAutocastable()) return Result::InvalidTarget;

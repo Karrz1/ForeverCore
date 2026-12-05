@@ -406,6 +406,7 @@ std::shared_ptr<GroupSnapshot const> GroupSnapshotBuilder::Build(Player* p, Snap
         if (Player* mp = ObjectAccessor::FindConnectedPlayer(slot.guid))
         {
             m.online       = true;
+            m.real_client  = mp->GetSession() && !mp->GetSession()->IsBot();
             m.spec         = ::Playerbot::Classic::EffectiveSpecId(mp);
             m.level        = mp->GetLevel();
             m.hp           = static_cast<int32>(mp->GetHealth());

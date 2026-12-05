@@ -103,6 +103,21 @@ bool Ready(ApPredicateContext const& ctx, uint32 spell)
     return ctx.bot.knows_spell(spell) && ctx.bot.is_ready(spell);
 }
 
+// Heroic Strike / Cleave are next-swing abilities and sit off the GCD in the vanilla data, but is_ready() refuses every spell while the
+// GCD runs. Every main-hand swing that landed inside a Bloodthirst / Whirlwind / shout GCD went out without the queued strike, and the
+// rage piled up (JD scorecard 2026-11-25: fury 77-83 average rage, 24-27 s of 120 at the 100 cap, Heroic Strike 52 casts).
+// Ready, or only the GCD is in the way and the spell data puts the spell outside it (a client where it waits on the GCD keeps Ready).
+bool NextSwingReady(ApPredicateContext const& ctx, uint32 spell)
+{
+    if (Ready(ctx, spell)) return true;
+    if (!ctx.bot.knows_spell(spell) || !ctx.bot.gcd_active() || ctx.bot.is_casting() || ctx.bot.is_stunned())
+        return false;
+    uint32 const known = ctx.bot.resolve_rank(spell);
+    SpellInfo const* si = sSpellMgr->GetSpellInfo(known ? known : spell, DIFFICULTY_NONE);
+    return si && si->IsNextMeleeSwingSpell() && si->StartRecoveryCategory == 0 && si->StartRecoveryTime == 0
+        && ctx.bot.cd_remaining(spell).count() == 0;
+}
+
 bool InStance(ApPredicateContext const& ctx, uint32 stance)
 {
     return ctx.bot.has_aura(stance);
@@ -213,14 +228,27 @@ bool InRaid(ApPredicateContext const& ctx)
 // into a crowd-controlled mob, none into a mob the tank has not secured yet).
 bool ShouldCleave(ApPredicateContext const& ctx)
 {
-    return HasLiveTarget(ctx) && Rage(ctx) >= 45 && ctx.bot.enemies_within(6.0f) >= 2 && Ready(ctx, CLEAVE)
+    return HasLiveTarget(ctx) && Rage(ctx) >= 45 && ctx.bot.enemies_within(6.0f) >= 2 && NextSwingReady(ctx, CLEAVE)
         && MeleeAoeSafe(ctx.bot, InRaid(ctx), 6.0f, /*tank*/ ctx.bot.spec() == SPEC_PROTECTION, "Cleave");
 }
 void DoCleave(ApPredicateContext const& ctx, BotIntentEmitter& e) { e.cast(CLEAVE, ctx.bot.victim()); }
 
 bool ShouldHeroicStrike(ApPredicateContext const& ctx)
 {
-    return HasLiveTarget(ctx) && Rage(ctx) >= 50 && (Ready(ctx, HEROIC_STRIKE) && ctx.bot.victim_in_spell_range(HEROIC_STRIKE));
+    // Arms (Scoon scorecard 2026-11-26: 35-41 average rage, 20 Heroic Strikes taking rage from Mortal Strike and Whirlwind) queues Heroic
+    // Strike when neither big strike is due within 1.5 s. Scoon 2026-11-29: with the Forever 31/20 build arms ran the other way, 61 rage on
+    // average and 78 s of 120 at 50 or more with only 26 Heroic Strikes (0.1.40 scorecard): the 60-rage gate held the rage back. Now 45 rage
+    // with no big strike due, and at 75 rage always (a full Mortal Strike + Whirlwind still fits). Fury keeps the 50 gate.
+    if (ctx.bot.spec() == SPEC_ARMS)
+    {
+        int32 const rage = Rage(ctx);
+        if (rage < 45) return false;
+        bool const big_due = (ctx.bot.knows_spell(MORTAL_STRIKE) && ctx.bot.cd_remaining(MORTAL_STRIKE).count() <= 1500)
+            || (InStance(ctx, BERSERKER_STANCE) && ctx.bot.knows_spell(WHIRLWIND) && ctx.bot.cd_remaining(WHIRLWIND).count() <= 1500);
+        if (big_due && rage < 75) return false;
+        return HasLiveTarget(ctx) && (NextSwingReady(ctx, HEROIC_STRIKE) && ctx.bot.victim_in_spell_range(HEROIC_STRIKE));
+    }
+    return HasLiveTarget(ctx) && Rage(ctx) >= 50 && (NextSwingReady(ctx, HEROIC_STRIKE) && ctx.bot.victim_in_spell_range(HEROIC_STRIKE));
 }
 void DoHeroicStrike(ApPredicateContext const& ctx, BotIntentEmitter& e) { e.cast(HEROIC_STRIKE, ctx.bot.victim()); }
 

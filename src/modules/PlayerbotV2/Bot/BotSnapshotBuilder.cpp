@@ -29,6 +29,7 @@
 #include "Dungeon/PveGroupCoordinator.h"
 #include "Raid/RaidBrain.h"
 #include "Dungeon/DungeonScript.h"      // DungeonScriptMgr::GetScriptFor + event_summoned_bosses()
+#include "Dungeon/ScriptedGroundHazards.h"   // script-damage ground objects (Fel Ancient's Fel Cracks)
 #include "BotSnapshotView.h"            // BuildDungeonScan: the advice for the snapshot being built
 #include "Player.h"
 #include "TemporarySummon.h"
@@ -2919,6 +2920,9 @@ std::shared_ptr<BotSnapshot const> BotSnapshotBuilder::Build(Player* p, BotAI* b
         snap->tactic_save_mana = bot_ai->tactic_save_mana();
         snap->owner_picks = bot_ai->owner_picks();
         snap->aoe_denied = bot_ai->aoe_denied();
+        snap->self_features = bot_ai->self_features();
+        snap->self_bot = p->GetSession() && !p->GetSession()->IsBot();
+        snap->self_loot_window = snap->self_bot && !p->GetLootGUID().IsGameObject() ? p->GetLootGUID() : ObjectGuid::Empty;
         snap->heal_only = bot_ai->heal_only();
     }
     snap->social_events.has_duel_request = p->duel && p->duel->State == DUEL_STATE_CHALLENGED &&
@@ -8354,7 +8358,7 @@ std::shared_ptr<BotSnapshot const> BotSnapshotBuilder::Build(Player* p, BotAI* b
             // unfriendly-unit scratch, filled by the merged enemy+friend
             // scan), and hostile damaging trap GameObjects already in
             // nearby_objects.
-            if (haz_instance)
+            if (haz_instance || (snap->self_bot && haz_combat))
             {
                 constexpr float kGroundHazRange = 30.0f;
                 auto& gh = snap->combat.ground_hazards;
@@ -8404,6 +8408,38 @@ std::shared_ptr<BotSnapshot const> BotSnapshotBuilder::Build(Player* p, BotAI* b
                     gh_by_dist.push_back({ d2, GroundHazard{ o.x, o.y, o.z, o.hazard_radius,
                                                             tmpl->trap.spell, go->GetOwnerGUID(),
                                                             GroundHazardSource::GoTrap } });
+                }
+                // Script-damage ground objects (Dungeon/ScriptedGroundHazards.h): no trap spell, a boss script burns whoever
+                // stands within its radius (City of Dalaran's Fel Cracks). Its own search: they are not traps, and the 16
+                // object cap of nearby_objects can drop them in a crowded room. Only on a map that lists one. Fed as GoTrap so
+                // the step-out treats them like a trap: they stay put for their whole life, and walks avoid crossing them.
+                if (ScriptedGroundHazards::MapHas(p->GetMapId()))
+                {
+                    thread_local std::vector<GameObject*> sgh_gos;
+                    for (ScriptedGroundHazards::Def const& def : ScriptedGroundHazards::kDefs)
+                    {
+                        if (def.map_id != p->GetMapId()) continue;
+                        sgh_gos.clear();
+                        Trinity::AllGameObjectsWithEntryInRange sgh_check(p, def.go_entry, kGroundHazRange);
+                        Trinity::GameObjectListSearcher<Trinity::AllGameObjectsWithEntryInRange> sgh_searcher(p, sgh_gos, sgh_check);
+                        Cell::VisitGridObjects(p, sgh_searcher, kGroundHazRange);
+                        for (GameObject const* go : sgh_gos)
+                        {
+                            if (!go || !go->isSpawned()) continue;
+                            Unit const* owner = go->GetOwner();
+                            if (!ScriptedGroundHazards::Burns(go->GetSpawnId(), owner != nullptr,
+                                                              owner && owner->IsFriendlyTo(p)))
+                                continue;   // the world spawn under the boss is decoration
+                            const float dx = go->GetPositionX() - p->GetPositionX();
+                            const float dy = go->GetPositionY() - p->GetPositionY();
+                            const float dz = go->GetPositionZ() - p->GetPositionZ();
+                            const float d2 = dx*dx + dy*dy + dz*dz;
+                            if (d2 > kGroundHazRange * kGroundHazRange) continue;
+                            gh_by_dist.push_back({ d2, GroundHazard{ go->GetPositionX(), go->GetPositionY(), go->GetPositionZ(),
+                                                                    def.radius, def.spell, go->GetOwnerGUID(),
+                                                                    GroundHazardSource::GoTrap } });
+                        }
+                    }
                 }
                 std::sort(gh_by_dist.begin(), gh_by_dist.end(),
                           [](auto const& a, auto const& b) { return a.first < b.first; });
@@ -9533,7 +9569,7 @@ std::shared_ptr<BotSnapshot const> BotSnapshotBuilder::Build(Player* p, BotAI* b
                     }
                     if (tmpl->GetClass() == ITEM_CLASS_WEAPON)
                     {
-                        const float dps = tmpl->GetClassicDPS(base_ilvl, tmpl->HasFlag(ITEM_FLAG4_REGULATED_COMMODITY));   // Classic 1.60 (EV-0097)
+                        const float dps = tmpl->GetClassicDPS(base_ilvl, tmpl->HasFlag(ITEM_FLAG5_CLASSIC_REDUCED_CASTER_DPS));   // Classic 1.60 (EV-0097)
                         if (dps > 0.f)
                             approx.weapon_dps_x10 =
                                 static_cast<uint16>(std::clamp<float>(dps * 10.f, 0.f, 65535.f));
@@ -11302,6 +11338,64 @@ std::shared_ptr<BotSnapshot const> BotSnapshotBuilder::Build(Player* p, BotAI* b
             snap->pet.pet_taunt_spells[snap->pet.pet_taunt_count++] = sid;
             if (ps.active == ACT_ENABLED) snap->pet.pet_taunt_autocast_mask |= bit;
             if (area)                     snap->pet.pet_taunt_area_mask |= bit;
+        }
+        // Scoon's DPS patch: the pet's autocastable attacks (see PetState::pet_attack_spells). A harmful spell with a damage effect,
+        // not a taunt (those are above), not an interrupt.
+        snap->pet.pet_attack_spells.fill(0);
+        snap->pet.pet_attack_count = 0;
+        snap->pet.pet_attack_autocast_mask = 0;
+        snap->pet.pet_spell_count = 0;
+        for (auto const& [sid, ps] : pet->m_spells)
+        {
+            if (ps.state == PETSPELL_REMOVED) continue;
+            if (snap->pet.pet_spell_count < 255) ++snap->pet.pet_spell_count;
+            if (snap->pet.pet_attack_count >= PetState::kMaxPetAttackSpells) continue;
+            SpellInfo const* si = sSpellMgr->GetSpellInfo(sid, DIFFICULTY_NONE);
+            if (!si || !si->IsAutocastable() || si->IsPositive()) continue;
+            bool damage = false, taunt = false, interrupt = false;
+            for (SpellEffectInfo const& eff : si->GetEffects())
+            {
+                if (eff.IsEffect(SPELL_EFFECT_SCHOOL_DAMAGE) || eff.IsEffect(SPELL_EFFECT_WEAPON_DAMAGE) ||
+                    eff.IsEffect(SPELL_EFFECT_WEAPON_DAMAGE_NOSCHOOL) || eff.IsEffect(SPELL_EFFECT_NORMALIZED_WEAPON_DMG) ||
+                    eff.IsEffect(SPELL_EFFECT_WEAPON_PERCENT_DAMAGE) || eff.IsAura(SPELL_AURA_PERIODIC_DAMAGE))
+                    damage = true;
+                if (eff.IsEffect(SPELL_EFFECT_ATTACK_ME) || eff.IsAura(SPELL_AURA_MOD_TAUNT) ||
+                    (eff.IsEffect(SPELL_EFFECT_THREAT) && eff.BasePoints > 0.0f))
+                    taunt = true;
+                if (eff.IsEffect(SPELL_EFFECT_INTERRUPT_CAST))
+                    interrupt = true;
+            }
+            if (!damage || taunt || interrupt) continue;
+            const uint8 bit = uint8(1u << snap->pet.pet_attack_count);
+            snap->pet.pet_attack_spells[snap->pet.pet_attack_count++] = sid;
+            if (ps.active == ACT_ENABLED) snap->pet.pet_attack_autocast_mask |= bit;
+        }
+        // A pet with no autocastable attack ([pet_spells] in Apl_Classic_Hunter): every spell it holds, once per pet, so the missing
+        // attack can be taught (0.1.40: the beast mastery Spider held 19 spells and none of them).
+        if (snap->pet.pet_attack_count == 0 && p->GetClass() == CLASS_HUNTER)
+        {
+            static std::mutex s_pet_list_mx;
+            static std::unordered_set<uint64> s_pet_listed;
+            bool first = false;
+            {
+                std::lock_guard<std::mutex> lk(s_pet_list_mx);
+                first = s_pet_listed.insert(pet->GetGUID().GetCounter()).second;
+            }
+            if (first)
+            {
+                std::string list;
+                LocaleConstant const loc = LOCALE_enUS;   // a log line; this file does not include World.h
+                for (auto const& [sid, ps] : pet->m_spells)
+                {
+                    if (ps.state == PETSPELL_REMOVED) continue;
+                    SpellInfo const* si = sSpellMgr->GetSpellInfo(sid, DIFFICULTY_NONE);
+                    list += fmt::format("{}{} {}{}{}{}", list.empty() ? "" : "; ", sid, (si && si->SpellName) ? (*si->SpellName)[loc] : "?",
+                                        si && si->IsPassive() ? " passive" : "", si && si->IsAutocastable() ? " autocastable" : "",
+                                        ps.active == ACT_ENABLED ? " on" : "");
+                }
+                TC_LOG_INFO("playerbot.v2", "[pet_spells] {} pet {} entry {} family {}: {}", p->GetName(), pet->GetName(), pet->GetEntry(),
+                            snap->pet.pet_family, list.empty() ? "no spells" : list);
+            }
         }
         // The pet's interrupt (Felhunter Spell Lock 19244 / 19647): found by
         // its SPELL_EFFECT_INTERRUPT_CAST, so every rank is covered and

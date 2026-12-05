@@ -65,6 +65,9 @@ struct GroupMemberSummary
     // instance (2026-06-12: Hogger died with Overheat alive → "complete"
     // → bots tried to hearth out from under the user mid-run).
     bool                   is_bot  = false;
+    // A real game client plays this character: a person, also while his character is a self bot (`.playerbot self`, is_bot true).
+    // The dungeon-complete exit counts it as a person inside: a self bot never leaves an instance on its own, and its group stays.
+    bool                   real_client = false;
     // True death state (Unit::IsAlive == deathState ALIVE). hp is NOT a
     // deadness proxy: a released ghost has hp == 1 (BuildPlayerRepop sets
     // DEAD + SetHealth(1)), so `hp > 0` classifies corpse-running members
