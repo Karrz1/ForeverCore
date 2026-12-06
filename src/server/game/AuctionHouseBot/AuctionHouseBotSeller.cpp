@@ -156,6 +156,9 @@ bool AuctionBotSeller::Initialize()
         if (includeItems.count(itemId))
         {
             _itemPool[prototype->GetQuality()][prototype->GetClass()].push_back(itemId);
+            // a forced item is also kept listed like the trade goods (AuctionHouseBot.Items.TradeGoods.MinStock), so it
+            // sells even in a class the random fill leaves out (Okra 732 is a quest-class item, AuctionHouseBot.Class.Quest = 0)
+            _tradeGoodsStock.push_back(itemId);
             ++itemsAdded;
             continue;
         }
@@ -376,6 +379,9 @@ bool AuctionBotSeller::Initialize()
         _itemPool[prototype->GetQuality()][prototype->GetClass()].push_back(itemId);
         if (craftedItems.count(itemId))
             _craftedStock.push_back(itemId);
+        // crafting materials (cloth, leather, ore, bars, herbs, gems, essences...): AuctionHouseBot.Items.TradeGoods.MinStock
+        if (prototype->GetClass() == ITEM_CLASS_TRADE_GOODS)
+            _tradeGoodsStock.push_back(itemId);
         ++itemsAdded;
     }
 
@@ -391,6 +397,8 @@ bool AuctionBotSeller::Initialize()
     TC_LOG_DEBUG("ahbot", "AuctionHouseBot seller will use {} items to fill auction house (according your config choices)", itemsAdded);
     if (uint32 minStock = sAuctionBotConfig->GetConfig(CONFIG_AHBOT_ITEMS_CRAFTED_MIN_STOCK))
         TC_LOG_INFO("ahbot", "AHBot: {} crafted items are kept listed at least {} times each", _craftedStock.size(), minStock);
+    if (uint32 minStock = sAuctionBotConfig->GetConfig(CONFIG_AHBOT_ITEMS_TRADE_GOODS_MIN_STOCK))
+        TC_LOG_INFO("ahbot", "AHBot: {} trade goods are kept listed at least {} times each", _tradeGoodsStock.size(), minStock);
 
     LoadConfig();
 
@@ -714,6 +722,14 @@ void AuctionBotSeller::SetPricesOfItem(ItemTemplate const* itemProto, SellerConf
 // Determines the stack size to use for the item
 uint32 AuctionBotSeller::GetStackSizeForItem(ItemTemplate const* itemProto, SellerConfiguration& config) const
 {
+    // AuctionHouseBot.Items.TradeGoods.FullStacks: common crafting materials (cloth, leather, ore, bars, stone,
+    // herbs, meat, parts, dust...; poor or common quality, not gems) go up as full stacks, the way players sell them, instead
+    // of a random 1..stack (or a single one) that left the house full of piecemeal listings.
+    if (sAuctionBotConfig->GetConfig(CONFIG_AHBOT_ITEMS_TRADE_GOODS_FULL_STACKS) && itemProto->GetClass() == ITEM_CLASS_TRADE_GOODS
+        && itemProto->GetSubClass() != ITEM_SUBCLASS_JEWELCRAFTING && itemProto->GetQuality() <= ITEM_QUALITY_NORMAL
+        && itemProto->GetMaxStackSize() > 1)
+        return itemProto->GetMaxStackSize();
+
     if (config.GetRandomStackRatioPerClass(ItemClass(itemProto->GetClass())) > urand(0, 99))
         return urand(1, itemProto->GetMaxStackSize());
     else
@@ -947,8 +963,14 @@ bool AuctionBotSeller::PostAuction(SellerConfiguration& config, AuctionHouseObje
 // hundreds of green weapons can then stay away for days. Every crafted item of the pool is kept listed this many times.
 void AuctionBotSeller::AddCraftedStock(SellerConfiguration& config, AuctionHouseObject* auctionHouse, CharacterDatabaseTransaction trans, uint32& budget, uint32& count)
 {
-    uint32 const minStock = sAuctionBotConfig->GetConfig(CONFIG_AHBOT_ITEMS_CRAFTED_MIN_STOCK);
-    if (!minStock || _craftedStock.empty())
+    AddMinStock(_craftedStock, sAuctionBotConfig->GetConfig(CONFIG_AHBOT_ITEMS_CRAFTED_MIN_STOCK), config, auctionHouse, trans, budget, count);
+    // AuctionHouseBot.Items.TradeGoods.MinStock, the same for crafting materials
+    AddMinStock(_tradeGoodsStock, sAuctionBotConfig->GetConfig(CONFIG_AHBOT_ITEMS_TRADE_GOODS_MIN_STOCK), config, auctionHouse, trans, budget, count);
+}
+
+void AuctionBotSeller::AddMinStock(ItemPool const& stock, uint32 minStock, SellerConfiguration& config, AuctionHouseObject* auctionHouse, CharacterDatabaseTransaction trans, uint32& budget, uint32& count)
+{
+    if (!minStock || stock.empty())
         return;
 
     std::unordered_map<uint32, uint32> listed;
@@ -960,10 +982,10 @@ void AuctionBotSeller::AddCraftedStock(SellerConfiguration& config, AuctionHouse
     }
 
     // a random start, so a small budget does not always go to the same items first
-    std::size_t const start = urand(0, uint32(_craftedStock.size() - 1));
-    for (std::size_t i = 0; i < _craftedStock.size() && budget > 0; ++i)
+    std::size_t const start = urand(0, uint32(stock.size() - 1));
+    for (std::size_t i = 0; i < stock.size() && budget > 0; ++i)
     {
-        uint32 const itemId = _craftedStock[(start + i) % _craftedStock.size()];
+        uint32 const itemId = stock[(start + i) % stock.size()];
         for (uint32 have = listed[itemId]; have < minStock && budget > 0; ++have)
         {
             --budget;
@@ -1024,8 +1046,9 @@ bool AuctionBotSeller::Update(AuctionHouseType houseType)
     if (sAuctionBotConfig->GetConfigItemAmountRatio(houseType) > 0)
     {
         TC_LOG_DEBUG("ahbot", "AHBot: {} selling ...", AuctionBotConfig::GetHouseTypeName(houseType));
-        // the crafted minimum stock is checked even when the house is otherwise full
-        if (SetStat(_houseConfig[houseType]) || (sAuctionBotConfig->GetConfig(CONFIG_AHBOT_ITEMS_CRAFTED_MIN_STOCK) && !_craftedStock.empty()))
+        // the crafted and trade goods minimum stocks are checked even when the house is otherwise full
+        if (SetStat(_houseConfig[houseType]) || (sAuctionBotConfig->GetConfig(CONFIG_AHBOT_ITEMS_CRAFTED_MIN_STOCK) && !_craftedStock.empty())
+            || (sAuctionBotConfig->GetConfig(CONFIG_AHBOT_ITEMS_TRADE_GOODS_MIN_STOCK) && !_tradeGoodsStock.empty()))
             AddNewAuctions(_houseConfig[houseType]);
         return true;
     }

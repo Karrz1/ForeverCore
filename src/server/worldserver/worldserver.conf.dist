@@ -4220,6 +4220,25 @@ AuctionHouseBot.Items.Crafted = 0
 AuctionHouseBot.Items.Crafted.MinStock = 0
 
 #
+#    AuctionHouseBot.Items.TradeGoods.MinStock
+#       Description: Keep every trade good of the bot's item pool (cloth, leather, ore, bars, stone, herbs, gems, enchanting
+#                    materials, parts, meat...) listed at least this many times, topped up each cycle even when the house is
+#                    full, the same way as AuctionHouseBot.Items.Crafted.MinStock. Items in AuctionHouseBot.forceIncludeItems
+#                    are kept listed the same way, whatever their class (a class with weight 0 is otherwise never picked).
+#       Default:     0 - (Disabled)
+
+AuctionHouseBot.Items.TradeGoods.MinStock = 0
+
+#
+#    AuctionHouseBot.Items.TradeGoods.FullStacks
+#       Description: List common crafting materials (trade goods of poor or common quality, gems excluded) as full stacks,
+#                    the way players sell them, instead of RandomStackRatio's random 1..stack or single items.
+#       Default:     0 - (Disabled)
+#                    1 - (Enabled)
+
+AuctionHouseBot.Items.TradeGoods.FullStacks = 0
+
+#
 #    AuctionHouseBot.Bind.*
 #       Description: Indicates which bonding types to allow the bot to put up for auction
 #                       No     - Items that don't bind            Default 1 (Allowed)
