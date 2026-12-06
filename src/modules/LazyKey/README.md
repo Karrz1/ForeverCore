@@ -23,6 +23,40 @@ Moved from the Playerbot V2 module (`.playerbot lazy`, Karrz1), so a server gets
   (Shield Slam: Protection, Shadowform: Shadow...); a player whose build has none of them gets the class's damage spec and can name the
   role with the word.
 
+## Builds and how much each is supported
+
+Forever has no hard specs (points go in any tree), so the rotation is per build: each build in Wowhead Forever's talent-build guides
+has its own priority list, picked by the talents only that build takes; the tree with the most points is the fallback. Not every
+build matters equally. The target is the primary, mainstream DPS builds, played in groups and dungeons: the guides' priority lists
+are written for those fights (elites, bosses, long fights), so that is where a list must be right. Solo questing uses the same
+lists and gets them as they are. PvP support is best effort: we don't play PvP and don't assume most Forever players will; if that
+turns out wrong, someone who plays it can fix its lists.
+
+- **main**: the PvE builds players actually play, and the levelling lists every character goes through. Tested and tuned first; a
+  failure here blocks a ship.
+- **variant**: the guides' other PvE builds (flex talents, farming, a second dungeon build). Tested and fixed when broken, not tuned
+  further.
+- **fringe**: PvP builds and experimental hybrids. PvP builds have no list of their own: each plays the PvE list its talents are
+  closest to (Arms PvP the Arms levelling list, Fury PvP the Fury list, Shockadin PvP the Shockadin list, Stormcaller the Elemental
+  list, the Soul Link builds the list of their deepest tree). Never tuned, and never a reason to complicate a main list; a fringe
+  failure does not hold up a ship.
+
+Each rotation function carries a `// Support:` line with its tier.
+
+| Class | main | variant | fringe |
+| --- | --- | --- | --- |
+| Warrior | Arms 32/17/2, Arms levelling, Fury 17/34/0 (raid and dungeon), 2H Fury 20/31/0 | | Arms PvP 35/16/0, Fury PvP 17/34/0 (Gore Drinker) |
+| Paladin | Retribution Unsealed Wrath 12/8/31 | Shockadin 23/0/28 | Unsealed Wrath PvP 12/8/31, Shockadin PvP 21/0/30 |
+| Hunter | Beast Mastery 31/20/0, Marksmanship 7/39/5 | Survival 16/10/25 (melee), 0/20/31 (weaving) | BM 31/16/4, MM 0/40/11, Survival 22/0/29 (PvP) |
+| Rogue | Assassination 31/19/1, Combat 16/35/0, Subtlety 12/8/31 (the spec is rare in PvE) | Combat Backstab 13/33/5, Combat Venom 21/30/0, Hemo 28/2/21 | 16/14/21, Mutilate 31/8/12 (PvP) |
+| Priest | Shadow 15/3/33, 13/0/38 | Smite (no Shadow talents) | Shadow PvP 16/3/32 |
+| Shaman | Elemental 31/4/16, Enhancement 17/34/0 | Elemental 32/11/8, Enhancement dungeon 17/26/8 | Stormcaller 33/18/0, 30/0/21, 18/26/7, 0/19/32 (PvP) |
+| Mage | Arcane/Fire 32/16/3, Fire 16/32/3, Frost 18/0/33 | Full Arcane 35/13/3, Frostfire 0/29/22, Frost solo 0/3/48 | Experimental 29/19/3; PvP 32/19/0, 21/28/2, 17/0/34 |
+| Warlock | Wrack 35/11/5, SM Ruin 30/0/21, Destruction 14/4/33, Demonology Fire 2/31/18, levelling | Demonology Shadow 2/31/18, Destruction 14/6/31, 7/11/33 | Soul Link 0/21/30, 16/24/11; PvP 30/21/0, 20/31/0, 0/16/35 |
+| Druid | Feral cat 9/32/10, Balance 31/0/13 | Feral 9/33/9 (open world), Balance 38/0/13, 35/0/16 | Feral 0/35/16, Balance 33/0/18 (PvP) |
+
+Tanking and healing are separate roles (`.lazy tank|heal`), not builds in this table.
+
 ## Files
 
 | File | What it does |

@@ -21,6 +21,7 @@
 #include "DBCEnums.h"
 #include "DisableMgr.h"
 #include "Item.h"
+#include "Log.h"
 #include "Map.h"
 #include "Player.h"
 #include "ScriptMgr.h"
@@ -28,12 +29,18 @@
 #include "SpellHistory.h"
 #include "SpellInfo.h"
 #include "SpellMgr.h"
+#include "TraitMgr.h"
+#include "TraitPacketsCommon.h"
 #include "Vehicle.h"
 #include "VehicleDefines.h"
 #include "World.h"
 #include "WorldSession.h"
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstring>
+#include <mutex>
+#include <unordered_map>
 #include <vector>
 
 namespace LazyKeyModule
@@ -45,6 +52,22 @@ namespace
         if (!spellInfo || !spellInfo->SpellName)
             return nullptr;
         return (*spellInfo->SpellName)[sWorld->GetDefaultDbcLocale()];
+    }
+
+    // A spell the class never learns itself (SkillLineAbility: NeverLearned on every row), known only as a talent's helper:
+    // Lightning Overload's echo 408484 is a "Chain Lightning" with no cast time, cost or cooldown, at the top rank's level
+    // and a higher id, so it won the rank pick and every press cast the free echo (desktop test 2026-12-05).
+    bool IsHelperOnly(uint32 spellId)
+    {
+        SkillLineAbilityMapBounds const bounds = sSpellMgr->GetSkillLineAbilityMapBounds(spellId);
+        bool any = false;
+        for (auto itr = bounds.first; itr != bounds.second; ++itr)
+        {
+            any = true;
+            if (SkillLineAbilityAcquireMethod(itr->second->AcquireMethod) != SkillLineAbilityAcquireMethod::NeverLearned)
+                return false;
+        }
+        return any;
     }
 
     // Two spells are ranks of one spell when name, family, passiveness and first effect all match. The client data has
@@ -213,7 +236,7 @@ uint32 HighestKnownRank(Player const* player, uint32 spellId)
             continue;
 
         SpellInfo const* info = sSpellMgr->GetSpellInfo(knownId, DIFFICULTY_NONE);
-        if (!info || !IsSameSpellRanks(base, baseName, info))
+        if (!info || !IsSameSpellRanks(base, baseName, info) || (knownId != spellId && IsHelperOnly(knownId)))
             continue;
 
         if (!bestId || info->BaseLevel > bestLevel || (info->BaseLevel == bestLevel && knownId > bestId))
@@ -290,6 +313,20 @@ CastOutcome CastSpell(Player* player, uint32 spellId, Unit* target)
     spell->m_fromClient = true;
     spell->InitExplicitTargets(targets);
 
+    // Auto Shot and the wand straight to prepare, as the client's own cast: prepare queues an auto-repeat spell that is not
+    // ready yet (Classic 1.60's Auto Shot wind-up, the ranged swing timer) as the current auto-repeat spell, and fires it
+    // when it is. The strict check below refused it with DONT_REPORT before prepare, so Auto Shot never started (desktop
+    // test 2026-12-05: 30 presses, no shot).
+    if (spellInfo->IsAutoRepeatRangedSpell())
+    {
+        SpellCastResult const queued = spell->prepare(targets);
+        if (queued == SPELL_CAST_OK || (queued == SPELL_FAILED_DONT_REPORT && player->GetCurrentSpell(CURRENT_AUTOREPEAT_SPELL)))
+            return CastOutcome::Cast;
+        TC_LOG_DEBUG("module.lazykey", "[lazykey] {}: {} ({}) refused: result {}", player->GetName(), SpellName(spellInfo->Id),
+                     spellInfo->Id, uint32(queued));
+        return OutcomeOf(queued);
+    }
+
     SpellCastResult result = spell->CheckCast(true);
     if (result == SPELL_CAST_OK && !(triggerFlag & TRIGGERED_IGNORE_POWER_COST))
         result = CheckPowerBeforePrepare(player, spellInfo, spell);
@@ -298,9 +335,16 @@ CastOutcome CastSpell(Player* player, uint32 spellId, Unit* target)
 
     if (result != SPELL_CAST_OK)
     {
+        TC_LOG_DEBUG("module.lazykey", "[lazykey] {}: {} ({}) refused before prepare: result {} at {}", player->GetName(),
+                     SpellName(spellInfo->Id), spellInfo->Id, uint32(result),
+                     target ? target->GetName() : std::string("no unit"));
         // Never prepared, so no spell event owns it yet.
         spell->finish(result);
         delete spell;
+        // Call Pet with no pet to call (none tamed, stabled) answers DONT_REPORT, which is a Wait for event cooldowns and the
+        // ranged swing: as a Wait every press stopped there and a petless hunter never shot (desktop test 2026-12-05).
+        if (result == SPELL_FAILED_DONT_REPORT && spellInfo->HasEffect(SPELL_EFFECT_SUMMON_PET))
+            return CastOutcome::Refused;
         return OutcomeOf(result);
     }
 
@@ -425,6 +469,84 @@ CastOutcome UseEquippedItem(Player* player, uint8 equipmentSlot)
     return CastOutcome::Cast;
 }
 
+namespace
+{
+    // The tree (0-2, left to right) of every talent node of a class, from the client's talent layout: the three trees are
+    // drawn side by side in one trait tree, rows 600 apart, talents 600 apart in a row and a wide gap between the trees
+    // (PlayerbotV2's ClassicSpec reads the same layout). Built once per class from the first player's config; empty when the
+    // layout is not three trees.
+    std::mutex s_treeLock;
+    std::unordered_map<uint8, std::unordered_map<int32, uint8>> s_treeOfNode;
+
+    std::unordered_map<int32, uint8> const* TreeOfNodes(Player const* player, UF::TraitConfig const& active)
+    {
+        uint8 const cls = player->GetClass();
+        std::lock_guard lock(s_treeLock);
+        if (auto itr = s_treeOfNode.find(cls); itr != s_treeOfNode.end())
+            return itr->second.empty() ? nullptr : &itr->second;
+
+        std::unordered_map<int32, uint8>& trees = s_treeOfNode[cls];
+        std::vector<TraitMgr::NodeEntryInfo> const entries = TraitMgr::GetNodeEntriesForConfig(WorldPackets::Traits::TraitConfig(active));
+        // The top row: the highest row that at least three nodes share (a hidden node above the trees must not shift the rows).
+        std::vector<int32> ys;
+        for (TraitMgr::NodeEntryInfo const& e : entries)
+            if (TraitNodeEntry const* node = sTraitNodeStore.LookupEntry(e.TraitNodeID))
+                ys.push_back(node->PosY);
+        std::ranges::sort(ys);
+        int32 topY = ys.empty() ? 0 : ys.front();
+        for (int32 y : ys)
+            if (std::ranges::count_if(ys, [&](int32 other) { return std::abs(other - y) <= 100; }) >= 3)
+            {
+                topY = y;
+                break;
+            }
+        std::vector<std::pair<int32, int32>> placed;   // x, node
+        for (TraitMgr::NodeEntryInfo const& e : entries)
+        {
+            TraitNodeEntry const* node = sTraitNodeStore.LookupEntry(e.TraitNodeID);
+            if (!node)
+                continue;
+            int32 const row = int32(std::lround(double(node->PosY - topY) / 600.0));
+            if (row < 0 || row > 6)
+                continue;   // hidden nodes far below the trees
+            placed.emplace_back(node->PosX, e.TraitNodeID);
+        }
+        std::ranges::sort(placed);
+        std::vector<std::vector<int32>> columns(1);
+        for (size_t i = 0; i < placed.size(); ++i)
+        {
+            if (i && placed[i].first - placed[i - 1].first >= 1500)
+                columns.emplace_back();
+            columns.back().push_back(placed[i].second);
+        }
+        std::erase_if(columns, [](std::vector<int32> const& c) { return c.size() < 8; });   // a stray node, not a tree
+        if (columns.size() != 3)
+            return nullptr;
+        for (uint8 tree = 0; tree < 3; ++tree)
+            for (int32 node : columns[tree])
+                trees.emplace(node, tree);
+        return &trees;
+    }
+}
+
+std::array<int32, 3> TalentPointsPerTree(Player const* player)
+{
+    std::array<int32, 3> points = {};
+    if (!player)
+        return points;
+    UF::TraitConfig const* active = player->GetTraitConfig(player->m_activePlayerData->ActiveCombatTraitConfigID);
+    if (!active)
+        return points;
+    std::unordered_map<int32, uint8> const* trees = TreeOfNodes(player, *active);
+    if (!trees)
+        return points;
+    for (UF::TraitEntry const& e : active->Entries)
+        if (e.Rank > 0)
+            if (auto itr = trees->find(e.TraitNodeID); itr != trees->end())
+                points[itr->second] += e.Rank;
+    return points;
+}
+
 uint32 EffectiveSpecId(Player const* player)
 {
     if (!player)
@@ -439,6 +561,17 @@ uint32 EffectiveSpecId(Player const* player)
         for (uint32 retailSpec : classSpecs.RetailSpecs)
             if (retailSpec && retailSpec == realSpec)
                 return realSpec;
+
+        // The tree with the most talent points (a hybrid like the 23/0/28 Shockadin plays its deepest tree); the first on a tie.
+        // A druid's Feral tree is Feral (cat): the tank role comes from Bear Form or `.lazy tank` (RoleOf), not the talents.
+        std::array<int32, 3> const points = TalentPointsPerTree(player);
+        if (int32 const most = std::ranges::max(points); most > 0)
+        {
+            size_t const tree = size_t(std::ranges::find(points, most) - points.begin());
+            uint32 const spec = classSpecs.Class == CLASS_DRUID ? std::array<uint32, 3>{ 102, 103, 105 }[tree] : classSpecs.RetailSpecs[tree];
+            if (spec)
+                return spec;
+        }
 
         for (SignatureSpell const& signature : classSpecs.Signatures)
             if (signature.SpellId && player->HasSpell(signature.SpellId))

@@ -69,20 +69,26 @@ TEST_CASE("LazyKey module: A warrior tank goes into Defensive Stance, then taunt
     CHECK(Pick(in).spell == Id::Revenge);
 }
 
-TEST_CASE("LazyKey module: A damage warrior executes, uses procs, then its strike, and dumps rage into Heroic Strike", "[LazyKey]")
+TEST_CASE("LazyKey module: An Arms warrior strikes, uses procs, executes, and dumps rage into Heroic Strike", "[LazyKey]")
 {
+    // The Arms raid build (LazyKeyWarriorRules.cpp has every build): Mortal Strike, Overpower, Execute woven in, Heroic Strike above 40.
     Input in = Fresh(kWarrior);
+    for (uint32_t id : { Id::Bloodthirst, Id::DeathWish, Id::Flurry, Id::RecklessSwings, Id::ImprovedWhirlwind, Id::DualWieldSpecialization,
+                         Id::GoreDrinker, Id::ImprovedHamstring })
+        Drop(in.known, id);
     in.form = Form::Battle;
     in.on_self.push_back(Id::BattleShout);
+    in.on_target.push_back(Id::Rend);
+    in.usable = { Id::Overpower };                    // the target dodged
+    CHECK(Pick(in).spell == Id::MortalStrike);
+    Drop(in.ready, Id::MortalStrike);
+    CHECK(Pick(in).spell == Id::Overpower);
+    in.usable.clear();                                // no dodge to overpower
     in.target_hp_pct = 15;
     CHECK(Pick(in).spell == Id::Execute);
     in.target_hp_pct = 80;
-    CHECK(Pick(in).spell == Id::Overpower);
-    in.blocked.push_back(Id::Overpower);              // no dodge to overpower: refused, left out
-    CHECK(Pick(in).spell == Id::MortalStrike);
-    Drop(in.ready, Id::MortalStrike);
-    Drop(in.ready, Id::Bloodthirst);
-    Drop(in.ready, Id::Whirlwind);
+    Drop(in.ready, Id::Slam);
+    Drop(in.ready, Id::SpearingStrike);
     in.rage = 70;
     CHECK(Pick(in).spell == Id::HeroicStrike);
     CHECK(OffGlobalCooldown(Id::HeroicStrike));
@@ -153,13 +159,20 @@ TEST_CASE("LazyKey module: A paladin with Unsealed Wrath spends three Echoes of 
     in.echo_stacks = 2;
     CHECK(Pick(in).spell == Id::Judgement);
     in.echo_stacks = 3;
+    CHECK(Pick(in).spell == Id::Judgement);        // guide order: Judgement (of Command) and Holy Strike before the swap
+    Drop(in.ready, Id::Judgement);
+    CHECK(Pick(in).spell == Id::HolyStrike);
+    Drop(in.ready, Id::HolyStrike);
     CHECK(Pick(in).spell == Id::SealOfRighteousness);
+    in.ready = in.known;
     Drop(in.on_self, Id::SealOfCommand);
     in.on_self.push_back(Id::SealOfRighteousness);
     CHECK(Pick(in).spell == Id::Judgement);        // the swing spends them; keep going meanwhile
     in.echo_stacks = 0;
     CHECK(Pick(in).spell == Id::SealOfCommand);    // spent: back to Command
     Drop(in.known, Id::UnsealedWrath);
+    for (uint32_t id : { Id::HolyShock, Id::DivineFavor, Id::ConsecratedGround, Id::OathOfLight })
+        Drop(in.known, id);                         // a Retribution build without its capstone yet (no Shockadin talents)
     in.echo_stacks = 3;
     Drop(in.on_self, Id::SealOfRighteousness);
     in.on_self.push_back(Id::SealOfCommand);
@@ -169,8 +182,13 @@ TEST_CASE("LazyKey module: A paladin with Unsealed Wrath spends three Echoes of 
 TEST_CASE("LazyKey module: A hunter starts Auto Shot, marks, stings, and goes to melee strikes up close", "[LazyKey]")
 {
     Input in = Fresh(kHunter);
+    // A Beast Mastery hunter (the Survival markers unknown), its target 30 yards off; Summon Hawk on cooldown.
+    Drop(in.known, Id::LaceratingStrikes);
+    Drop(in.known, Id::StriderKick);
+    Drop(in.ready, Id::SummonHawk);
     in.on_self.push_back(Id::AspectOfTheHawk);
     in.target_in_melee = false;
+    in.target_distance = 30;
     in.target_boss = true;
     Drop(in.ready, Id::BestialWrath);
     Drop(in.ready, Id::RapidFire);
@@ -180,6 +198,7 @@ TEST_CASE("LazyKey module: A hunter starts Auto Shot, marks, stings, and goes to
     in.on_target.push_back(Id::HuntersMark);
     CHECK(Pick(in).spell == Id::SerpentSting);
     in.target_in_melee = true;
+    in.usable.push_back(Id::MongooseBite);              // after a dodge
     CHECK(Pick(in).spell == Id::MongooseBite);
 }
 
@@ -191,6 +210,11 @@ TEST_CASE("LazyKey module: A rogue keeps Slice and Dice and spends five points o
     Drop(in.known, Id::GhostlyStrike);
     Drop(in.known, Id::Hemorrhage);
     Drop(in.ready, Id::ColdBlood);
+    // A Combat Sinister Strike rogue (none of the other builds' markers), Shank on cooldown, no Flawless Execution (Eviscerate 35).
+    Drop(in.ready, Id::Shank);
+    for (uint32_t id : { Id::DeathMark, Id::BootKnife, Id::Mutilate, Id::PuncturingWounds, Id::Opportunity,
+                         Id::FlawlessExecution })
+        Drop(in.known, id);
     CHECK(Pick(in).spell == Id::SinisterStrike);
     in.combo = 2;
     CHECK(Pick(in).spell == Id::SliceAndDice);
@@ -219,7 +243,7 @@ TEST_CASE("LazyKey module: A healer priest shields a dying member, then heals pa
     in.healee_hp_pct = 100;
     in.form = Form::None;
     Drop(in.known, Id::Shadowform);
-    CHECK(Pick(in).spell == Id::VampiricEmbrace);       // nobody hurt: the healer fights, Vampiric Embrace first on a fresh long fight
+    CHECK(Pick(in).spell == Id::ShadowWordPain);        // nobody hurt: the healer fights (the Shadow list: Shadow Word: Pain first)
 }
 
 TEST_CASE("LazyKey module: A shaman healer uses Chain Heal on three hurt and Nature's Swiftness in an emergency", "[LazyKey]")
@@ -238,6 +262,8 @@ TEST_CASE("LazyKey module: A shaman healer uses Chain Heal on three hurt and Nat
 TEST_CASE("LazyKey module: A mage novas an enemy in melee, then casts its tree's filler and wands when dry", "[LazyKey]")
 {
     Input in = Fresh(kMage);
+    // Levelling, no build talent known yet: the deepest tree picks the list.
+    in.known = { Id::Shoot, Id::Fireball, Id::Frostbolt, Id::FireBlast, Id::FrostNova, Id::ArcaneIntellect, Id::IceArmor };
     in.on_self = { Id::ArcaneIntellect, Id::IceArmor };
     CHECK(Pick(in).spell == Id::FrostNova);
     in.target_on_me = false;
@@ -272,6 +298,10 @@ TEST_CASE("LazyKey module: A druid tank goes into Bear Form and growls; a druid 
 TEST_CASE("LazyKey module: Out of combat with no target the press keeps the buffs up", "[LazyKey]")
 {
     Input in = Fresh(kShaman);
+    // An Enhancement shaman: the Elemental markers unknown.
+    Drop(in.known, Id::LightningMastery);
+    Drop(in.known, Id::LightningOverload);
+    Drop(in.known, Id::CallOfThunder);
     in.in_combat = false;
     in.has_target = false;
     CHECK(Pick(in).spell == Id::LightningShield);
@@ -318,4 +348,37 @@ TEST_CASE("LazyKey module: A paladin Consecrates with three fighting enemies aro
     CHECK(Pick(tank).spell == Id::HolyStrike);
     tank.enemies_close = 1;
     CHECK(Pick(tank).spell == Id::Consecration);
+}
+
+TEST_CASE("LazyKey: the press starts the swing where it makes sense", "[LazyKey]")
+{
+    Input rogue = Fresh(kRogue);
+    REQUIRE(WantsAutoAttack(rogue));
+    rogue.stealthed = true;            // the swing would break stealth before the opener
+    REQUIRE_FALSE(WantsAutoAttack(rogue));
+
+    Input cat = Fresh(kDruid);
+    cat.form = Form::Cat;
+    REQUIRE(WantsAutoAttack(cat));
+    cat.stealthed = true;              // Prowl
+    REQUIRE_FALSE(WantsAutoAttack(cat));
+
+    Input young = Fresh(kDruid);       // no Cat Form yet: swings between Wraths at an enemy in reach
+    young.form = Form::None;
+    young.known.erase(std::remove(young.known.begin(), young.known.end(), Id::CatForm), young.known.end());
+    young.target_in_melee = true;
+    REQUIRE(WantsAutoAttack(young));
+    young.target_in_melee = false;
+    REQUIRE_FALSE(WantsAutoAttack(young));
+
+    Input caster = Fresh(kDruid);      // a druid with Cat Form standing in caster form (Balance) does not swing
+    caster.form = Form::None;
+    caster.target_in_melee = true;
+    REQUIRE_FALSE(WantsAutoAttack(caster));
+
+    Input warrior = Fresh(kWarrior);
+    warrior.target_in_melee = false;   // armed at any range, like /startattack
+    REQUIRE(WantsAutoAttack(warrior));
+
+    REQUIRE_FALSE(WantsAutoAttack(Fresh(kMage)));
 }

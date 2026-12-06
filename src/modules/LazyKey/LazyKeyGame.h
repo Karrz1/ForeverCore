@@ -20,6 +20,7 @@
 
 #include "Define.h"
 #include "SharedDefines.h"
+#include <array>
 
 class Player;
 class Unit;
@@ -55,7 +56,11 @@ namespace LazyKeyModule
     bool IsEquippedItemReady(Player const* player, uint8 equipmentSlot);
     CastOutcome UseEquippedItem(Player* player, uint8 equipmentSlot);
 
-    // A retail ChrSpecialization id for the player (the Forever client has one spec per class).
+    // Talent points the player spent in each of the class's three trees, left to right (0 each when unknown).
+    std::array<int32, 3> TalentPointsPerTree(Player const* player);
+
+    // A retail ChrSpecialization id for the player (the Forever client has one spec per class): the tree with the most talent
+    // points, else the first signature spell the player knows, else the class default.
     uint32 EffectiveSpecId(Player const* player);
     SpecRole RoleOfSpec(uint8 playerClass, uint32 specId);
 
