@@ -511,6 +511,10 @@ Playerbot.World.Gathering.ChatModelPerMinute = 4
 # gatherings' own (chat model or bot bridge, ChatModelPerMinute shared, else the written talks that fit a city street). A chat lasts
 # 3 to 6 minutes, then they go on with their day and others may start one. CityChats = how many at once in one city, 0 = none.
 Playerbot.World.Gathering.CityChats = 3
+# TalkStyle = rp: the bots speak in character, as people of Azeroth (their race and homeland, the war, the zone's weather, the Defias
+# outside Stormwind) instead of players chatting about the game - the written talks come from a role-play set gated on the talkers'
+# races, the weather and the time of day, and the chat model / bot bridge is asked for in-character lines the same way.
+Playerbot.World.Gathering.TalkStyle = players
 
 # How many other players may stand within 40 yards of a world bot working a quest objective before it gives that objective up for 15
 # minutes and takes another quest (real players and their companions keep their place first, then world bots by id). Keeps a popular mob
@@ -819,9 +823,10 @@ Playerbot.Behavior.TankRangedWeapon = 1
 #                     generic pick (item level 63 target) stands.
 Playerbot.Behavior.RaidGear = 1
 #   AcceptOwnerTrade  a companion accepts a trade its OWNER opens (gear, money gifts) once the owner has accepted; the bot
-#                     never offers anything, so an owner cannot take items back through the trade window. Items that are
-#                     upgrades for its role are worn by the auto-equip rules, the rest stays in the bags. Anyone else's
-#                     trade is still declined. Off: every trade is declined.
+#                     puts nothing of its own into a window its owner opens. It hands things over only when the owner
+#                     whispers "trade me <things>" (the bot then opens the trade and puts them in; nothing changes hands
+#                     until both accept). Items that are upgrades for its role are worn by the auto-equip rules, the rest
+#                     stays in the bags. Anyone else's trade is still declined. Off: every trade is declined, "trade me" too.
 Playerbot.Behavior.AcceptOwnerTrade = 1
 
 #   Playerbot.Gear.MaxTier       the best raid tier RaidGear may pick, as an effective item level ceiling (approximate
@@ -1102,12 +1107,36 @@ Playerbot.AddonHint.DelaySec = 30
 Playerbot.AddonHint.Url = "https://github.com/Karrz1/Karrz-playerbots-wow-forever/raw/main/addon/ForeverBots-addon.zip"
 
 #
-#  Playerbot.Language.Enable  (default 1, on) The bots answer each player in the language of that player's game client (Russian for
-#                             a ruRU client, English otherwise): whispers, party / raid chat, say, and the .bot command replies. A
-#                             line with no translation yet comes in English. A player can choose with .bot language auto|en|ru
-#                             (kept per account). 0: every reply in English, as before.
+#  Playerbot.Language.Enable  (default 1, on) The bots answer each player in the language of that player's game client (enUS,
+#                             deDE, esES, esMX, frFR, ruRU, koKR, ptBR, zhCN, zhTW; any other client reads English): whispers,
+#                             party / raid chat, say, channels, guild chat and the .bot command replies. Each reader gets their own
+#                             language, also in a group of mixed clients. A line with no translation yet comes in English (an esMX
+#                             reader first gets the esES line). A player can choose with
+#                             .bot language auto|en|ru|de|fr|es|mx|pt|ko|cn|tw (kept per account). 0: every reply in English.
+#
+#  Playerbot.Localization.DefaultLocale
+#                             (default "auto") The language of lines no single reader decides: a bot's General / Trade post or
+#                             street talk through the external program when no real player is on the map. "auto" = the realm's
+#                             DBCLocale; or one of enUS deDE esES esMX frFR ruRU koKR ptBR zhCN zhTW. An unknown value is logged
+#                             and read as "auto"; it never stops the server.
+#
+#  Playerbot.Localization.NameLocale
+#                             (default "default") The name list new bot characters take their names from. Every client
+#                             language has its own list of names in its players' style (Fleet/Names/BotNames*.cpp):
+#                               "default"  the language of Playerbot.Localization.DefaultLocale; on an English (enUS) realm
+#                                          the database name pools as before (set "enUS" for the English list)
+#                               "players"  the client languages of the real players seen since the start, weighted by how many
+#                                          read each one (a realm of German and French players gets German and French names)
+#                               "off"      no list: the database name pools as before
+#                               enUS deDE esES esMX frFR ruRU koKR ptBR zhCN zhTW   that list only (deDE: German names only)
+#                             A name is used only when it is free and passes the realm's own name check (StrictPlayerNames:
+#                             koKR / zhCN / zhTW names need a realm that allows Hangul / Hanzi, as the default 0 does). A used-up
+#                             list falls back to the database pools. Only new bots are named this way; existing characters keep
+#                             their names. An unknown value is logged and read as "default".
 #
 Playerbot.Language.Enable = 1
+Playerbot.Localization.DefaultLocale = "auto"
+Playerbot.Localization.NameLocale = "default"
 #   SoloFlee          a solo open-world bot (no group, not in an instance or battleground) losing a fight (HP under 30%,
 #                     35% for casters / hunters / rogues, 25% for melee; the mob not nearly dead) uses its escape tools
 #                     (Disengage, Frost Nova + Blink, Fade / Psychic Scream, Death Coil, Vanish / Sprint, Intimidating

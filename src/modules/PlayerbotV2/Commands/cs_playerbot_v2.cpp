@@ -74,12 +74,14 @@
 #include "Fleet/BotCharacterFactory.h"
 #include "Fleet/BotComposition.h"
 #include "Fleet/BotIdentityRegistry.h"
+#include "Fleet/BotNamePool.h"
 #include "Fleet/BotPopulationManager.h"
 #include "Fleet/BotSize.h"
 #include "Fleet/InstanceGroupCap.h"
 #include "Fleet/BotSetupPipeline.h"
 #include "Fleet/CompanionDelete.h"
 #include "Fleet/OwnerRegistry.h"
+#include "Fleet/SkyborneIsle.h"
 #include "Bot/Gear/OwnedGearPolicy.h"
 #include "Bot/BotAI.h"
 #include "Bot/BotCommandParser.h"   // ApplyLeadOrder for `.bot lead`
@@ -114,6 +116,7 @@
 #include "SpellAuraEffects.h"
 #include "TemporarySummon.h"          // .playerbot bugprobe
 #include "CreatureAI.h"               // .playerbot bugprobe
+#include "PassiveAI.h"                // .playerbot casttest delay=: the dummy that books every hit
 #include "SpellAuras.h"
 #include "SpellInfo.h"
 #include "SpellMgr.h"
@@ -143,6 +146,42 @@ using namespace Trinity::ChatCommands;
 
 namespace
 {
+// .playerbot casttest delay=<seconds>: what the dummy took, per spell, over the whole run and the seconds after it. A bolt lands after
+// its travel time and a damage over time spell ticks for seconds, both long after the casttest line read the dummy's health.
+struct CastTestDamageBook
+{
+    std::map<uint32, std::pair<uint64, uint32>> BySpell;   // spell id -> damage, hits
+    uint64 White = 0;
+    uint32 WhiteHits = 0;
+};
+
+class CastTestRecorderAI : public NullCreatureAI
+{
+public:
+    CastTestRecorderAI(Creature* creature, std::shared_ptr<CastTestDamageBook> book) : NullCreatureAI(creature), _book(std::move(book)) { }
+
+    void DamageTaken(Unit* /*attacker*/, uint32& damage, DamageEffectType /*damageType*/, SpellInfo const* spellInfo) override
+    {
+        if (spellInfo)
+        {
+            std::pair<uint64, uint32>& entry = _book->BySpell[spellInfo->Id];
+            entry.first += damage;
+            ++entry.second;
+        }
+        else
+        {
+            _book->White += damage;
+            ++_book->WhiteHits;
+        }
+        // the dummy stays up for the whole run: the hit is booked in full, the dummy keeps one health point
+        if (damage >= me->GetHealth())
+            damage = uint32(me->GetHealth() - 1);
+    }
+
+private:
+    std::shared_ptr<CastTestDamageBook> _book;
+};
+
 // Resolve a character name to its low GUID (== BotId). Works for both online
 // and offline characters by falling back to sCharacterCache. Returns 0 when
 // no character with that name exists. This lets GMs run `.playerbot mark
@@ -696,6 +735,7 @@ public:
         static ChatCommandTable v2Table =
         {
             { "inspect",       HandleInspect,       rbac::RBAC_PERM_COMMAND_GM, Console::Yes },
+            { "surnames",      HandleSurnames,      rbac::RBAC_PERM_COMMAND_GM, Console::Yes },   // backfill bot last names (scoon)
             // Dev checks that need no client logged in (GM console / SOAP): can a player's bags take an item, a craft order as if
             // a player whispered it, and a line to a bot through the bot bridge as if said in party.
             { "canstore",      HandleCanStore,      rbac::RBAC_PERM_COMMAND_GM, Console::Yes },
@@ -979,8 +1019,13 @@ public:
         // Legal on this realm, not merely present in the retail-derived PlayerInfo: a Gnome/Undead owner has
         // PlayerInfo for a hunter but no Forever hunter, and BotComposition::Roll refuses it.
         using Playerbot::V2::BotComposition;
+        // The Skyborne too (High Order for the Alliance, Windshaper for the Horde), so companions come in every race the character
+        // screen offers; off a Classic realm they have no PlayerInfo and IsLegalRaceClass drops them (scoon, 2026-11-30).
+        static uint8 const kCompanionRaces[] = { uint8(RACE_HUMAN), uint8(RACE_ORC), uint8(RACE_DWARF), uint8(RACE_NIGHTELF),
+            uint8(RACE_UNDEAD_PLAYER), uint8(RACE_TAUREN), uint8(RACE_GNOME), uint8(RACE_TROLL),
+            uint8(Playerbot::V2::Fleet::Skyborne::kRaceAlliance), uint8(Playerbot::V2::Fleet::Skyborne::kRaceHorde) };
         std::vector<uint8> races;
-        for (uint8 race : { RACE_HUMAN, RACE_ORC, RACE_DWARF, RACE_NIGHTELF, RACE_UNDEAD_PLAYER, RACE_TAUREN, RACE_GNOME, RACE_TROLL })
+        for (uint8 race : kCompanionRaces)
             if (Player::TeamForRace(race) == owner->GetTeam() && BotComposition::IsLegalRaceClass(race, cls))
                 races.push_back(race);
         return races.empty() ? 0 : races[urand(0, uint32(races.size() - 1))];
@@ -1033,7 +1078,7 @@ public:
             if (!Lang::ParsePref(*word, pref))
             {
                 Lang::LocalizedHandler localized(handler);
-                localized.Get()->SendSysMessage("Usage: .bot language auto|en|ru");
+                localized.Get()->SendSysMessage("Usage: .bot language auto|en|ru|de|fr|es|mx|pt|ko|cn|tw");
                 handler->SetSentErrorMessage(true);
                 return false;
             }
@@ -1041,8 +1086,8 @@ public:
         }
         // Taken after the change, so the answer is already in the language just chosen.
         Lang::LocalizedHandler localized(handler); handler = localized.Get();
-        bool const russian = Lang::LangOf(me) == Playerbot::Locale::Lang::Ru;
-        handler->PSendSysMessage("Bot replies: %s (%s). .bot language auto|en|ru changes it.", russian ? "Russian" : "English",
+        // The language by its own name ("Deutsch", "Français"): the same in every reader's language, so it needs no catalog entry.
+        handler->PSendSysMessage("Bot replies: %s (%s). .bot language auto|en|ru|de|fr|es|mx|pt|ko|cn|tw changes it.", Playerbot::Locale::LangNativeName(Lang::LangOf(me)),
             Lang::GetPref(sess->GetAccountId()) == Lang::Pref::Auto ? "your client's language" : "your choice");
         return true;
     }
@@ -4757,7 +4802,18 @@ public:
         return true;
     }
 
-    // .playerbot spellcheck [@Player] [class id]
+    // `tag=<word>` on spellcheck, auracheck, proccheck and casttest writes <File>-<word>.tsv instead of <File>.tsv, so one sweep over several characters
+    // (one per class and specialization) keeps every file. Letters, digits, '-' and '_' only; anything else is dropped from the word.
+    static std::string DiagLogPath(std::string_view file, std::string_view tag)
+    {
+        std::string word;
+        for (char c : tag)
+            if (std::isalnum(static_cast<unsigned char>(c)) || c == '-' || c == '_')
+                word += c;
+        return sLog->GetLogsDir() + std::string(file) + (word.empty() ? "" : "-" + word) + ".tsv";
+    }
+
+    // .playerbot spellcheck [@Player] [class id] [tag=<word>]
     // Read-only, no cast. For every spell a class trainer teaches that is also a vanilla spell (Diagnostics/SpellCheckExpected.inc, generated from the VMaNGOS 1.12
     // spell table by tools/classic_spell_values/gen_spellcheck_expected.py) the vanilla value formula is evaluated at the caster's level and compared with what the
     // core computes for the same effect (SpellEffectInfo::CalcValue, which includes the classic_spell_value rows). One line per effect in SpellCheck.tsv of the logs
@@ -4768,11 +4824,17 @@ public:
         namespace Sc = Playerbot::Diagnostics::SpellCheck;
         Player* caster = handler->GetSession() ? handler->GetSession()->GetPlayer() : nullptr;
         uint32 onlyClass = 0;
+        std::string_view tag;
         for (std::string_view token : Trinity::Tokenize(std::string_view(args), ' ', false))
         {
             if (!token.empty() && token[0] == '@')
             {
                 caster = ObjectAccessor::FindPlayerByName(token.substr(1));
+                continue;
+            }
+            if (token.substr(0, 4) == "tag=")
+            {
+                tag = token.substr(4);
                 continue;
             }
             if (Optional<uint32> id = Trinity::StringTo<uint32>(token))
@@ -4783,7 +4845,7 @@ public:
             handler->PSendSysMessage("spellcheck: no player to use as the caster (give @Name from the console)");
             return false;
         }
-        std::string const path = sLog->GetLogsDir() + "SpellCheck.tsv";
+        std::string const path = DiagLogPath("SpellCheck", tag);
         std::ofstream out(path, std::ios::trunc);
         if (!out)
         { handler->PSendSysMessage("spellcheck: cannot write %s", path.c_str()); return false; }
@@ -4958,7 +5020,7 @@ public:
         return true;
     }
 
-    // .playerbot auracheck [@Player] [class id]
+    // .playerbot auracheck [@Player] [class id] [tag=<word>]
     // For every aura effect of the vanilla spells a class trainer teaches whose amount is a plain number (stat, attack power, armor, crit and hit, speed, healing and
     // damage done, absorb, periodic damage and heal), the caster gets the real aura on itself (Unit::AddAura: the aura effect's own CalculateAmount, with the
     // caster's level), the amount of the effect is read and compared with the lowest and highest roll of the VMaNGOS value (SpellCheckExpected.h), and the aura is removed
@@ -4970,11 +5032,17 @@ public:
         namespace Sc = Playerbot::Diagnostics::SpellCheck;
         Player* caster = handler->GetSession() ? handler->GetSession()->GetPlayer() : nullptr;
         uint32 onlyClass = 0;
+        std::string_view tag;
         for (std::string_view token : Trinity::Tokenize(std::string_view(args), ' ', false))
         {
             if (!token.empty() && token[0] == '@')
             {
                 caster = ObjectAccessor::FindPlayerByName(token.substr(1));
+                continue;
+            }
+            if (token.substr(0, 4) == "tag=")
+            {
+                tag = token.substr(4);
                 continue;
             }
             if (Optional<uint32> id = Trinity::StringTo<uint32>(token))
@@ -4985,7 +5053,7 @@ public:
             handler->PSendSysMessage("auracheck: no player in the world to use as the caster (give @Name from the console)");
             return false;
         }
-        std::string const path = sLog->GetLogsDir() + "AuraCheck.tsv";
+        std::string const path = DiagLogPath("AuraCheck", tag);
         std::ofstream out(path, std::ios::trunc);
         if (!out)
         { handler->PSendSysMessage("auracheck: cannot write %s", path.c_str()); return false; }
@@ -5172,7 +5240,7 @@ public:
         return true;
     }
 
-    // .playerbot proccheck [@Player] [spell id...]
+    // .playerbot proccheck [@Player] [spell id...] [tag=<word>]
     // Does a proc talent fire? For each proc spell (the ids given, or every spell of the character with a spell_proc row) the aura is put on the
     // character and the proc row is tried against events built from the character's own spells: the static answer is
     // SpellMgr::CanSpellTriggerProcOnEvent (does the row's family mask and school match any spell the class casts), the dynamic one is 200 events
@@ -5181,11 +5249,17 @@ public:
     {
         Player* p = handler->GetSession() ? handler->GetSession()->GetPlayer() : nullptr;
         std::vector<uint32> ids;
+        std::string_view tag;
         for (std::string_view token : Trinity::Tokenize(std::string_view(args), ' ', false))
         {
             if (!token.empty() && token[0] == '@')
             {
                 p = ObjectAccessor::FindPlayerByName(token.substr(1));
+                continue;
+            }
+            if (token.substr(0, 4) == "tag=")
+            {
+                tag = token.substr(4);
                 continue;
             }
             if (Optional<uint32> id = Trinity::StringTo<uint32>(token))
@@ -5210,7 +5284,7 @@ public:
             handler->PSendSysMessage("proccheck: no dummy: %s", error.c_str());
             return false;
         }
-        std::string const path = sLog->GetLogsDir() + "ProcCheck.tsv";
+        std::string const path = DiagLogPath("ProcCheck", tag);
         std::ofstream out(path, std::ios::trunc);
         if (!out)
         {
@@ -5321,24 +5395,38 @@ public:
                     else
                     {
                         Powers const power = p->GetPowerType();
-                        for (int i = 0; i < kEvents; ++i)
+                        auto const runEvents = [&](ProcFlagsHit eventHit)
                         {
-                            p->RemoveAurasDueToSpell(id);
-                            p->AddAura(id, p);
-                            p->RemoveAurasDueToSpell(trig);
-                            d->RemoveAurasDueToSpell(trig);
-                            d->SetFullHealth();
-                            uint32 const hp = d->GetHealth();
-                            p->SetPower(power, 0);
-                            p->SetPower(POWER_COMBO_POINTS, 0);
-                            SpellSchoolMask const school = usable ? usable->GetSchoolMask() : (entry->SchoolMask ? SpellSchoolMask(entry->SchoolMask) : SPELL_SCHOOL_MASK_NORMAL);
-                            DamageInfo dmg(attacker, victim, 100, usable, school, SPELL_DIRECT_DAMAGE, BASE_ATTACK);
-                            Unit::ProcSkillsAndAuras(attacker, victim, taken ? ProcFlagsInit(PROC_FLAG_NONE) : entry->ProcFlags, taken ? entry->ProcFlags : ProcFlagsInit(PROC_FLAG_NONE),
-                                                     spellType, phase, hit, nullptr, &dmg, nullptr);
-                            ++events;
-                            if (p->HasAura(trig) || d->HasAura(trig) || d->GetHealth() < hp || p->GetPower(power) > 0 || p->GetPower(POWER_COMBO_POINTS) > 0)
-                                ++fired;
-                        }
+                            uint32 count = 0;
+                            for (int i = 0; i < kEvents; ++i)
+                            {
+                                p->RemoveAurasDueToSpell(id);
+                                p->AddAura(id, p);
+                                p->RemoveAurasDueToSpell(trig);
+                                d->RemoveAurasDueToSpell(trig);
+                                d->SetFullHealth();
+                                uint32 const hp = d->GetHealth();
+                                p->SetPower(power, 0);
+                                p->SetPower(POWER_COMBO_POINTS, 0);
+                                SpellSchoolMask const school = usable ? usable->GetSchoolMask() : (entry->SchoolMask ? SpellSchoolMask(entry->SchoolMask) : SPELL_SCHOOL_MASK_NORMAL);
+                                DamageInfo dmg(attacker, victim, 100, usable, school, SPELL_DIRECT_DAMAGE, BASE_ATTACK);
+                                Unit::ProcSkillsAndAuras(attacker, victim, taken ? ProcFlagsInit(PROC_FLAG_NONE) : entry->ProcFlags, taken ? entry->ProcFlags : ProcFlagsInit(PROC_FLAG_NONE),
+                                                         spellType, phase, eventHit, nullptr, &dmg, nullptr);
+                                if (p->HasAura(trig) || d->HasAura(trig) || d->GetHealth() < hp || p->GetPower(power) > 0 || p->GetPower(POWER_COMBO_POINTS) > 0)
+                                    ++count;
+                            }
+                            return count;
+                        };
+                        fired = runEvents(hit);
+                        events = kEvents;
+                        // a talent that answers crits only (Blood Frenzy, Illumination) sees nothing in plain hits: the same events again as crits
+                        bool critOnly = false;
+                        if (!fired && !(hit & PROC_HIT_CRITICAL))
+                            if (uint32 const critFired = runEvents(ProcFlagsHit(PROC_HIT_CRITICAL)))
+                            {
+                                fired = critFired;
+                                critOnly = true;
+                            }
                         if (entry->ProcsPerMinute > 0.f)
                         {
                             verdict = fired ? "PASS" : "NO_FIRE";
@@ -5359,6 +5447,8 @@ public:
                             if (entry->Cooldown.count())
                                 note = "internal cooldown reset per event";
                         }
+                        if (critOnly)
+                            note += (note.empty() ? "" : "; ") + std::string("fired only when the events were crits");
                         // Injected events carry no Spell object, so a proc that reads the cast (a finisher's combo cost) can never fire from them:
                         // cast the spell that the row accepted for real, ten times, five combo points and full power each time.
                         if (verdict == "NO_FIRE" && usable)
@@ -5390,6 +5480,70 @@ public:
                             }
                             note += Trinity::StringFormat("{}real casts of {}: {} accepted, {} showed the effect, last result {}", note.empty() ? "" : "; ", usable->Id, casts, signals, lastResult);
                             if (signals)
+                                verdict = "PASS";
+                        }
+                        // A row with no family mask (Relentless Strikes, Ruthlessness, Initiative) got only a white-swing event above, and a script that
+                        // reads the cast never sees one there. When that showed nothing, the class's own attacks are cast for real, finishers first, up to
+                        // eight, with five combo points and half power: a trigger aura, combo points left after a finisher, or power back is the proc.
+                        if (verdict == "NO_FIRE" && !usable)
+                        {
+                            ChrClassesEntry const* classEntry = sChrClassesStore.LookupEntry(p->GetClass());
+                            uint32 const family = classEntry ? classEntry->SpellClassSet : 0;
+                            auto const isFinisher = [&](SpellInfo const* si)
+                            {
+                                for (SpellPowerCost const& cost : si->CalcPowerCost(p, si->GetSchoolMask()))
+                                    if (cost.Power == POWER_COMBO_POINTS && cost.Amount > 0)
+                                        return true;
+                                return false;
+                            };
+                            std::vector<SpellInfo const*> attacks;
+                            std::set<uint32> firstRanks;
+                            for (auto const& [sid, ps] : p->GetSpellMap())
+                            {
+                                if (ps.state == PLAYERSPELL_REMOVED || ps.disabled)
+                                    continue;
+                                SpellInfo const* si = sSpellMgr->GetSpellInfo(sid, DIFFICULTY_NONE);
+                                if (!si || si->IsPassive() || si->IsPositive() || si->SpellFamilyName != family)
+                                    continue;
+                                if (!si->HasEffect(SPELL_EFFECT_SCHOOL_DAMAGE) && !si->HasEffect(SPELL_EFFECT_WEAPON_DAMAGE) && !si->HasEffect(SPELL_EFFECT_WEAPON_DAMAGE_NOSCHOOL)
+                                    && !si->HasEffect(SPELL_EFFECT_NORMALIZED_WEAPON_DMG) && !si->HasEffect(SPELL_EFFECT_WEAPON_PERCENT_DAMAGE))
+                                    continue;
+                                if (firstRanks.insert(si->GetFirstRankSpell()->Id).second)
+                                    attacks.push_back(si);
+                            }
+                            std::stable_sort(attacks.begin(), attacks.end(), [&](SpellInfo const* a, SpellInfo const* b) { return isFinisher(a) && !isFinisher(b); });
+                            if (attacks.size() > 8)
+                                attacks.resize(8);
+                            uint32 casts = 0;
+                            std::string shown;
+                            for (SpellInfo const* attack : attacks)
+                            {
+                                p->GetSpellHistory()->ResetAllCooldowns();
+                                p->GetSpellHistory()->CancelGlobalCooldown(attack);
+                                p->RemoveAurasDueToSpell(id);
+                                p->AddAura(id, p);
+                                p->RemoveAurasDueToSpell(trig);
+                                d->RemoveAurasDueToSpell(trig);
+                                p->SetPower(power, p->GetMaxPower(power) / 2);
+                                p->SetPower(POWER_COMBO_POINTS, 5);
+                                p->SetFacingToObject(d);
+                                int32 cost = 0;
+                                for (SpellPowerCost const& c : attack->CalcPowerCost(p, attack->GetSchoolMask()))
+                                    if (c.Power == power)
+                                        cost += c.Amount;
+                                int32 const powerBefore = p->GetPower(power);
+                                bool const finisher = isFinisher(attack);
+                                SpellCastResult const r = p->CastSpell(d, attack->Id, CastSpellExtraArgs(TRIGGERED_NONE));
+                                if (r != SPELL_CAST_OK)
+                                    continue;
+                                ++casts;
+                                bool const gotPower = p->GetPower(power) > powerBefore - cost;
+                                if (p->HasAura(trig) || d->HasAura(trig) || (finisher && p->GetPower(POWER_COMBO_POINTS) > 0) || gotPower)
+                                    shown += Trinity::StringFormat("{}{}", shown.empty() ? "" : ",", attack->Id);
+                            }
+                            note += Trinity::StringFormat("{}real casts of the class's attacks: {} of {} went off, the proc showed after {}", note.empty() ? "" : "; ",
+                                casts, uint32(attacks.size()), shown.empty() ? std::string("none") : shown);
+                            if (!shown.empty())
                                 verdict = "PASS";
                         }
                         if (Player const* rogue = p; rogue->GetClass() == CLASS_ROGUE)
@@ -6180,17 +6334,26 @@ public:
         return true;
     }
 
-    // .playerbot langprobe <english line>
-    // The line as a Russian reader gets it from a bot (Util/BotLocaleText), or "unchanged" when no catalog entry matches: checks the
-    // catalog of the running build without a Russian client.
+    // .playerbot langprobe [<locale>] <english line>
+    // The line as a reader of that language gets it from a bot (Util/BotLocaleText; default ruRU), or "unchanged" when no catalog
+    // entry matches: checks the catalogs of the running build without a client of that language. The locale is taken only in its
+    // full form ("deDE", "zhTW"), so an English line that starts with "de" or "es" is not mistaken for one.
     static bool HandleLangProbe(ChatHandler* handler, Tail text)
     {
-        std::string const english(text);
-        std::string const russian = Playerbot::Locale::Translate(Playerbot::Locale::Lang::Ru, english);
-        if (russian == english)
-            handler->PSendSysMessage("langprobe: unchanged (%u Russian entries): %s", uint32(Playerbot::Locale::Russian().Size()), english.c_str());
+        namespace Loc = Playerbot::Locale;
+        std::string english(text);
+        Loc::Lang lang = Loc::Lang::Ru;
+        if (size_t const sp = english.find(' '); sp == 4)
+            if (Loc::Lang parsed; Loc::ParseLang(std::string_view(english).substr(0, 4), parsed) && parsed != Loc::Lang::En)
+            {
+                lang = parsed;
+                english.erase(0, 5);
+            }
+        std::string const out = Loc::Translate(lang, english);
+        if (out == english)
+            handler->PSendSysMessage("langprobe: unchanged (%u %s entries): %s", uint32(Loc::CatalogOf(lang).Size()), Loc::LangCode(lang), english.c_str());
         else
-            handler->PSendSysMessage("langprobe: ru: %s", russian.c_str());
+            handler->PSendSysMessage("langprobe: %s: %s", Loc::LangCode(lang), out.c_str());
         return true;
     }
 
@@ -8057,16 +8220,45 @@ public:
     // modifiers (aura 107/108) is not cast: the modifier is read through Player::ApplySpellMod against every spell the player knows that it names.
     // `>Name` names a friendly target (another online player) for positive spells that need one, such as a blessing; the dummy is used otherwise.
     // `dist=<yards>` stands the dummy that far off instead of in melee reach, for spells with a minimum range (Feral Charge (Cat) 414924: 8-25 y).
+    // `known` tests every spell of the character's own class it knows (its class spell family), the highest rank of each name, talents included: a whole
+    // class in one run. A spell that would take the caster away or out of its own body (teleport, portal, Blink, mount, mind control, Eye of Kilrogg) is listed
+    // as skipped, and a spell that needs a stance or form is cast in the first known form that allows it. `tag=<word>` names the files (see DiagLogPath).
+    // `delay=<seconds>` keeps the dummy that long and books every hit it takes by spell (bolts in flight, damage over time ticks, triggered
+    // spells, white swings) into CastTestDelayed.tsv.
     static bool HandleCastTest(ChatHandler* handler, Tail args)
     {
         Player* p = handler->GetSession() ? handler->GetSession()->GetPlayer() : nullptr;
         Player* friendTarget = nullptr;
         bool friendNamed = false;
+        bool knownSpells = false;
+        std::string_view tag;
+        uint32 delaySeconds = 0;
         Optional<uint32> specArg;
         float dummyDistance = 2.5f;
         std::vector<uint32> ids;
         for (std::string_view token : Trinity::Tokenize(std::string_view(args), ' ', false))
         {
+            if (token == "known")
+            {
+                knownSpells = true;
+                continue;
+            }
+            if (token.substr(0, 4) == "tag=")
+            {
+                tag = token.substr(4);
+                continue;
+            }
+            if (token.substr(0, 6) == "delay=")
+            {
+                Optional<uint32> seconds = Trinity::StringTo<uint32>(token.substr(6));
+                if (!seconds || *seconds < 1 || *seconds > 30)
+                {
+                    handler->PSendSysMessage("casttest: delay= needs seconds from 1 to 30, e.g. delay=8");
+                    return false;
+                }
+                delaySeconds = *seconds;
+                continue;
+            }
             if (token.substr(0, 5) == "dist=")
             {
                 Optional<float> dist = Trinity::StringTo<float>(token.substr(5));
@@ -8107,9 +8299,9 @@ public:
             handler->PSendSysMessage("casttest: the friendly target after '>' is not an online living player");
             return false;
         }
-        if (!p || !p->IsInWorld() || !p->IsAlive() || (ids.empty() && !specArg))
+        if (!p || !p->IsInWorld() || !p->IsAlive() || (ids.empty() && !specArg && !knownSpells))
         {
-            handler->PSendSysMessage("casttest: needs @Name of a living player in the world and at least one spell id (or spec=<id>)");
+            handler->PSendSysMessage("casttest: needs @Name of a living player in the world and at least one spell id (or spec=<id> or known)");
             return false;
         }
         // spec=<id> pins the bot's specialization (rotation, role and talent build) the way a role change does, so a Holy or Retribution paladin
@@ -8124,9 +8316,49 @@ public:
             ::Playerbot::Result const talents = p->IsInCombat() ? ::Playerbot::Result::Locked : ::Playerbot::API(p).apply_classic_talents();
             handler->PSendSysMessage("casttest: %s now plays specialization %u, talent build result %d%s", p->GetName().c_str(), ::Playerbot::Classic::EffectiveSpecId(p),
                 int(talents), talents == ::Playerbot::Result::Ok ? "" : " (not Ok: run spec= again in a few seconds)");
-            if (ids.empty())
+            if (ids.empty() && !knownSpells)
                 return true;
         }
+        LocaleConstant const locale = sWorld->GetDefaultDbcLocale();
+        // known: the class's own spells the character has, one per name (the highest spell level wins), so a rank 1 and a rank 10 are not both cast
+        std::vector<std::pair<uint32, SpellInfo const*>> forms;   // known stances and forms: their form id and the spell that enters it
+        if (knownSpells)
+        {
+            ChrClassesEntry const* classEntry = sChrClassesStore.LookupEntry(p->GetClass());
+            uint32 const family = classEntry ? classEntry->SpellClassSet : 0;
+            std::map<std::string, SpellInfo const*> top;
+            for (auto const& [spellId, ps] : p->GetSpellMap())
+            {
+                if (ps.state == PLAYERSPELL_REMOVED || ps.disabled)
+                    continue;
+                SpellInfo const* si = sSpellMgr->GetSpellInfo(spellId, DIFFICULTY_NONE);
+                if (!si || !si->SpellName || si->SpellFamilyName != family)
+                    continue;
+                for (SpellEffectInfo const& e : si->GetEffects())
+                    if (e.IsAura(SPELL_AURA_MOD_SHAPESHIFT) && e.MiscValue && !si->IsPassive())
+                        forms.emplace_back(uint32(e.MiscValue), si);
+                SpellInfo const*& best = top[(*si->SpellName)[locale]];
+                if (!best || si->SpellLevel > best->SpellLevel || (si->SpellLevel == best->SpellLevel && si->Id > best->Id))
+                    best = si;
+            }
+            for (auto const& [spellName, si] : top)
+                ids.push_back(si->Id);
+            std::sort(ids.begin(), ids.end());
+        }
+        // a spell that would take the caster away from the dummy or out of its own body for the rest of the run
+        auto const movesCaster = [](SpellInfo const* si)
+        {
+            if (si->HasEffect(SPELL_EFFECT_TELEPORT_UNITS) || si->HasEffect(SPELL_EFFECT_TRANS_DOOR) || si->HasAura(SPELL_AURA_MOUNTED)
+                || si->HasEffect(SPELL_EFFECT_LEAP) || si->HasEffect(SPELL_EFFECT_LEAP_BACK)
+                || si->HasAura(SPELL_AURA_MOD_POSSESS) || si->HasAura(SPELL_AURA_MOD_POSSESS_PET) || si->HasAura(SPELL_AURA_BIND_SIGHT))
+                return true;
+            for (SpellEffectInfo const& e : si->GetEffects())
+                if (e.IsEffect(SPELL_EFFECT_SUMMON))
+                    if (SummonPropertiesEntry const* props = sSummonPropertiesStore.LookupEntry(e.MiscValueB))
+                        if (props->Control == SUMMON_CATEGORY_PUPPET || props->Control == SUMMON_CATEGORY_POSSESSED_VEHICLE)
+                            return true;
+            return false;
+        };
         // spells that name a party or raid member (a blessing, a heal) need the target in the caster's group: put the named player in it, no invitation
         if (friendTarget && friendTarget != p && !(p->GetGroup() && p->GetGroup() == friendTarget->GetGroup()))
         {
@@ -8189,10 +8421,16 @@ public:
             handler->PSendSysMessage("casttest: no dummy: %s", error.c_str());
             return false;
         }
+        std::shared_ptr<CastTestDamageBook> book;
+        if (delaySeconds)
+        {
+            book = std::make_shared<CastTestDamageBook>();
+            d->AIM_Initialize(new CastTestRecorderAI(d, book));
+        }
         // where the dummy stands before the first cast (a leap or a charge moves the caster)
         std::string const dummyPlace = Trinity::StringFormat("dummy at {:.1f} yd, height {:+.1f} yd, line of sight {}", p->GetDistance(d),
             d->GetPositionZ() - p->GetPositionZ(), p->IsWithinLOSInMap(d) ? "yes" : "NO");
-        std::string const path = sLog->GetLogsDir() + "CastTest.tsv";
+        std::string const path = DiagLogPath("CastTest", tag);
         std::ofstream out(path, std::ios::trunc);
         if (!out)
         {
@@ -8201,9 +8439,8 @@ public:
             return false;
         }
         out << "spell\tname\tresult\tdummy_health_delta\tcaster_health_delta\tcombo_before\tcombo_after\tnew_auras_on_caster\tnew_auras_on_dummy\tmodifiers\ttargets\n";
-        std::ofstream family(sLog->GetLogsDir() + "CastTestFamily.tsv", std::ios::trunc);
+        std::ofstream family(DiagLogPath("CastTestFamily", tag), std::ios::trunc);
         family << "passive\tfamily\tspell\tname\tclass_mask0\tclass_mask1\tclass_mask2\tclass_mask3\tknown\n";
-        LocaleConstant const locale = sWorld->GetDefaultDbcLocale();
         // a mounted caster fails every non-mount spell with SPELL_FAILED_NOT_MOUNTED (88): test from the ground
         if (p->IsMounted())
         {
@@ -8295,8 +8532,34 @@ public:
                     if (learnedForTest)
                         p->RemoveSpell(id, false, false);
                 }
+                else if (knownSpells && movesCaster(info))
+                    result = "SKIPPED (teleport, portal, leap, mount or control)";
                 else
                 {
+                    if (knownSpells)
+                    {
+                        // what an earlier spell left on the caster must not block this one: out of combat (Stealth, Prowl, Charge and
+                        // the openers need it) and out of Ice Block, Divine Shield or a stun of its own (every later cast failed 172)
+                        p->CombatStop(true);
+                        p->RemoveAurasWithMechanic((1 << MECHANIC_IMMUNE_SHIELD) | (1 << MECHANIC_INVULNERABILITY) | (1 << MECHANIC_STUN)
+                            | (1 << MECHANIC_FREEZE) | (1 << MECHANIC_BANISH) | (1 << MECHANIC_SLEEP) | (1 << MECHANIC_SILENCE) | (1 << MECHANIC_SAPPED),
+                            AURA_REMOVE_BY_DEFAULT, 0, true);
+                        // the stance or form the spell needs: the first known one it allows (Battle Stance before Berserker for Overpower and
+                        // Execute alike); a spell that needs none is cast out of any form, which would block it (Wrath in Cat Form)
+                        uint32 const current = uint32(p->GetShapeshiftForm());
+                        if (info->CheckShapeshift(current) != SPELL_CAST_OK || (current && !info->Stances))
+                        {
+                            p->RemoveAurasByType(SPELL_AURA_MOD_SHAPESHIFT);
+                            if (info->CheckShapeshift(0) != SPELL_CAST_OK)
+                                for (auto const& [form, formSpell] : forms)
+                                    if (info->CheckShapeshift(form) == SPELL_CAST_OK)
+                                    {
+                                        p->CastSpell(p, formSpell->Id, CastSpellExtraArgs(TRIGGERED_FULL_MASK));
+                                        mods += Trinity::StringFormat("in form {} ({} {}); ", form, formSpell->Id, (*formSpell->SpellName)[locale]);
+                                        break;
+                                    }
+                        }
+                    }
                     p->GetSpellHistory()->ResetAllCooldowns();
                     p->GetSpellHistory()->CancelGlobalCooldown(info);
                     if (Powers const pw = p->GetPowerType(); pw != POWER_COMBO_POINTS)
@@ -8379,8 +8642,35 @@ public:
                 targets += Trinity::StringFormat("{}same group: {}", targets.empty() ? "" : "; ", p->GetGroup() && p->GetGroup() == friendTarget->GetGroup() ? "yes" : "NO");
             out << Trinity::StringFormat("{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n", id, name, result, dummyDelta, casterDelta, comboBefore, comboAfter, casterAuras, dummyAuras, mods, targets);
         }
-        d->DespawnOrUnsummon();
-        handler->PSendSysMessage("casttest: %s, %zu spells, %s; lines in %s", p->GetName().c_str(), ids.size(), dummyPlace.c_str(), path.c_str());
+        if (book)
+        {
+            // delay=: the dummy stays for the seconds asked, then CastTestDelayed-<tag>.tsv gets every spell that hurt it, cast or triggered
+            std::string const delayedPath = DiagLogPath("CastTestDelayed", tag);
+            uint32 const tested = uint32(ids.size());
+            p->m_Events.AddEventAtOffset([book, delayedPath, tested, locale]()
+            {
+                std::ofstream delayed(delayedPath, std::ios::trunc);
+                if (!delayed)
+                    return;
+                delayed << "spell\tname\tdamage\thits\n";
+                for (auto const& [spellId, entry] : book->BySpell)
+                {
+                    SpellInfo const* si = sSpellMgr->GetSpellInfo(spellId, DIFFICULTY_NONE);
+                    std::string name = si && si->SpellName ? std::string((*si->SpellName)[locale]) : std::string();
+                    for (char& c : name)
+                        if (c == '\t' || c == '\n' || c == '\r')
+                            c = ' ';
+                    delayed << spellId << '\t' << name << '\t' << entry.first << '\t' << entry.second << '\n';
+                }
+                delayed << "0\twhite swings\t" << book->White << '\t' << book->WhiteHits << '\n';
+                delayed << "0\tspells tested\t" << tested << "\t0\n";
+            }, Seconds(delaySeconds));
+            d->DespawnOrUnsummon(Seconds(delaySeconds + 1));
+        }
+        else
+            d->DespawnOrUnsummon();
+        handler->PSendSysMessage("casttest: %s, %zu spells, %s; lines in %s%s", p->GetName().c_str(), ids.size(), dummyPlace.c_str(), path.c_str(),
+            book ? Trinity::StringFormat(", damage per spell in {} s in CastTestDelayed", delaySeconds).c_str() : "");
         return true;
     }
 
@@ -8938,6 +9228,61 @@ public:
         std::string const msg = me->GetClass() == CLASS_WARLOCK ? Playerbot::LazyLockPress(me) : Playerbot::LazyKeyPress(me, word);
         if (!msg.empty())
             handler->SendSysMessage(msg.c_str());
+        return true;
+    }
+
+    // `.playerbot surnames` counts the bot characters with no last name (made before the surname pool, or while it was empty);
+    // `.playerbot surnames fill` gives each one a surname from the pool for its race and sex (Fleet::BotNamePool::AcquireSurname,
+    // the same pick a new bot gets). The name cache is updated at once; a game client may show the old name until it restarts,
+    // because it caches names (scoon, 2026-11-30).
+    static bool HandleSurnames(ChatHandler* handler, Tail args)
+    {
+        std::string const arg(args);
+        bool const fill = arg == "fill";
+        if (!arg.empty() && !fill)
+        {
+            handler->SendSysMessage("Usage: .playerbot surnames [fill]");
+            return Refuse(handler);
+        }
+        QueryResult r = CharacterDatabase.Query(
+            "SELECT c.guid, c.race, c.gender FROM characters c JOIN playerbot_v2_character p ON p.character_guid_low = c.guid "
+            "WHERE c.surname IS NULL OR c.surname = ''");
+        if (!r)
+        {
+            handler->SendSysMessage("Every bot already has a last name.");
+            return true;
+        }
+        uint64 const missing = r->GetRowCount();
+        if (!fill)
+        {
+            handler->PSendSysMessage("%llu bots have no last name. `.playerbot surnames fill` gives them one.", (unsigned long long)missing);
+            return true;
+        }
+        uint32 given = 0, none = 0;
+        CharacterDatabaseTransaction trans = CharacterDatabase.BeginTransaction();
+        std::vector<std::pair<ObjectGuid, std::string>> done;
+        do
+        {
+            Field* f = r->Fetch();
+            uint64 const guid_low = f[0].GetUInt64();
+            std::string surname = Playerbot::V2::Fleet::BotNamePool::AcquireSurname(f[1].GetUInt8(), f[2].GetUInt8());
+            if (surname.empty() || utf8length(surname) > 48)   // 48: the character screen's limit (CharacterHandler)
+            {
+                ++none;
+                continue;
+            }
+            CharacterDatabasePreparedStatement* stmt = CharacterDatabase.GetPreparedStatement(CHAR_UPD_CHAR_SURNAME);
+            stmt->setString(0, surname);
+            stmt->setUInt64(1, guid_low);
+            trans->Append(stmt);
+            done.emplace_back(ObjectGuid::Create<HighGuid::Player>(guid_low), std::move(surname));
+            ++given;
+        } while (r->NextRow());
+        CharacterDatabase.CommitTransaction(trans);
+        for (auto const& [guid, surname] : done)
+            sCharacterCache->UpdateCharacterSurname(guid, surname);
+        handler->PSendSysMessage("Gave %u bots a last name (%u had none in the pool for their race). A game client may show the old "
+                                 "names until it restarts.", given, none);
         return true;
     }
 

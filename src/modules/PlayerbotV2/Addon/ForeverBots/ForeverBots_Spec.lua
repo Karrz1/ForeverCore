@@ -1,3 +1,4 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
 --[[
 ForeverBots_Spec: the Spec page of the bot manager. The picked bot's spec and role, buttons to give it another role (its
 talents follow the role) or to hand the role back to its talents, a button per spec of its class (Elemental or Enhancement
@@ -136,3 +137,56 @@ W.AddTab({
     request = function(bot) Refresh(bot) end,
     refresh = Refresh,
 })
+
+-- Scoon 2026-11-29: the raid fill's spec pass. ".bot add <class> dps" gives every damage bot its class's default spec, so a raid
+-- of them had one damage spec per class: no Elemental, Feral, Frost or Combat. After a raid-sized Quick party (ForeverBots.lua) this
+-- reads the roster and gives the grouped damage bots of each class the mix below, with hidden "setspec" orders. A bot that already
+-- plays a spec still wanted keeps it, so a second pass does not swap specs around.
+local RAID_DPS_SPECS = {
+    SHAMAN = { 263, 262 },          -- Enhancement (Windfury), Elemental
+    DRUID = { 102, 103 },           -- Balance (Moonkin Aura, Faerie Fire), Feral (Leader of the Pack)
+    MAGE = { 63, 64 },              -- Fire (Improved Scorch), Frost (Winter's Chill)
+    PRIEST = { 258 },               -- Shadow (Shadow Weaving)
+    PALADIN = { 70 },               -- Retribution
+    ROGUE = { 259, 260 },           -- Assassination, Combat
+    WARLOCK = { 265, 266 },         -- Affliction, Demonology
+    WARRIOR = { 72 },               -- Fury
+    HUNTER = { 254 },               -- Marksmanship (Trueshot Aura)
+}
+
+function ns.RaidSpecPass()
+    if not (Net and Net.Request and W and W.ParseRoster) then return end
+    Net.Request("ROSTER_REQ", { "1" }, function(fields)
+        if not fields then return end
+        local byClass = {}
+        for _, b in ipairs(W.ParseRoster(fields)) do
+            if b.grouped and b.online and (b.role == "DPS" or b.role == "dps") and RAID_DPS_SPECS[b.class or ""] then
+                local list = byClass[b.class] or {}
+                list[#list + 1] = b
+                byClass[b.class] = list
+            end
+        end
+        for cls, bots in pairs(byClass) do
+            local cycle = RAID_DPS_SPECS[cls]
+            local need = {}
+            for i = 1, #bots do
+                local s = cycle[(i - 1) % #cycle + 1]
+                need[s] = (need[s] or 0) + 1
+            end
+            local todo = {}
+            for _, b in ipairs(bots) do
+                if b.specId and (need[b.specId] or 0) > 0 then need[b.specId] = need[b.specId] - 1
+                else todo[#todo + 1] = b end
+            end
+            for _, b in ipairs(todo) do
+                for _, s in ipairs(cycle) do
+                    if (need[s] or 0) > 0 then
+                        need[s] = need[s] - 1
+                        Net.Cmd(b.name, "setspec", s)
+                        break
+                    end
+                end
+            end
+        end
+    end)
+end

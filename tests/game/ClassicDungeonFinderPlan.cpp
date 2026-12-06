@@ -34,8 +34,8 @@ std::vector<ListedActivity> Table()
         "205312:34:24:32,205568:90:29:38,205824:47:29:38,206080:189:30:38,206336:129:37:46,206592:70:41:51,"
         "206848:209:44:54,207104:349:46:55,207360:109:50:60,207616:230:52:60,207872:229:55:60,208128:429:54:60,"
         "208384:429:56:60,208640:429:56:60,208896:329:58:60,211712:189:36:44,211968:189:38:46,212224:189:33:41,"
-        "214272:229:59:60:10,228864:2998:26:33,229120:2999:15:22,229632:3065:13:20,506368:3001:58:60,506624:2974:55:60,"
-        "506880:2994:48:55,508160:2970:35:42,508416:3039:40:47");
+        "214272:229:59:60:10,228864:2998:26:33,229120:2999:15:22,229376:2959:28:35,229632:3065:13:20,506368:3001:58:60,"
+        "506624:2974:55:60,506880:2994:48:55,508160:2970:35:42,508416:3039:40:47");
 }
 
 std::vector<uint32> Activities(std::vector<ListedActivity> const& table, std::vector<size_t> const& picks)
@@ -71,6 +71,8 @@ TEST_CASE("DungeonFinder: short words and names find one dungeon", "[dungeonfind
     CHECK(Activities(table, MatchFinderDungeon(table, "Zul'Farrak")) == std::vector<uint32>{ 206848 });
     CHECK(Activities(table, MatchFinderDungeon(table, "library")) == std::vector<uint32>{ 212224 });
     CHECK(Activities(table, MatchFinderDungeon(table, "ubrs")) == std::vector<uint32>{ 214272 });
+    CHECK(Activities(table, MatchFinderDungeon(table, "dalaran")) == std::vector<uint32>{ 229376 });
+    CHECK(FinderLandingSafeLoc(229376, {}) == 1104130);   // the sewer landing (row 198)
 }
 
 TEST_CASE("DungeonFinder: a word in several names lists them all", "[dungeonfinder]")
@@ -117,7 +119,7 @@ TEST_CASE("DungeonFinder: the WoW Forever dungeons are found by word and enter a
     CHECK(Activities(table, MatchFinderDungeon(table, "shapers")) == std::vector<uint32>{ 506368 });
     CHECK(Activities(table, MatchFinderDungeon(table, "st")) == std::vector<uint32>{ 207360 });           // still Sunken Temple
     CHECK(Activities(table, MatchFinderDungeon(table, "hot")) == std::vector<uint32>{ 229632 });
-    CHECK(Activities(table, MatchFinderDungeon(table, "city")) == std::vector<uint32>{ 508160 });          // Dalaran is not listed
+    CHECK(Activities(table, MatchFinderDungeon(table, "city")) == std::vector<uint32>{ 229376, 508160 });  // City of Dalaran and the Drowned City
     std::vector<FinderEntrance> const none;
     CHECK(FinderEntranceTrigger(508160, none) == 0);
     CHECK(FinderLandingSafeLoc(508160, none) == 1104120);

@@ -96,6 +96,38 @@ TEST_CASE("Every player sees the same sky: the clock depends on the time alone",
         }
 }
 
+TEST_CASE("The clock is sent again each time the shown clock passes midnight, and only then", "[ClassicDayCycle]")
+{
+    using namespace DayCycle;
+    int64 const midnight = 1794614400;   // 2026-11-14 00:00:00
+    // speed 1: only the realm's own midnight
+    CHECK(ShownDay(midnight - 1, 1) != ShownDay(midnight, 1));
+    CHECK(ShownDay(midnight, 1) == ShownDay(midnight + 86399, 1));
+    // speed 2: the real noon too (y_dem's calendar ran a day ahead from there)
+    CHECK(ShownDay(midnight + 12 * 3600 - 1, 2) != ShownDay(midnight + 12 * 3600, 2));
+    CHECK(ShownDay(midnight, 2) == ShownDay(midnight + 12 * 3600 - 1, 2));
+    CHECK(ShownDay(midnight + 12 * 3600, 2) == ShownDay(midnight + 86399, 2));
+    CHECK(ShownDay(midnight + 86399, 2) != ShownDay(midnight + 86400, 2));
+    // it changes exactly where the shown clock goes from 23:59 to 00:00, at every speed
+    for (uint32 s : { 1u, 2u, 3u, 5u, 7u, 24u })
+    {
+        int changes = 0;
+        for (int64 t = midnight; t < midnight + 86400; t += 60)
+        {
+            bool const changed = ShownDay(t, s) != ShownDay(t - 60, s);
+            SkyClock const before = ShownClock(t - 60, s, SkyMode::Auto);
+            SkyClock const now = ShownClock(t, s, SkyMode::Auto);
+            bool const wrapped = now.Hour * 60 + now.Minute < before.Hour * 60 + before.Minute;
+            CHECK(changed == wrapped);
+            changes += changed ? 1 : 0;
+        }
+        CHECK(changes == int(s));
+    }
+    // a speed out of range is read like ShownClock reads it
+    CHECK(ShownDay(midnight + 3600, 0) == ShownDay(midnight + 3600, 1));
+    CHECK(ShownDay(midnight + 3600, 100) == ShownDay(midnight + 3600, MaxSpeed));
+}
+
 TEST_CASE(".time day and .time night keep noon and midnight, still", "[ClassicDayCycle]")
 {
     using namespace DayCycle;

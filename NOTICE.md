@@ -40,7 +40,8 @@ from others keeps its original licence, as listed here:
   bot speech lines (`Bot/BotTextMgr`), and parts of travel (`Travel/PortalIndex`,
   `Travel/TownNpcIndex`, `Travel/UnifiedTravelGraph`). Source comments name the routine each one
   follows.
-- **By SIN (GPL-2.0, `COPYING` in its folder):** the add-on `Addon/ForeverCombatNameplates`.
+- **Forever Combat Nameplates:** the add-on `Addon/ForeverCombatNameplates` was contributed to WoW Forever with permission to
+  use it as the project's own work, so it is licensed GPL-2.0-or-later like the rest of our own work (`COPYING` in its folder).
 - **Ours from the start:** the add-ons `Addon/ForeverBots` and `Addon/ForeverDots`, `Commands/`,
   the rest of `Api/`, and every file not named above that was added for WoW Forever.
 
@@ -63,7 +64,7 @@ redistributing. Source files of the module do not carry per-file headers; this n
   [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Changed: only the records we lacked or had different were picked and
   converted to our database tables.
 - Live WoW Forever quest data (quest order, givers and turn-ins) in `sql/custom/world/2026_11_12_15_*.sql`, `2026_11_13_86_*.sql`,
-  `2026_11_13_87_*.sql`, `2026_11_14_97_*.sql`, `2026_11_16_96_*.sql`, `2026_11_18_97_*.sql`, `2026_11_19_97_*.sql`, `2026_11_20_95_*.sql`, `2026_11_22_39_*.sql`, `2026_11_22_40_*.sql`, `2026_11_22_41_*.sql`, `2026_11_23_12_*.sql`, `2026_11_24_13_*.sql`, `2026_11_26_13_*.sql` and `2026_11_27_13_*.sql`: from [Questie](https://github.com/Questie/QuestieDB) (Questie team, GPL-3.0), its Forever corrections and
+  `2026_11_13_87_*.sql`, `2026_11_14_97_*.sql`, `2026_11_16_96_*.sql`, `2026_11_18_97_*.sql`, `2026_11_19_97_*.sql`, `2026_11_20_95_*.sql`, `2026_11_22_39_*.sql`, `2026_11_22_40_*.sql`, `2026_11_22_41_*.sql`, `2026_11_23_12_*.sql`, `2026_11_24_13_*.sql`, `2026_11_26_13_*.sql`, `2026_11_27_13_*.sql`, `2026_11_28_13_*.sql` and `2026_11_28_14_*.sql`: from [Questie](https://github.com/Questie/QuestieDB) (Questie team, GPL-3.0), its Forever corrections and
   play traces. Changed: converted to our database tables, only where ours lacked it.
 - Live WoW Forever world data (quest records, object templates, vendor items, trainer levels) in
   `sql/custom/world/2026_11_12_14_*.sql`, `2026_11_13_88_*.sql`, `2026_11_13_90_*.sql`, `2026_11_14_96_*.sql`, `2026_11_15_96_*.sql`, `2026_11_17_81_*.sql`,
@@ -84,6 +85,13 @@ redistributing. Source files of the module do not carry per-file headers; this n
 - Spark of Freedom in `sql/custom/world/2026_11_22_35_world_forever_spark_of_freedom_escort.sql`: quest record from Efficient Games
   (EG Link, CC BY 4.0) as Everlake's world data has it (GPL-3.0), giver and turn-in from QuestieDB's Forever traces (GPL-3.0). Changed:
   written as our rows; the escort script and path are ours.
+- My Little Friends in `sql/custom/world/2026_11_30_91_world_forever_my_little_friends.sql`: quest record, objectives, texts,
+  vendor item and NPC names from [Efficient Games](https://efficient.games) (EG Link, CC BY 4.0); kit contents and critter spawn spots
+  from QuestieDB's Forever and Season of Discovery data (GPL-3.0). Changed: written as our rows; spawn heights read on our own maps,
+  and the specimen catch is our own SmartAI.
+- Missing Forever quests in `sql/custom/world/2026_12_01_30_world_forever_missing_quests_kalimdor_1.sql`: quest records, objectives,
+  rewards, texts and the givers and turn-ins players met from [Efficient Games](https://efficient.games) (EG Link, CC BY 4.0); previous
+  quests, exclusive pairs and object givers from QuestieDB's Forever data (GPL-3.0). Changed: written as our rows.
 - French quest text in `sql/custom/world/2026_11_15_98_world_forever_quest_locale_frFR_wowhead.sql`: from Wowhead's WoW Forever
   database (www.wowhead.com/forever), French pages, collected and shared by Ashendris (Mizuka). Changed: compared with our world and
   only the fields we lacked or that differ from live were written.
@@ -117,7 +125,8 @@ redistributing. Source files of the module do not carry per-file headers; this n
   `2026_11_16_80_world_forever_item_proc_ppm_measured.sql`: from [wowsims/forever](https://github.com/wowsims/forever)
   (`tools/database/overrides/weapon_procs.go`), MIT licence, copyright the wowsims contributors. Only the rates were taken.
 - Forever Combat Nameplates (`src/modules/PlayerbotV2/Addon/ForeverCombatNameplates` and the combat nameplate filter in `Player.cpp`,
-  `ChatHandler.cpp`, `WorldSession.cpp` and `ViewerDependentValues.h`): by SIN, GPL-2.0 (COPYING in the add-on folder).
+  `ChatHandler.cpp`, `WorldSession.cpp` and `ViewerDependentValues.h`): contributed with permission to use it as this project's own
+  work, so it is part of our own code and licensed GPL-2.0-or-later.
 - The Hallow's End link for the Southshore Stink Bomb Counter in `sql/custom/world/2026_11_16_97_*.sql` and the Pledge of Adoration
   cards in `2026_11_19_98_*.sql` were checked against
   [cmangos classic-db](https://github.com/cmangos/classic-db) (GPL-2.0).
@@ -125,3 +134,100 @@ redistributing. Source files of the module do not carry per-file headers; this n
   [Efficient Games](https://efficient.games) (https://github.com/JIVESCORP/eg-link-output-wowf), licensed under
   [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), picked and converted to our tables. Quest givers, turn-ins, classes
   and previous quests in `_71_` also from [NorgannonDB](https://github.com/zmarotrix/NorgannonDB) by zmarotrix (GPL-3.0).
+
+## Licence of Karrz's own work
+
+As stated under "Licence of each part" above, Karrz's own work in the bot module is licensed GPL-2.0-or-later, while files derived from agatho's PlayerbotV2, ike3/cmangos playerbots or VMaNGOS keep those projects' GPL-2.0 terms.
+
+### Files that are Karrz's own work
+
+```
+src/modules/PlayerbotV2/Bot/Dungeon/TankStill.h
+src/modules/PlayerbotV2/Bot/Gear/RaidEnchants.cpp
+src/modules/PlayerbotV2/Bot/Gear/RaidEnchants.h
+src/modules/PlayerbotV2/Bot/Gear/RaidLoadout.cpp
+src/modules/PlayerbotV2/Bot/Gear/RaidLoadout.h
+src/modules/PlayerbotV2/Bot/PlayerCraftOrder.h
+src/modules/PlayerbotV2/Bot/Raid/BossWarnings.cpp
+src/modules/PlayerbotV2/Bot/Raid/BossWarnings.h
+src/modules/PlayerbotV2/Bot/Raid/DispelWorth.h
+src/modules/PlayerbotV2/Bot/Raid/RaidEncounterData_AQ20.cpp
+src/modules/PlayerbotV2/Bot/Raid/RaidEncounterData_AQ40.cpp
+src/modules/PlayerbotV2/Bot/Raid/RaidEncounterData_NAXX.cpp
+src/modules/PlayerbotV2/Bot/Raid/RaidEncounterData_ZG.cpp
+src/modules/PlayerbotV2/Bot/Raid/RaidFightScript.cpp
+src/modules/PlayerbotV2/Bot/Raid/RaidFightScript.h
+src/modules/PlayerbotV2/Bot/Raid/RaidHealGroups.h
+src/modules/PlayerbotV2/Bot/Raid/RaidHealSlots.h
+src/modules/PlayerbotV2/Bot/Raid/RaidManaLedger.h
+src/modules/PlayerbotV2/Bot/Raid/RaidMechanics_AQ40.cpp
+src/modules/PlayerbotV2/Bot/Raid/RaidMechanics_Naxx.cpp
+src/modules/PlayerbotV2/Bot/Raid/RaidMechanics_ZG.cpp
+src/modules/PlayerbotV2/Bot/Raid/RaidReadiness.h
+src/modules/PlayerbotV2/Bot/Raid/RaidRoster.h
+src/modules/PlayerbotV2/Bot/Raid/ZgHakkar.h
+src/modules/PlayerbotV2/Bot/World/SpreadSpot.h
+src/modules/PlayerbotV2/Combat/Apl/AplPetThrottle.h
+src/modules/PlayerbotV2/Combat/LazyLock.h
+src/modules/PlayerbotV2/Fleet/AreaCap.h
+src/modules/PlayerbotV2/Fleet/BotSize.h
+src/modules/PlayerbotV2/Fleet/DayRhythm.h
+src/modules/PlayerbotV2/Fleet/OwnerCatchUp.h
+src/modules/PlayerbotV2/Fleet/OwnerTrail.h
+src/modules/PlayerbotV2/Fleet/PetSnap.h
+src/modules/PlayerbotV2/Fleet/PickupGroups.h
+src/modules/PlayerbotV2/Fleet/PlayerCraftOrders.cpp
+src/modules/PlayerbotV2/Fleet/PlayerCraftOrders.h
+src/modules/PlayerbotV2/Fleet/PlayerWorkAreas.h
+src/modules/PlayerbotV2/Fleet/QuestSiteShare.h
+src/modules/PlayerbotV2/Fleet/RaidSubgroupPlan.h
+src/modules/PlayerbotV2/Fleet/SoakAnchors.h
+src/modules/PlayerbotV2/Fleet/StrandedWatch.h
+src/modules/PlayerbotV2/Fleet/StrangerBoard.h
+src/modules/PlayerbotV2/Fleet/TownGather.h
+src/modules/PlayerbotV2/Fleet/TownGatherSource.h
+src/modules/PlayerbotV2/Fleet/WorldLeash.h
+src/modules/PlayerbotV2/Fleet/WorldPvp.h
+src/modules/PlayerbotV2/Session/LazyLock.cpp
+src/modules/PlayerbotV2/Session/LazyLock.h
+src/server/game/Groups/BotGroupRules.h
+tests/game/ClassicAreaCap.cpp
+tests/game/ClassicBossWarnings.cpp
+tests/game/ClassicBotGroupRules.cpp
+tests/game/ClassicBotSize.cpp
+tests/game/ClassicDayRhythm.cpp
+tests/game/ClassicLazyLock.cpp
+tests/game/ClassicOwnerCatchUp.cpp
+tests/game/ClassicOwnerTrail.cpp
+tests/game/ClassicPetAttackSpeed.cpp
+tests/game/ClassicPetFollowSpeed.cpp
+tests/game/ClassicPetSnap.cpp
+tests/game/ClassicPlayerCraftOrder.cpp
+tests/game/ClassicPlayerWorkAreas.cpp
+tests/game/ClassicQuestSiteShare.cpp
+tests/game/ClassicRaidConsumables.cpp
+tests/game/ClassicRaidDispel.cpp
+tests/game/ClassicRaidFightScript.cpp
+tests/game/ClassicRaidHealGroups.cpp
+tests/game/ClassicRaidHealSlots.cpp
+tests/game/ClassicRaidLoadout.cpp
+tests/game/ClassicRaidResistPotions.cpp
+tests/game/ClassicRaidRoster.cpp
+tests/game/ClassicRaidSubgroupPlan.cpp
+tests/game/ClassicSoakAnchors.cpp
+tests/game/ClassicSpreadSpot.cpp
+tests/game/ClassicStrandedWatch.cpp
+tests/game/ClassicStrangerBoard.cpp
+tests/game/ClassicTankStill.cpp
+tests/game/ClassicTownGather.cpp
+tests/game/ClassicWorldPvp.cpp
+tests/game/PetStayCommand.cpp
+```
+
+### Files with other contributors who agreed to GPL-2.0-or-later
+
+```
+src/modules/PlayerbotV2/Fleet/InstanceGroupCap.h: Karrz and Tempritscher (OxideGer), agreed 2026-12-03
+```
+
+Tempritscher's contributions stay credited to him under the username Tempritscher.

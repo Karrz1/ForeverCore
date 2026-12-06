@@ -1,3 +1,4 @@
+-- SPDX-License-Identifier: GPL-2.0-or-later
 --[[
 ForeverBots: buttons for the server's .bot commands (Classic 1.60 client).
 
@@ -963,9 +964,11 @@ do
         b:SetAttribute("macrotext", macrotext)
         _G["BINDING_NAME_CLICK " .. name .. ":LeftButton"] = label
     end
-    LazyKey("ForeverBotsKeyLazy", ".playerbot lazy", L["Lazy key (any class: next spell of your spec)"])
-    LazyKey("ForeverBotsKeyLazyHeal", ".playerbot lazy heal", L["Lazy key: heal (most hurt group member)"])
-    LazyKey("ForeverBotsKeyLazyTank", ".playerbot lazy tank", L["Lazy key: tank (threat on your target)"])
+    -- "/s " in front. A bare line goes to the chat box's sticky channel: after a /party order out of a group the client
+    -- refuses it with "You aren't in a party" and the command never reaches the server. The server reads commands from /say too.
+    LazyKey("ForeverBotsKeyLazy", "/s .playerbot lazy", L["Lazy key (any class: next spell of your spec)"])
+    LazyKey("ForeverBotsKeyLazyHeal", "/s .playerbot lazy heal", L["Lazy key: heal (most hurt group member)"])
+    LazyKey("ForeverBotsKeyLazyTank", "/s .playerbot lazy tank", L["Lazy key: tank (threat on your target)"])
 end
 
 -- Duplicate macros: a key bound to a macro ("bind ALT-E MACRO Corruption" in bindings-cache.wtf) runs the first macro of that
@@ -1120,9 +1123,36 @@ end
 -- (Discord report, 2026-10-27), while in Upper Blackrock Spire it stopped at six of ten.
 local QuickParty
 do   -- kept out of the main chunk: Lua 5.1 allows 200 locals there
-local QUICK_DPS = { "mage", "rogue", "hunter", "warlock" }
-local QUICK_HEALERS = { "priest", "druid" }
 local PARTY_SIZE = 5
+
+-- Scoon 2026-11-29: a raid-sized fill (more than 5) picks its classes for the raid's buffs and debuffs. A damage bot comes in its
+-- class's default damage spec (ClassTables: Fury warrior, Retribution paladin, Enhancement shaman, Shadow priest, Balance druid,
+-- Marksmanship hunter, Fire mage, Affliction warlock), so the first damage places bring, in order: Arcane Intellect + Improved Scorch
+-- (mage), the curses (warlock), Shadow Weaving (priest), Trueshot Aura (hunter), Moonkin Aura + Faerie Fire (druid), Battle Shout +
+-- Sunder Armor (warrior), Blessing of Kings / Might (paladin, Alliance) or Windfury Totem (shaman, Horde). A druid tank (bear: Leader
+-- of the Pack) is the second tank. The healers mix priests (Fortitude), druids (Mark of the Wild) and the faction's paladin or shaman.
+-- The old fill was mage / rogue / hunter / warlock damage and priest / druid healers only: no Kings, Might, Windfury, Shadow Weaving,
+-- Moonkin, Leader of the Pack or Sunder from the raid.
+UI.RAID_TANKS = { "warrior", "druid", "warrior", "warrior" }   -- UI fields, not locals: the file is near Lua 5.1's 200 locals
+
+function UI.FactionClass()
+    local okF, faction = pcall(UnitFactionGroup, "player")
+    return (okF and faction == "Horde") and "shaman" or "paladin"
+end
+
+function UI.RaidDps(hybrid)
+    -- Two druids and two of the faction hybrid among the first nine: the spec pass (ForeverBots_Spec.lua, ns.RaidSpecPass) makes them
+    -- Balance + Feral and Enhancement + Elemental. Scoon 2026-11-30: WoW Forever gives both factions both hybrids (Undead paladins,
+    -- Dwarf shamans), so every raid gets a Retribution paladin (Kings / Might) and an Enhancement shaman (Windfury).
+    local h2 = (hybrid == "shaman") and "paladin" or "shaman"
+    return { "mage", "warlock", "priest", "hunter", "druid", "warrior", hybrid, "druid", h2,
+             "rogue", "mage", "warrior", "rogue", "warlock", "hunter", "mage", "rogue", "warrior", hybrid, "druid" }
+end
+
+function UI.RaidHealers(hybrid)
+    local h2 = (hybrid == "shaman") and "paladin" or "shaman"   -- both factions: shaman and paladin healers
+    return { "priest", hybrid, "druid", "priest", h2, "priest", "druid", hybrid, "priest", "druid" }
+end
 
 -- How many players the group should hold here.
 local function QuickPartySize()
@@ -1143,13 +1173,69 @@ local function QuickPartyRoster(size, count)
     local tanks = (size <= PARTY_SIZE) and 1 or (size <= 20 and 2 or 4)
     local healers = (size <= PARTY_SIZE) and 1 or math.ceil(size / 4)
     local roster = {}
+    if size > PARTY_SIZE then
+        local hybrid = UI.FactionClass()
+        local dps, heals = UI.RaidDps(hybrid), UI.RaidHealers(hybrid)
+        for i = 1, count do
+            if i <= tanks then
+                roster[i] = { UI.RAID_TANKS[(i - 1) % #UI.RAID_TANKS + 1], "tank" }
+            elseif i <= tanks + healers then
+                roster[i] = { heals[(i - tanks - 1) % #heals + 1], "healer" }
+            else
+                roster[i] = { dps[(i - tanks - healers - 1) % #dps + 1], "dps" }
+            end
+        end
+        return roster
+    end
+    return UI.PartyRoster(tanks, healers, count)
+end
+
+-- Scoon 2026-11-30: a party fill (5) is picked at random each click instead of always warrior / priest / mage / rogue, from every
+-- class the server can play in that role (ClassTables TankSpecForClass / HealerSpecForClass): tanks warrior, druid (bear) and
+-- paladin (Protection); healers priest, druid, paladin and shaman; damage from every class, one melee and one ranged where it can,
+-- never a class already in the group (yours included). WoW Forever gives both factions both hybrids (BotComposition IsVanillaCombo:
+-- Undead paladins for the Horde, Dwarf shamans for the Alliance; Windshaper Skyborne shamans too). A damage bot comes in its class's
+-- default spec, so the melee list has the melee defaults (Enhancement, Retribution) and the ranged list the ranged ones (Balance,
+-- Shadow). UI fields, not locals: the main chunk is near Lua 5.1's 200 locals.
+function UI.PartyHas(taken, cls)
+    for _, c in ipairs(taken) do if c == cls then return true end end
+    return false
+end
+function UI.PartyPick(pool, taken)
+    local list = {}
+    for _, c in ipairs(pool) do
+        if not UI.PartyHas(taken, c) then list[#list + 1] = c end
+    end
+    if #list == 0 then
+        for _, c in ipairs(pool) do list[#list + 1] = c end
+    end
+    local pick = list[math.random(#list)]
+    taken[#taken + 1] = pick
+    return pick
+end
+function UI.PartyRoster(tanks, healers, count)
+    local taken = {}
+    -- the classes already in the group: yours and any party members'
+    for _, unit in ipairs({ "player", "party1", "party2", "party3", "party4" }) do
+        local okU, _, file = pcall(UnitClass, unit)
+        if okU and file then taken[#taken + 1] = string.lower(file) end
+    end
+    local tankPool = { "warrior", "warrior", "druid", "paladin" }
+    local healPool = { "priest", "druid", "paladin", "shaman" }
+    local ranged = { "mage", "warlock", "hunter", "priest", "druid" }
+    local melee = { "rogue", "warrior", "paladin", "shaman" }
+    local roster = {}
+    local dpsDone, rangedFirst = 0, (math.random(2) == 1)
     for i = 1, count do
         if i <= tanks then
-            roster[i] = { "warrior", "tank" }
+            roster[i] = { UI.PartyPick(tankPool, taken), "tank" }
         elseif i <= tanks + healers then
-            roster[i] = { QUICK_HEALERS[(i - tanks - 1) % #QUICK_HEALERS + 1], "healer" }
+            roster[i] = { UI.PartyPick(healPool, taken), "healer" }
         else
-            roster[i] = { QUICK_DPS[(i - tanks - healers - 1) % #QUICK_DPS + 1], "dps" }
+            -- alternate ranged and melee, starting at random
+            local useRanged = (dpsDone % 2 == 0) == rangedFirst
+            roster[i] = { UI.PartyPick(useRanged and ranged or melee, taken), "dps" }
+            dpsDone = dpsDone + 1
         end
     end
     return roster
@@ -1168,6 +1254,13 @@ function QuickParty()
     -- The first bot is said straight from the click and makes the group; the rest follow a moment apart from a timer, where
     -- chat is blocked, so they run under Auto() and go out one by one as addon messages (ServerCommand, Cmd.Queue).
     local roster = QuickPartyRoster(size, free)
+    -- A raid fill: once the bots are in, give the damage bots of a class a mix of specs (Elemental and Enhancement, Balance and
+    -- Feral, Fire and Frost ...). Twice, for the bots that arrive late; a bot already on a wanted spec keeps it.
+    if size > PARTY_SIZE and C_Timer and C_Timer.After then
+        for _, delay in ipairs({ 20, 45 }) do
+            C_Timer.After(delay, function() if Cmd.ns.RaidSpecPass then Cmd.ns.RaidSpecPass() end end)
+        end
+    end
     AddBotWithGear(roster[1][1], roster[1][2], true)
     if roster[2] and C_Timer and C_Timer.After then
         C_Timer.After(0.4, function()
@@ -1190,7 +1283,7 @@ UI.DUNGEONS = {
     { "rfc", "Ragefire Chasm", 13, 18 }, { "hot", "Hall of Thanes", 13, 20 }, { "wc", "Wailing Caverns", 15, 24 },
     { "rol", "Ruins of Lordaeron", 15, 22 }, { "vc", "Deadmines", 17, 26 },
     { "sfk", "Shadowfang Keep", 20, 30 }, { "bfd", "Blackfathom Deeps", 24, 32 }, { "stocks", "Stormwind Stockades", 24, 32 },
-    { "excav", "Excavation Site: Wetlands", 26, 33 },
+    { "excav", "Excavation Site: Wetlands", 26, 33 }, { "dalaran", "City of Dalaran", 28, 35 },
     { "gnomer", "Gnomeregan", 29, 38 }, { "rfk", "Razorfen Kraul", 29, 38 }, { "smgy", "Scarlet Monastery: Graveyard", 30, 38 },
     { "smlib", "Scarlet Monastery: Library", 33, 41 }, { "drowned", "The Drowned City", 35, 42 }, { "smarm", "Scarlet Monastery: Armory", 36, 44 },
     { "smcath", "Scarlet Monastery: Cathedral", 38, 46 }, { "rfd", "Razorfen Downs", 37, 46 }, { "kroldok", "Krol'dok Stronghold", 40, 47 },
@@ -2235,7 +2328,7 @@ local function MinimapDrag()
     MinimapPlace()
 end
 
--- SIN's Forever Combat Nameplates (/fcn): enemy bars only on mobs fighting you or your pet. His add-on is on while Enemy Unit
+-- Forever Combat Nameplates (/fcn): enemy bars only on mobs fighting you or your pet. The add-on is on while Enemy Unit
 -- Nameplates are on and Always Show Nameplates is off, and follows those two settings itself; /fcn only reports. The menu entry
 -- switches Always Show: off gives every enemy a bar again, as without the add-on. The client does not change nameplate settings
 -- in combat.

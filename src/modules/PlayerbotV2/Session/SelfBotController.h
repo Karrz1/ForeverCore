@@ -94,7 +94,7 @@ inline std::string StatusLine(SelfStatus const& st, FeatureGroup const* only = n
     out += RoleName(st.role);
     out += " features=" + std::to_string(unsigned(st.features)) + ' ' + Describe(st.features, only);
     if (st.attached && !st.doing.empty())
-        out += " doing=" + st.doing;   // what the bot did last, as Honorbuddy's status text
+        out += " doing=" + st.doing;   // what the bot did last
     return out;
 }
 

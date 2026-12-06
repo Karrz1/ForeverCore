@@ -255,7 +255,6 @@ inline constexpr DungeonRow kDungeons[] = {
     // City of Dalaran (Forever, map 2959): the Sewer Grate lands the party at the sewer start next to Rexxie Copperclutch
     // (classic_instance_city_of_dalaran.cpp CodSewerLanding); the two sewer bosses first, the city opens after both.
     { "cod_atrexis",          "City of Dalaran: level 33 party to Atrexis the Grave Knight", 2959, 309.8f, 384.0f, 67.5f, 223.f, 33, 247126, "Atrexis the Grave Knight", 25 },
-    { "cod_lyn",              "City of Dalaran: level 33 party to Lyn the Ignored", 2959, 309.8f, 384.0f, 67.5f, 223.f, 33, 247032, "Lyn the Ignored", 25 },
     { "smlibrary_loksey",     "Scarlet Monastery Library: level 33 party to Houndmaster Loksey", 189, 253.672f, -206.624f, 18.6773f, 270.f, 33, 3974, "Houndmaster Loksey", 20 },
     // The same run at level 36, the Library's own level: a failure at 33 that passes here is the low end of the level range, not a bot bug.
     { "smlibrary_loksey36",   "Scarlet Monastery Library: level 36 party to Houndmaster Loksey", 189, 253.672f, -206.624f, 18.6773f, 270.f, 36, 3974, "Houndmaster Loksey", 20 },
@@ -273,6 +272,9 @@ inline constexpr DungeonRow kDungeons[] = {
     { "zf_antusul",           "Zul'Farrak: level 48 party to Antu'sul",                    209,  1212.67f,    842.04f,      8.93346f, 360.f, 48,  8127, "Antu'sul",           25 },
     { "st_mijan",             "Sunken Temple: level 50 party to Mijan",                    109,  -315.903f,  100.197f, -131.849f,  180.f, 50,  5717, "Mijan",              25 },
     { "brd_roccor",           "Blackrock Depths: level 54 party to Lord Roccor",           230,   456.929f,    34.0923f,  -68.0896f, 270.f, 54,  9025, "Lord Roccor",        20 },
+    // bug 454 (28 Nov): past Houndmaster Grebmar the tank went up through the ceiling to Pyromancer Loregrain. The way to him goes
+    // through the Ring of Law and round the stands (0072): brd454 r4 (30 Nov) was still in the corridor under him at 35 minutes.
+    { "brd_loregrain",        "Blackrock Depths: level 56 party to Pyromancer Loregrain",  230,   456.929f,    34.0923f,  -68.0896f, 270.f, 56,  9024, "Pyromancer Loregrain", 60 },
     { "lbrs_omokk",           "Lower Blackrock Spire: level 56 party to Highlord Omokk",   229,    78.3534f, -226.841f,   49.7662f, 270.f, 56,  9196, "Highlord Omokk",     25 },
     { "dmeast_zevrim",        "Dire Maul East: level 56 party to Zevrim Thornhoof",        429,  -203.166f, -322.997f,   -2.72467f, 270.f, 56, 11490, "Zevrim Thornhoof",   25 },
     { "dmwest_tendris",       "Dire Maul West: level 57 party to Tendris Warpwood",        429,    33.1083f,  158.977f,  -3.47126f,  45.f, 57, 11489, "Tendris Warpwood",   25 },
@@ -1336,6 +1338,11 @@ inline std::vector<ScenarioDef> const& ScenarioCatalogue()
             // No route yet, so no route crumbs to stage on: the runner searches a ring round each boss. The Abandoned has no spawn
             // (the statue summons him), so he has no checkpoint: a checkpoint starts the squad in sight of its creature's spawn.
             d.checkpoints = { { "witherfang", 250483 }, { "baron", 250660 }, { "rathmael", 250657 }, { "bjork", 256097 } };
+            // Bjork walks a patrol from his yard (1828,440) west to (1653,356), 54 y from where The Abandoned lands: in rol_full scan66
+            // (23 Nov) he walked into the fight at the statue and died with The Abandoned's waves at 1022 s, before the group reached
+            // Rath'mael's graveyard, and the run ended there as "Rath'mael skipped". A patrolling boss that joins a fight is the
+            // dungeon as players meet it; the clear goes on to Rath'mael. The goal counts once the checkpoint bosses are dead too.
+            d.goal_after_checkpoints = true;
             v.push_back(std::move(d));
         }
         // Excavation Site: Wetlands (Forever, map 2998), the entrance to the Relic Guardian: Saltspine, Shadetooth, the Highland Horror,
@@ -1577,8 +1584,9 @@ inline std::vector<ScenarioDef> const& ScenarioCatalogue()
             d.limits.bounds = { true, 21.f, 506.f, 125.f, 446.f, 8.f, 345.f };
             d.full_clear = true;
             // Staging spots: crumbs of the 0048 route 30-50 y of walk before each boss; the Shade's is where the portal lands.
+            // No Lyn the Ignored: she has no standing spawn and only rises when a player burns the Tome of Dalaran in the
+            // Summoning Circle (2026_11_29_42), so a run that never burns it has no Lyn to kill.
             d.checkpoints = { { "atrexis", 247126, 214.87f, 342.47f, 64.55f },
-                              { "lyn", 247032, 236.27f, 221.78f, 64.11f },
                               { "devourer", 246008, 128.80f, 337.42f, 101.80f },
                               { "anomaly", 245999, 120.18f, 223.96f, 106.16f },
                               { "enigma", 246016, 326.36f, 198.89f, 90.80f },
@@ -1660,7 +1668,7 @@ inline std::vector<ScenarioDef> const& ScenarioCatalogue()
             v.push_back(std::move(d));
         }
         // The Shaper's Terrace (Forever, map 3001), live's landing ledge to Nanaya: the jump into the pool, then Cinder,
-        // Snowtalon, Vitrix, Tor'Rel and Izha'Rel, Venomridge, Bolt, Thunderhoof, King Op, the Direhorn Matriarch, Nanaya (the route
+        // Snowtalon, Tor'Rel and Izha'Rel, Vitrix, Venomridge, Bolt, Thunderhoof, King Op, the Direhorn Matriarch, Nanaya (the route
         // and ShapersTerraceScript's order). Bot-led, at 60: live's bosses are 61-62 (world 2026_11_25_83/84), made for a party at 60.
         // Not the Titanosaur: he stands behind the Titanic Door, live's locked raid gate.
         {

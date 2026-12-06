@@ -54,6 +54,12 @@ public:
         // falls through to its next rule. Every other bot has all features and skips this at once.
         if (ai_ && self_denied(body))
             return false;
+        // A self bot never uses the hearthstone or leaves its group on its own, whatever its features: those are the player's (scoon's
+        // idea, Polestar patch 12-01: a level 60 self bot hearthed out of AQ40 and went questing in Durotar). Its player's own orders
+        // ("hearth", "leave") do not come through here (BotCommandParser pushes them).
+        if constexpr (std::is_same_v<T, HearthIntent> || std::is_same_v<T, GroupLeaveIntent>)
+            if (self_keeps(std::is_same_v<T, HearthIntent> ? "hearthstone" : "leaving the group"))
+                return false;
         Intent i;
         i.id              = ++(*next_id_);
         i.bot_id          = bot_id_;
@@ -542,6 +548,9 @@ private:
         return !SelfControl::Allows(have, need);
     }
     SelfControl::Mask self_features_now() const;
+    // True for a self bot (its snapshot says so), and then [self_keep] in Playerbot.log: its rule wanted the hearthstone or to
+    // leave the group (logged at most once a minute per bot). In the .cpp: BotSnapshot is only forward-declared here.
+    bool self_keeps(char const* what) const;
     // SelfControl::SpellNeed with the facts of this spell (SpellInfo) and target (snapshot).
     SelfControl::Mask self_spell_need(uint32 spell_id, ObjectGuid target, bool pet, bool ground) const;
     // How an attack on the target (its victim or selection when none is named; anything for a ground spell) stands to the fight:

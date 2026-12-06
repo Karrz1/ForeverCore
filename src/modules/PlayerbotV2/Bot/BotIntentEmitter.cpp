@@ -9,6 +9,8 @@
 #include "BotSnapshotView.h"
 #include "PullDelay.h"
 #include "Log.h"
+#include "GameTime.h"
+#include <unordered_map>
 #include "SharedDefines.h"
 #include "SpellInfo.h"
 #include <algorithm>
@@ -242,6 +244,25 @@ bool BotIntentEmitter::fight_denied(uint32 spell_id, ObjectGuid target, bool pet
             return true;
     }
     return false;
+}
+
+bool BotIntentEmitter::self_keeps(char const* what) const
+{
+    if (!school_snap_ || !school_snap_->self_bot)
+        return false;
+    static std::mutex s_mutex;
+    static std::unordered_map<BotId, uint32> s_last_ms;
+    uint32 const now = GameTime::GetGameTimeMS();
+    {
+        std::lock_guard<std::mutex> lock(s_mutex);
+        uint32& last = s_last_ms[bot_id_];
+        if (last != 0 && now - last < 60000u)
+            return true;
+        last = now ? now : 1u;
+    }
+    char const* rule = ai_ && ai_->last_rule_fired() ? ai_->last_rule_fired() : "?";
+    TC_LOG_INFO("playerbot.v2", "[self_keep] bot {} is a self bot: no {} on its own (last rule {})", bot_id_, what, rule);
+    return true;
 }
 
 SelfControl::Mask BotIntentEmitter::self_features_now() const
@@ -713,6 +734,43 @@ bool BotIntentEmitter::move_to(float x, float y, float z, bool run, bool direct,
     // which would mark a reachable spot as refused.
     if (ai_ && !ai_->self_allows(SelfControl::Move))
         return false;
+    // A self bot whose client has just been handed a corpse's loot window stands still for a few seconds while the client takes it.
+    // The bot opens the party loot window and leaves it to the client (PlayerbotAPI::LootCorpse); walking off at once made the
+    // client's item requests come too late and the server refused them as too far (loot error 4): selfbot-loot r5 on GM Island
+    // (2026-12-02), 14 copper taken, the item refused, the bot already 30 y away. Only for a few seconds: a window the player leaves
+    // open (an item left on it) held the bot for good, and it never walked to the next corpse (selfbot-loot r6, kill 2). The client
+    // closes the window itself once the character walks out of reach. In combat it moves as before.
+    if (school_snap_ && !school_snap_->self_loot_window.IsEmpty() && !school_snap_->vitals.in_combat)
+    {
+        constexpr uint32 kSelfLootHoldMs = 5000u;
+        struct Hold { ObjectGuid window; uint32 since_ms = 0; uint32 logged_ms = 0; };
+        static std::mutex s_mutex;
+        static std::unordered_map<BotId, Hold> s_holds;
+        uint32 const now = GameTime::GetGameTimeMS();
+        bool hold = false, log_it = false;
+        {
+            std::lock_guard<std::mutex> lock(s_mutex);
+            Hold& h = s_holds[bot_id_];
+            if (h.window != school_snap_->self_loot_window)
+            {
+                h.window = school_snap_->self_loot_window;
+                h.since_ms = now;
+                h.logged_ms = 0;
+            }
+            hold = now - h.since_ms < kSelfLootHoldMs;
+            if (hold && h.logged_ms == 0)
+            {
+                h.logged_ms = now ? now : 1u;
+                log_it = true;
+            }
+        }
+        if (log_it)
+            TC_LOG_INFO("playerbot.v2", "[self_loot_hold] bot {} holds still up to {} ms: its client has the loot window of {} open (last rule {})",
+                        bot_id_, kSelfLootHoldMs, school_snap_->self_loot_window.ToString(),
+                        ai_ && ai_->last_rule_fired() ? ai_->last_rule_fired() : "?");
+        if (hold)
+            return false;
+    }
     // A move to the far end of a committed nav-link crossing (DungeonNavLinkHop: a DB traversal link across a real navmesh split)
     // IS that crossing, whichever rule emits it, so it goes as the straight no-pathfind spline. The hop hands its far end back to
     // its caller as the next step, and the callers emit it as a plain move_to: State_InGroup's rejoin of the tank did, and the

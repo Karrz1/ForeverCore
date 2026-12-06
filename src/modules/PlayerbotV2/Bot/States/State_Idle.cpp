@@ -1212,8 +1212,22 @@ bool MaintainOocHeal(BotSnapshotView const& s, GroupSnapshotView const& g,
 {
     if (DungeonRealCombat(s)) return false;   // stalker-only false-combat still heals
     if (s.is_casting()) return false;
-    if (effective_role != Role::Healer) return false;
     if (!g.exists()) return false;
+    if (effective_role != Role::Healer)
+    {
+        // A Protection or Retribution paladin of a group with no healer of its own tops the group up like one
+        // (ClassicHealScope.h HybridMayTopUp, row 463). Druids, shamans and priests in their damage forms stay out: a form to drop
+        // before every heal is a different decision.
+        if (s.cls() != CLASS_PALADIN || !Classic::IsSingleSpecClass(s.cls()) || s.is_mounted())
+            return false;
+        bool group_has_healer = false;
+        if (auto const* members = g.members())
+            for (GroupMemberSummary const& m : *members)
+                if (m.guid != s.guid() && m.role == Role::Healer && m.online && m.is_alive && m.map_id == s.map_id())
+                    group_has_healer = true;
+        if (!Combat::ClassicHeal::HybridMayTopUp(s.raid_rules(), group_has_healer, Combat::ClassicHeal::ManaPct(s)))
+            return false;
+    }
     // Classic 1.60 (single-spec class data): the vanilla efficient heal,
     // the owner's heal-target scoring (range, LOS, tank first) and downranking
     // to the deficit (Combat/Apl/ApClassicHeal.h). The retail ClassOocHeal
@@ -6053,14 +6067,33 @@ bool DungeonCombatPositioning(BotSnapshotView const& s, BotAI& ai,
                     // the tank pulled Rethilgore three times with a Whitescalp and a Bleak Worg still on it, the boss came in at 18:08:23
                     // with both adds alive, and the priest went from 100 % to 28 % mana in 30 s (healer_oom at 110 s and 134 s).
                     const bool trash_on_tank = !pb_boss->in_combat && s.fightable_attackers_count() > 0;
+                    // A boss in sight on another floor is pulled only if the tank can walk to it: bug 454 (BRD, 28 Nov) and
+                    // brd_loregrain af121 (29 Nov), the tank stood in the cell corridor 23 y under Pyromancer Loregrain's balcony,
+                    // saw him, pulled him, and his chase took the tank straight up through the ceiling (hover_seen at z -46.6 over
+                    // the -66 floor). The walk there goes round by the Ring of Law, hundreds of yards; the route takes it.
+                    bool boss_walkable = true;
+                    if (std::fabs(ddz) > 6.0f && s.victim() != pb_boss->guid && !pb_boss->in_combat)
+                        if (Player* self_walk = ObjectAccessor::FindConnectedPlayer(s.raw().guid))
+                        {
+                            float wv_beeline = 0.f, wv_path_len = 0.f, wv_ratio = 0.f;
+                            bool  wv_complete = false;
+                            if (DungeonTankDetourExcessiveVerbose(self_walk, pbx, pby, pbz, wv_beeline, wv_path_len, wv_ratio, wv_complete))
+                            {
+                                boss_walkable = false;
+                                if (ai.tank_diag_due(now_ms))
+                                    TC_LOG_INFO("playerbot.v2", "[pull_gate] {} holds the boss pull: entry {} is {:.0f} y {} and the walk there is "
+                                                "{:.0f} y (beeline {:.0f}, complete {})", s.name(), pb_boss->entry, std::fabs(ddz),
+                                                ddz > 0.f ? "above" : "below", wv_path_len, wv_beeline, wv_complete ? 1 : 0);
+                            }
+                        }
                     if (trash_on_tank && healer_in_pull && s.victim() != pb_boss->guid && ai.tank_diag_due(now_ms))
                         TC_LOG_INFO("playerbot.v2", "[pull_gate] {} holds the boss pull: {} mob(s) still on the tank",
                                     s.name(), s.fightable_attackers_count());
                     // Raid lead: the boss is the player's to pull (LeadHoldsBossPull).
-                    if (healer_in_pull && !dps_wait && !trash_on_tank && s.victim() != pb_boss->guid &&
+                    if (healer_in_pull && !dps_wait && !trash_on_tank && boss_walkable && s.victim() != pb_boss->guid &&
                         LeadHoldsBossPull(s, ai, emit, pb_boss->guid, now_ms))
                         return true;
-                    if (healer_in_pull && !dps_wait && !trash_on_tank && s.victim() != pb_boss->guid &&
+                    if (healer_in_pull && !dps_wait && !trash_on_tank && boss_walkable && s.victim() != pb_boss->guid &&
                         !ai.action_recently_tried(BotAI::ActionKind::PveTargetSwitch, pull_key, now_ms) &&
                         emit.start_attack(pb_boss->guid))
                     {
@@ -9114,8 +9147,12 @@ bool DungeonDispatch(BotSnapshotView const& s, BotAI& ai,
         if (g.exists())
             if (auto const* mems = g.members())
                 for (auto const& m : *mems)
-                    if (!m.is_bot && m.online && m.map_id == s.map_id())
+                    if ((!m.is_bot || m.real_client) && m.online && m.map_id == s.map_id())
                     { human_in_instance = true; break; }
+        // A self bot is a person's own character (scoon's idea, Polestar patch 12-01: a level 60 self bot hearthed out of AQ40 when
+        // the raid was done and went questing in Durotar): it stays until he takes it out himself, and so does its group.
+        if (s.raw().self_bot)
+            human_in_instance = true;
         bool const run_done_with_player = s.dungeon_complete() && human_in_instance;
         // A finder run that a player is in ends like a player's own: once the dungeon is done, each bot in turn says goodbye in
         // party chat, hearths and leaves the group (Karrz, 2026-11-24: "once the raid is completed, I would like the bots to leave,
@@ -9126,7 +9163,7 @@ bool DungeonDispatch(BotSnapshotView const& s, BotAI& ai,
         BotAI::FinderGoodbye& goodbye = ai.finder_goodbye();
         if (!s.dungeon_complete())
             goodbye = {};
-        else if (finder_goodbye_on && human_in_instance && g.exists() &&
+        else if (finder_goodbye_on && human_in_instance && g.exists() && !s.raw().self_bot &&
                  (s.lfg_in_dungeon() || s.lfg_finished_dungeon()) &&
                  !s.in_combat() && !s.is_casting() && !ai.holding_position(now_ms))
         {
@@ -11455,7 +11492,9 @@ bool DungeonDispatch(BotSnapshotView const& s, BotAI& ai,
                             // before ever pulling the boss (12+ deaths, 0 boss progress).
                             // The all-in pull is the right call for this encounter, so the
                             // tank engages the boss directly below.
-                            if (engage_target && bd2 <= kBossEngageR2 && in_los)
+                            // In sight on another floor is not in reach (bug 454, the [pull_gate] walk check): engaged only when a
+                            // walk there was found.
+                            if (engage_target && bd2 <= kBossEngageR2 && in_los && (std::fabs(bdz) <= 6.0f || reachable))
                             {
                                 // Raid lead: the tank stands here until the player pulls or says "go" (LeadHoldsBossPull).
                                 if (LeadHoldsBossPull(s, ai, emit, engage_target->guid, now_ms))
@@ -19237,8 +19276,34 @@ bool AutoactDispatch(BotSnapshotView const& s, BotAI& ai,
         const bool pull_discipline = Services::Config().behavior_pull_discipline();
         const bool mana_ok_to_pull = !pull_discipline || s.max_power(POWER_MANA) <= 0 ||
                                      s.power_pct(POWER_MANA) >= 35;
+        // scoon's quest-object fix: the current objective is a quest object on the ground (a GAMEOBJECT objective, or an ITEM looted
+        // from an object such as Felix's Box for 3361) and one is in the snapshot: no proactive pull. Without this the engage rule
+        // here, which runs before idle:quest_use_go / quest_collect_use / quest_loot_go further down, pulled the mobs standing
+        // around the boxes one after another and the bot never reached them. Objects it tried in the last 5 min do not count, so a
+        // box it cannot use does not stop it from fighting.
+        bool _quest_go_target = false;
+        if (s.has_current_objective() && (s.current_objective().type == /*GAMEOBJECT*/ 2 || s.current_objective().type == /*ITEM*/ 1)
+            && !ai.objective_blacklisted(s.current_quest_id(), s.current_objective().id, s.published_at_ms()))
+        {
+            auto const& qo = s.current_objective();
+            uint32 const want = uint32(qo.object_id);
+            for (auto const& go : s.raw().world_objects.nearby_objects)
+            {
+                if (ai.action_recently_tried(BotAI::ActionKind::QuestUseGo, go.guid.GetCounter(), s.published_at_ms())) continue;
+                bool match = false;
+                if (qo.type == 2) match = go.entry == want;
+                else
+                {
+                    match = QuestItemDropsFromGameObject(want, go.entry);
+                    if (!match)
+                        if (std::vector<uint32> const* drops = sObjectMgr->GetGameObjectQuestItemList(go.entry))
+                            match = std::find(drops->begin(), drops->end(), want) != drops->end();
+                }
+                if (match) { _quest_go_target = true; break; }
+            }
+        }
         if (agg != Aggression::Passive && !ai.owner_passive() && hp_above_engage_gate && mana_ok_to_pull && !_has_quest_engage_target &&
-            !_far_travel_objective)
+            !_far_travel_objective && !_quest_go_target)
         {
             // Engage range / level band scale with Aggression. Aggressive bots
             // pull from further out and tolerate higher-level mobs (more risk,
@@ -20219,12 +20284,24 @@ bool AutoactDispatch(BotSnapshotView const& s, BotAI& ai,
             if (!ai.objective_blacklisted(s.current_quest_id(), obj.id, now_ms))
             {
                 constexpr float kInteractSq = 25.f;        // 5²
+                // scoon's quest-object fix: the nearest matching object out of reach is walked to (it only fired inside 5 y
+                // before, so a lever / crate / banner the POI did not land next to was never used), and each object is retried
+                // every 5 min at most (a use that fails silently no longer repeats every tick).
+                BotSnapshot::NearbyObject const* far_go = nullptr;
+                float far_dsq = 1e9f;
                 for (auto const& go : s.raw().world_objects.nearby_objects)
                 {
                     if (uint32(obj.object_id) != go.entry) continue;
                     const float dx = go.x - bx, dy = go.y - by, dz = go.z - bz;
                     const float dsq = dx*dx + dy*dy + dz*dz;
-                    if (dsq > kInteractSq) continue;
+                    const uint64 go_low = go.guid.GetCounter();
+                    if (ai.action_recently_tried(BotAI::ActionKind::QuestUseGo, go_low, now_ms)) continue;
+                    if (dsq > kInteractSq)
+                    {
+                        if (dsq < far_dsq && !ai.action_recently_tried(BotAI::ActionKind::WanderToNode, go_low, now_ms))
+                        { far_dsq = dsq; far_go = &go; }
+                        continue;
+                    }
                     // Server rejects mounted GO use (chests / clickables /
                     // quest pedestals all require dismount). Same pattern
                     // as idle:dismount_for_talk above.
@@ -20235,8 +20312,32 @@ bool AutoactDispatch(BotSnapshotView const& s, BotAI& ai,
                         return true;
                     }
                     emit.use_game_object(go.guid);
+                    ai.note_action_retry(BotAI::ActionKind::QuestUseGo, go_low, now_ms);
                     ai.set_last_rule_fired("idle:quest_use_go");
                     return true;
+                }
+                if (far_go)
+                {
+                    const float dist = std::sqrt(far_dsq);
+                    const float scale = (dist > 3.5f) ? (dist - 3.5f) / dist : 0.f;
+                    const float tx = bx + (far_go->x - bx) * scale;
+                    const float ty = by + (far_go->y - by) * scale;
+                    if (NearbyUnit const* threat = s.path_threat(tx, ty, std::min(dist, 35.0f), 10.0f))
+                    {
+                        if (emit.start_attack(threat->guid))
+                        {
+                            ai.set_last_rule_fired("idle:quest_use_go_pull_threat");
+                            return true;
+                        }
+                    }
+                    if (emit.move_to(tx, ty, far_go->z, /*run*/ true))
+                    {
+                        ai.note_action_retry(BotAI::ActionKind::WanderToNode, far_go->guid.GetCounter(), now_ms);
+                        ai.set_last_rule_fired("idle:quest_use_go_walk");
+                        TC_LOG_INFO("playerbot.v2", "[quest_use_go] {} quest={} go_entry={} dist={:.1f}",
+                                    s.name(), s.current_quest_id(), far_go->entry, dist);
+                        return true;
+                    }
                 }
             }
         }
@@ -20287,6 +20388,8 @@ bool AutoactDispatch(BotSnapshotView const& s, BotAI& ai,
                         ai.note_action_retry(BotAI::ActionKind::QuestUseGo,
                                              go_low, now_ms);
                         ai.set_last_rule_fired("idle:quest_collect_use");
+                        TC_LOG_INFO("playerbot.v2", "[quest_collect_use] {} quest={} item={} go_entry={}",
+                                    s.name(), s.current_quest_id(), obj.object_id, go.entry);
                         return true;
                     }
                     // Track the closest out-of-interact-range candidate so
