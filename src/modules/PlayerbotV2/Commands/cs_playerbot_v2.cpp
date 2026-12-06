@@ -108,8 +108,7 @@
 #include "Bot/BotSnapshot.h"
 #include "Bot/BotSnapshotView.h"
 #include "Session/AddonControl.h"
-#include "Session/LazyKey.h"
-#include "Session/LazyLock.h"
+#include "LazyKeyPress.h"            // .playerbot lazy: the rotation lives in the LazyKey module (src/modules/LazyKey)
 #include "World/WorldMetadata.h"
 #include "ObjectMgr.h"
 #include "QuestDef.h"               // .playerbot xpprobe
@@ -9206,8 +9205,9 @@ public:
     // Status sub-form prints whether bot logic is currently attached to self
     // without changing anything, useful for verifying the toggle.
     // `.playerbot lazy [dps|tank|heal]`: one press casts the next spell of the player's rotation on the target (the add-on's "Lazy key"
-    // runs this line as a secure macro, so it works in combat). The warlock has its own rotation (Session/LazyLock.h), every other class
-    // the one in Session/LazyKey.h; the role word overrides the role of the player's spec for that press.
+    // runs this line as a secure macro, so it works in combat). The rotations live in the LazyKey module (src/modules/LazyKey: the warlock's
+    // in LazyLockRules.h, every other class's in LazyKeyRules.h); the role word overrides the role of the player's spec for that press.
+    // This command stays so the add-on's keys and players' macros keep working; it is not gated by LazyKey.Enable (that is `.lazy`'s).
     static bool HandleLazy(ChatHandler* handler, Optional<std::string> role)
     {
         Playerbot::BotLanguage::LocalizedHandler localized(handler); handler = localized.Get();   // replies in the player's language
@@ -9225,7 +9225,7 @@ public:
             handler->SendSysMessage("Usage: .playerbot lazy [dps|tank|heal]");
             return false;
         }
-        std::string const msg = me->GetClass() == CLASS_WARLOCK ? Playerbot::LazyLockPress(me) : Playerbot::LazyKeyPress(me, word);
+        std::string const msg = me->GetClass() == CLASS_WARLOCK ? LazyKeyModule::LazyLockPress(me) : LazyKeyModule::LazyKeyPress(me, word);
         if (!msg.empty())
             handler->SendSysMessage(msg.c_str());
         return true;
