@@ -45,6 +45,7 @@ void AddSC_playerbot_v2_hire();       // Hire/HireModule.cpp: hired bots and the
 void AddSC_playerbot_v2_hire_off();   // HireHooks.cpp: the brokers say there are no hired bots here
 #endif
 void AddSC_playerbot_v2_selftest_commandscript();
+void AddSC_playerbot_v2_worldboss_commandscript();   // Commands/cs_playerbot_worldboss.cpp: .playerbot worldboss
 
 namespace
 {
@@ -592,6 +593,7 @@ void AddSC_playerbot_v2()
     AddSC_playerbot_v2_hire_off();
 #endif
     AddSC_playerbot_v2_selftest_commandscript();
+    AddSC_playerbot_v2_worldboss_commandscript();
 
     PathGenerator::SetLiquidRouteCheck(&BotPathTouchesAvoidedLiquid);
     PathGenerator::SetClosedDoorCheck(&BotPathAvoidsClosedDoors);
