@@ -116,6 +116,9 @@ TEST_CASE("LazyKey paladin: Unsealed Wrath spends fewer Echoes on a dying target
     CHECK(Pick(in).spell == 0);
     in.target_hp_pct = 15;
     CHECK(Pick(in).spell == Id::SealOfRighteousness);
+    in.target_hp_pct = 2;
+    CHECK(Pick(in).spell == 0);                         // dead before the swing (live test 2026-12-06)
+    in.target_hp_pct = 15;
     Drop(in.known, Id::UnsealedWrath);
     CHECK(Pick(in).spell == 0);
 }

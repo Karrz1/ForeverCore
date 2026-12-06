@@ -20,6 +20,7 @@
 #include "DB2Stores.h"
 #include "DBCEnums.h"
 #include "DisableMgr.h"
+#include "GameTime.h"
 #include "Item.h"
 #include "Log.h"
 #include "Map.h"
@@ -262,6 +263,51 @@ bool IsReady(Player const* player, uint32 spellId)
     return history->IsReady(spellInfo) && !history->HasGlobalCooldown(spellInfo);
 }
 
+namespace
+{
+    struct RecentCast
+    {
+        uint32 spell = 0;     // the rank cast
+        ObjectGuid target;
+        uint32 untilMs = 0;   // GameTime::GetGameTimeMS()
+    };
+    std::mutex s_recentLock;  // map threads: players on different maps press at the same time
+    std::unordered_map<ObjectGuid, std::array<RecentCast, 4>> s_recent;
+
+    void NoteCast(Player const* player, uint32 rankId, Unit const* target, uint32 windowMs)
+    {
+        uint32 const now = GameTime::GetGameTimeMS();
+        std::lock_guard<std::mutex> lock(s_recentLock);
+        std::array<RecentCast, 4>& slots = s_recent[player->GetGUID()];
+        RecentCast* slot = &slots[0];
+        for (RecentCast& r : slots)
+        {
+            if (r.spell == rankId) { slot = &r; break; }
+            if (r.untilMs < slot->untilMs)
+                slot = &r;
+        }
+        slot->spell = rankId;
+        slot->target = target->GetGUID();
+        slot->untilMs = now + windowMs;
+    }
+}
+
+bool CastRecentlyOn(Player const* player, uint32 spellId, Unit const* target)
+{
+    if (!player || !target)
+        return false;
+    uint32 const rankId = HighestKnownRank(player, spellId);
+    uint32 const now = GameTime::GetGameTimeMS();
+    std::lock_guard<std::mutex> lock(s_recentLock);
+    auto it = s_recent.find(player->GetGUID());
+    if (it == s_recent.end())
+        return false;
+    for (RecentCast const& r : it->second)
+        if (r.spell == rankId && r.target == target->GetGUID() && int32(r.untilMs - now) > 0)
+            return true;
+    return false;
+}
+
 // Modelled on WorldSession::HandleCastSpellOpcode -> Player::ExecutePendingSpellCastRequest, with the check-then-prepare
 // of WorldSession::HandlePetActionHelper so that a refusal reaches no client error text.
 CastOutcome CastSpell(Player* player, uint32 spellId, Unit* target)
@@ -348,8 +394,13 @@ CastOutcome CastSpell(Player* player, uint32 spellId, Unit* target)
         return OutcomeOf(result);
     }
 
+    // The window: the cast time, the flight (a debuff lands when the missile does) and a global cooldown.
+    uint32 const windowMs = uint32(std::max<int32>(0, int32(spellInfo->CalcCastTime(spell)))) + 2000;
     // prepare owns the spell from here, also when it fails.
-    return OutcomeOf(spell->prepare(targets));
+    CastOutcome const outcome = OutcomeOf(spell->prepare(targets));
+    if (outcome == CastOutcome::Cast && target && target != player && target->IsAlive())
+        NoteCast(player, rankId, target, windowMs);
+    return outcome;
 }
 
 // Modelled on WorldSession::HandleAttackSwingOpcode.

@@ -100,6 +100,24 @@ TEST_CASE("LazyKey hunter: Beast Mastery stings, sends hawks, Arcane Shot in the
     CHECK(Pick(in).spell != Id::SniperShot);
 }
 
+TEST_CASE("LazyKey hunter: two hawks out or a dying target: Arcane Shot takes the shared cooldown (live test 2026-12-06)", "[LazyKey]")
+{
+    Input in = BeastMastery();
+    in.on_target.push_back(Id::SerpentSting);
+    in.hawks = 1;
+    CHECK(Pick(in).spell == Id::SummonHawk);
+    in.hawks = 2;
+    CHECK(Pick(in).spell == Id::ArcaneShot);            // a third hawk would replace the oldest with seconds left
+    in.hawks = 0;
+    in.target_hp_pct = 7;
+    CHECK(Pick(in).spell == Id::ArcaneShot);            // dying: no hawk
+    in.target_boss = true;
+    Drop(in.ready, Id::BestialWrath);
+    Drop(in.ready, Id::RapidFire);
+    in.on_target.push_back(Id::HuntersMark);
+    CHECK(Pick(in).spell == Id::SummonHawk);           // a boss at 7 % still lasts
+}
+
 TEST_CASE("LazyKey hunter: Beast Mastery opens with Auto Shot and its cooldowns on a long fight, not on dying trash", "[LazyKey]")
 {
     Input in = BeastMastery();

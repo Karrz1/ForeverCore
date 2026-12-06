@@ -41,6 +41,7 @@
 #include "Player.h"
 #include "SharedDefines.h"
 #include "Spell.h"
+#include "TemporarySummon.h"
 #include "SpellAuraDefines.h"
 #include "SpellAuras.h"
 #include "SpellHistory.h"
@@ -217,6 +218,17 @@ std::string LazyKeyPress(Player* p, std::string const& roleArg)
                 in.on_target.push_back(id);
                 in.target_auras.push_back(auraFact(aura, id));
             }
+            else if (LazyKeyModule::CastRecentlyOn(p, id, target))
+            {
+                // Just cast on it, the aura not seen yet (or a miss): as if up and fresh, so the next press moves on.
+                in.on_target.push_back(id);
+                LazyKey::AuraFact f;
+                f.id = id;
+                f.stacks = 1;
+                SpellInfo const* info = sSpellMgr->GetSpellInfo(rank, DIFFICULTY_NONE);
+                f.left_ms = info && info->GetMaxDuration() > 0 ? info->GetMaxDuration() : 30000;
+                in.target_auras.push_back(f);
+            }
             // Anyone's, any rank: another warrior's Sunder Armor, another warlock's curse.
             if (AuraApplication const* app = target->GetAuraApplicationOfRankedSpell(rank))
                 in.target_auras_any.push_back(auraFact(app->GetBase(), id));
@@ -264,6 +276,15 @@ std::string LazyKeyPress(Player* p, std::string const& roleArg)
     in.auto_shooting  = p->GetCurrentSpell(CURRENT_AUTOREPEAT_SPELL) != nullptr;
     in.wand           = HasWand(p);
     in.has_pet        = p->GetPet() && p->GetPet()->IsAlive();
+    if (p->GetClass() == CLASS_HUNTER)
+    {
+        // Summon Hawk (1293241) summons creature 264850 for 18 s; a third replaces the oldest.
+        std::list<Creature*> hawks;
+        p->GetCreatureListWithEntryInGrid(hawks, 264850, 100.0f);
+        for (Creature const* hawk : hawks)
+            if (hawk->IsAlive() && hawk->IsSummon() && hawk->ToTempSummon()->GetSummonerGUID() == p->GetGUID())
+                ++in.hawks;
+    }
     in.weapon_imbued  = MainHandImbued(p);
     in.level          = int32(p->GetLevel());
     in.hp_pct         = Pct(p->GetHealth(), p->GetMaxHealth());

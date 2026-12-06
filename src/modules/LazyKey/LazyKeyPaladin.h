@@ -121,7 +121,8 @@ inline Choice UnsealedWrathDps(Input const& in)
     if (in.target_hp_pct <= 20 && Can(in, HammerOfWrath)) return Cast(HammerOfWrath, At::Target, "execute range: Hammer of Wrath");
     if (in.target_in_melee && engaged && Can(in, HolyStrike)) return Cast(HolyStrike, At::Target, "Holy Strike on cooldown");
     if (primary == SealOfCommand && Knows(in, UnsealedWrath) && OnSelf(in, SealOfCommand) &&
-        (in.echo_stacks >= 3 || (in.echo_stacks >= 1 && in.target_hp_pct <= 20)) && Can(in, SealOfRighteousness))
+        (in.echo_stacks >= 3 || (in.echo_stacks >= 1 && in.target_hp_pct <= 20)) && (in.target_hp_pct >= 5 || in.target_boss)
+        && Can(in, SealOfRighteousness))   // not on a target dead before the swing (live test 2026-12-06: at 2 %)
         return Cast(SealOfRighteousness, At::Self, "3 Echoes of Command: Seal of Righteousness to spend them");
     if (in.target_undead_or_demon && engaged && Can(in, Exorcism)) return Cast(Exorcism, At::Target, "undead / demon: Exorcism");
     return Nothing("melee swings");

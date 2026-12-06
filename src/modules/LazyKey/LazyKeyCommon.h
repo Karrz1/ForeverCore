@@ -90,6 +90,7 @@ struct Input
     bool target_undead_or_demon = false;
     bool target_elite = false;          // elite or rare elite: a fight long enough for a debuff opener
     bool crusader_judged = false;       // the player's Judgement of the Crusader is on the target
+    int hawks = 0;                      // hunter: this player's Summon Hawk hawks alive (Forever: at most 2 at once)
     int echo_stacks = 0;                // paladin Unsealed Wrath: stored Echoes of Command on the player
     bool target_attacking = false;      // the target attacks someone (a tank's taunt check)
     bool stealthed = false;

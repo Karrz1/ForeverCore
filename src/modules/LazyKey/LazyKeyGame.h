@@ -48,6 +48,11 @@ namespace LazyKeyModule
     // Casts the highest known rank as the player, without sending the client an error text on a refusal.
     CastOutcome CastSpell(Player* player, uint32 spellId, Unit* target);
 
+    // The player's last casts on an enemy are remembered from the cast until it lands plus a global cooldown (the aura of a debuff
+    // can arrive a moment after the cast, or the cast missed): a press in that window treats the debuff as on the target, so the
+    // next press doesn't cast it a second time. A missed debuff is cast again once the window is over.
+    bool CastRecentlyOn(Player const* player, uint32 spellId, Unit const* target);
+
     void StartMeleeAttack(Player* player, Unit* target);
     void SendPetToAttack(Player* player, Unit* target);
 

@@ -200,6 +200,13 @@ std::string LazyLockPress(Player* p)
                 in.on_target |= Bit(Cast(s));
                 in.target_left_ms[s] = aura->GetDuration() < 0 ? (1 << 30) : std::max(1, aura->GetDuration());
             }
+            else if (CastRecentlyOn(p, ids[s], target))
+            {
+                // Just cast on it, the aura not seen yet (or a miss): as if up and fresh, so the next press moves on.
+                in.on_target |= Bit(Cast(s));
+                SpellInfo const* info = sSpellMgr->GetSpellInfo(rank, DIFFICULTY_NONE);
+                in.target_left_ms[s] = info && info->GetMaxDuration() > 0 ? info->GetMaxDuration() : 30000;
+            }
             // Anyone's, any rank: another warlock's curse.
             if (target->GetAuraApplicationOfRankedSpell(rank))
                 in.on_target_any |= Bit(Cast(s));

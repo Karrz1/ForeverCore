@@ -119,6 +119,12 @@ inline Choice HunterUpkeep(Input const& in, HunterBuild build)
 // Support: main: the PvE build players actually play; tested and tuned first, a failure blocks a ship (its PvP 31/16/4 rides along: fringe).
 // Beast Mastery (31/20/0, 31/16/4; marker Bestial Wrath). Guide: Mark > Serpent Sting > Summon Hawk (Arcane Shot instead every
 // third time) > Aimed Shot; Bestial Wrath and Rapid Fire whenever up; Intimidation a tiny gain; Multi-Shot for packs.
+// Summon Hawk while fewer than two hawks are out and the target will live to be dive-bombed more than once.
+inline bool HawkWanted(Input const& in)
+{
+    return in.hawks < 2 && (in.target_hp_pct >= 10 || in.target_boss || in.target_player);
+}
+
 inline Choice HunterBeastMastery(Input const& in)
 {
     using namespace Id;
@@ -139,8 +145,10 @@ inline Choice HunterBeastMastery(Input const& in)
         return Can(in, SummonHawk) ? Cast(SummonHawk, At::Target, "dead zone: Summon Hawk") : Nothing("dead zone: too close to shoot");
     if (in.enemies_near_target >= 2 && Can(in, MultiShot)) return Cast(MultiShot, At::Target, "pack: Multi-Shot");
     if (!OnTarget(in, SerpentSting) && in.target_hp_pct >= 30 && in.mana_pct >= 15 && Can(in, SerpentSting)) return Cast(SerpentSting, At::Target, "Serpent Sting");
-    if (in.mana_pct >= 20 && Can(in, SummonHawk)) return Cast(SummonHawk, At::Target, "Summon Hawk");
-    if (in.mana_pct >= 20 && Can(in, ArcaneShot)) return Cast(ArcaneShot, At::Target, "Arcane Shot");      // shares Summon Hawk's cooldown
+    // Two hawks out (each lasts 18 s, a third replaces the oldest) or a dying target: Arcane Shot takes the shared cooldown, which
+    // is the guide's "Arcane Shot instead every third time".
+    if (in.mana_pct >= 20 && HawkWanted(in) && Can(in, SummonHawk)) return Cast(SummonHawk, At::Target, "Summon Hawk");
+    if (in.mana_pct >= 20 && Can(in, ArcaneShot)) return Cast(ArcaneShot, At::Target, in.hawks >= 2 ? "two hawks out: Arcane Shot" : "Arcane Shot");      // shares Summon Hawk's cooldown
     if (!in.moving && in.mana_pct >= 30 && Can(in, AimedShot)) return Cast(AimedShot, At::Target, "Aimed Shot");
     if (in.in_combat && in.has_pet && Can(in, Intimidation)) return Cast(Intimidation, At::Target, "Intimidation (a small gain)");
     return Nothing("Auto Shot does the rest");
@@ -198,7 +206,7 @@ inline Choice HunterSurvivalMelee(Input const& in)
         return Can(in, SummonHawk) ? Cast(SummonHawk, At::Target, "closing in: Summon Hawk") : Nothing("closing in to melee");
     // Out of melee (a pull, or the run-out under Strider Kick's buff): Serpent Sting when it is missing.
     if (!OnTarget(in, SerpentSting) && in.target_hp_pct >= 30 && in.mana_pct >= 15 && Can(in, SerpentSting)) return Cast(SerpentSting, At::Target, "at range: Serpent Sting");
-    if (Can(in, SummonHawk)) return Cast(SummonHawk, At::Target, "at range: Summon Hawk");
+    if (HawkWanted(in) && Can(in, SummonHawk)) return Cast(SummonHawk, At::Target, "at range: Summon Hawk");
     return Nothing("close in to melee");
 }
 

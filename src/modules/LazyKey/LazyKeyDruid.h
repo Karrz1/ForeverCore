@@ -90,7 +90,8 @@ inline DruidBuild DruidBuildOf(Input const& in)
 // A target that lives long enough for a bleed or a dot to tick out (the guides' "alive for 6 seconds or longer").
 inline bool DruidTargetLasts(Input const& in)
 {
-    return in.target_hp_pct >= 30 || ((in.target_boss || in.target_player || in.target_elite) && in.target_hp_pct > 5);
+    // An elite at 25 % dies before a new bleed pays off in a group (live test 2026-12-06: Rake at 25 %); a boss or player lasts.
+    return in.target_hp_pct >= 30 || ((in.target_boss || in.target_player) && in.target_hp_pct > 5);
 }
 // The player's bleed is missing from the target or has under a second left (one with no timing fact counts as up).
 inline bool BleedDue(Input const& in, uint32_t id)

@@ -131,6 +131,9 @@ TEST_CASE("LazyKey druid: cat Ferocious Bite only on a dying target or a short f
     in.target_hp_pct = 25;
     in.combo = 5;
     CHECK(Pick(in).spell == FerociousBite);            // 5 points on a short fight: no Rip
+    in.combo = 2;
+    in.target_elite = true;
+    CHECK(Pick(in).spell != Rake);                     // an elite at 25 %: no new Rake (live test 2026-12-06)
     in = Feral();
     in.target_boss = true;
     in.target_hp_pct = 25;
