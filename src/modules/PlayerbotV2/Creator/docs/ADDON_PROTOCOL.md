@@ -1,0 +1,23 @@
+# ForeverBot Creator - Add-on protocol (PBC)
+
+Frames use the existing PBC framing `1|seqHex|idx|tot|MTYPE|payload`; fields are `|`-separated and escaped
+(`|` -> `\p`, `\` -> `\\`). All messages are answered only when `Playerbot.Creator.Enable` and
+`Playerbot.Creator.Addon.Enable` are both 1; otherwise the response carries `FEATURE_DISABLED`.
+
+| Request | Response |
+|---|---|
+| `CREATOR_CAPS_REQ` | `CREATOR_CAPS_RESP\|on\|backend\|capsHex\|create,surname,rename,customize,randomize\|owned\|maxOwned\|costs(5, copper)\|createCooldownLeft\|surnamesEnabled` |
+| `CREATOR_OPTIONS_REQ[\|race\|gender\|class]` | `CREATOR_OPTIONS_RESP\|race:cls.cls;...\|cls:t.h.d;...\|optionName:choices;...\|displayId` (appearance and the ChrModel display id for the 3D preview only for a creatable pair) |
+| `CREATOR_NAMECHECK_REQ\|name` | `CREATOR_NAMECHECK_RESP\|code\|message` |
+| `CREATOR_CREATE_REQ\|reqId\|name\|surname\|race\|class\|role(0 tank,1 healer,2 dps)\|gender(0/1)\|spec\|look` | `CREATOR_CREATE_RESP\|reqId\|code\|state\|guidLow\|cost\|message` |
+| `CREATOR_RENAME_REQ\|reqId\|companion\|newName` | `CREATOR_RENAME_RESP\|reqId\|code\|state\|message` |
+| `CREATOR_SURNAME_REQ\|reqId\|companion\|surname ('' clears)` | `CREATOR_SURNAME_RESP\|reqId\|code\|state\|message` |
+| `CREATOR_LOOK_REQ\|reqId\|companion\|random or n,n,...` | `CREATOR_LOOK_RESP\|reqId\|code\|state\|message` |
+
+`code` is one of the error codes in `CreatorRules.h` (`OK`, `INVALID_NAME`, `NAME_UNAVAILABLE`, `COOLDOWN_ACTIVE`,
+`DUPLICATE_REQUEST`, ...). `state`: `rejected`, `persisting`, `ready`, `offline`, `failed`. The final outcome of a
+`persisting` creation arrives as a system chat message.
+
+The window for these messages is the ForeverBot Creator in the **ForeverBots Panel** (by Tempritscher, not part of this
+repository: `ForeverBotsPanel_Creator.lua`). It sends through the panel's own PBC line and opens from the **New Bot** button of
+the panel's bot window; the 3D preview shows the `displayId` model, and after a creation the real bot once it is in the group.
