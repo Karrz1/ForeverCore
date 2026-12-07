@@ -8,6 +8,9 @@
 
 #include "AccountMgr.h"
 #include "AsyncCallbackProcessor.h"
+#include "GameTime.h"
+#include "HotfixPackets.h"
+#include "PrivateDbRecords.h"
 #include "CharacterCache.h"
 #include "CharacterPackets.h"
 #include "DatabaseEnv.h"
@@ -34,12 +37,16 @@
 
 #include <fmt/format.h>
 #include <algorithm>
+#include <atomic>
 #include <map>
 #include <memory>
 #include <mutex>
 #include <set>
 #include <tuple>
 #include <unordered_map>
+
+// Loaded by DB2Stores but not declared in its header.
+extern DB2Storage<ChrCustomizationElementEntry> sChrCustomizationElementStore;
 
 namespace Playerbot::V2 {
 
@@ -297,16 +304,65 @@ std::string CustomizationOptionName(ChrCustomizationOptionEntry const* opt, Loca
 }
 
 // "1 Skin Color 1-10, 2 Face 1-12, ...": what each position of the value list sets and the numbers it takes.
-std::string DescribeCustomizations(AllowedCustomizationList const& list, LocaleConstant locale)
+// A choice that changes the model: one of its ChrCustomizationElement rows brings a geoset, a model, a material, bones,
+// a conditional model, a display or an item geometry change.
+bool ChoiceChangesModel(uint32 choiceId)
 {
-    if (list.empty())
-        return "this race and sex have no appearance options";
-    std::string out;
+    static std::set<uint32> const changing = []
+    {
+        std::set<uint32> out;
+        for (ChrCustomizationElementEntry const* e : sChrCustomizationElementStore)
+            if (e->ChrCustomizationGeosetID || e->ChrCustomizationSkinnedModelID || e->ChrCustomizationMaterialID
+                || e->ChrCustomizationBoneSetID || e->ChrCustomizationCondModelID || e->ChrCustomizationDisplayInfoID
+                || e->ChrCustItemGeoModifyID || e->ChrCustGeoComponentLinkID)
+                out.insert(uint32(e->ChrCustomizationChoiceID));
+        return out;
+    }();
+    return changing.contains(choiceId);
+}
+
+// The options the Creator shows, as indexes into the ordered list: those where at least two choices change the model.
+// The others (an option a shared body carries for another race, such as ears or horns, or one whose choices all look the
+// same) are left out of the window, the numbering and the preview; a creation rolls them as before, so no option of the
+// body goes without a value.
+std::vector<size_t> CreatorShownOptions(AllowedCustomizationList const& list, uint8 race, uint8 gender)
+{
+    std::vector<size_t> shown;
+    std::string hidden;
     for (size_t i = 0; i < list.size(); ++i)
     {
-        if (i)
+        size_t const changing = std::ranges::count_if(list[i].second, [](ChrCustomizationChoiceEntry const* c) { return ChoiceChangesModel(c->ID); });
+        if (changing >= 2)
+            shown.push_back(i);
+        else
+            hidden += fmt::format("{}{} ({})", hidden.empty() ? "" : ", ", list[i].first->ID, CustomizationOptionName(list[i].first, LOCALE_enUS));
+    }
+    static std::mutex lock;
+    static std::set<std::pair<uint8, uint8>> logged;
+    if (std::lock_guard guard(lock); !hidden.empty() && logged.insert({ race, gender }).second)
+        TC_LOG_INFO("playerbot.v2", "ForeverBot Creator: race {} sex {} hides options that change nothing: {}", race, gender, hidden);
+    return shown;
+}
+
+// The values as the Creator numbers them (shown options only) spread over the whole list; a hidden option gets 0 (random).
+std::vector<uint32> ExpandToAllOptions(AllowedCustomizationList const& list, std::vector<size_t> const& shown, std::vector<uint32> const& wanted)
+{
+    std::vector<uint32> all(list.size(), 0);
+    for (size_t k = 0; k < wanted.size() && k < shown.size(); ++k)
+        all[shown[k]] = wanted[k];
+    return all;
+}
+
+std::string DescribeCustomizations(AllowedCustomizationList const& list, std::vector<size_t> const& shown, LocaleConstant locale)
+{
+    if (shown.empty())
+        return "this race and sex have no appearance options";
+    std::string out;
+    for (size_t k = 0; k < shown.size(); ++k)
+    {
+        if (k)
             out += ", ";
-        out += fmt::format("{} {} 1-{}", i + 1, CustomizationOptionName(list[i].first, locale), list[i].second.size());
+        out += fmt::format("{} {} 1-{}", k + 1, CustomizationOptionName(list[shown[k]].first, locale), list[shown[k]].second.size());
     }
     return out;
 }
@@ -317,6 +373,16 @@ bool PickCustomizations(uint8 race, uint8 gender, uint8 cls, std::vector<uint32>
     std::vector<std::pair<uint32, uint32>>& out, std::string& error)
 {
     AllowedCustomizationList const list = CreatorOrderedCustomizations(race, gender, cls);
+    std::vector<size_t> const shown = CreatorShownOptions(list, race, gender);
+    if (wanted.size() > shown.size())
+    {
+        error = fmt::format("{} appearance values given, this race and sex have {} options: {}",
+            wanted.size(), shown.size(), DescribeCustomizations(list, shown, locale));
+        return false;
+    }
+    std::vector<uint32> const all = ExpandToAllOptions(list, shown, wanted);
+    // the number the player gave for list index i (as the Creator counts: shown options only)
+    auto const shownNumber = [&shown](size_t i) { return size_t(std::ranges::find(shown, i) - shown.begin()) + 1; };
 
     std::vector<CustomizationRollOption> rollOptions;
     for (auto const& [opt, choices] : list)
@@ -338,24 +404,24 @@ bool PickCustomizations(uint8 race, uint8 gender, uint8 cls, std::vector<uint32>
     }
 
     static thread_local std::mt19937 pick_rng{std::random_device{}()};
-    CustomizationPickResult picked = PickCustomizationChoices(rollOptions, wanted, pick_rng);
+    CustomizationPickResult picked = PickCustomizationChoices(rollOptions, all, pick_rng);
     switch (picked.error)
     {
         case CustomizationPickError::None:
             break;
         case CustomizationPickError::TooManyValues:
             error = fmt::format("{} appearance values given, this race and sex have {} options: {}",
-                wanted.size(), list.size(), DescribeCustomizations(list, locale));
+                wanted.size(), shown.size(), DescribeCustomizations(list, shown, locale));
             return false;
         case CustomizationPickError::ValueOutOfRange:
             error = fmt::format("appearance value {} ({}) is {}, allowed 1-{} (0 = random). Options: {}",
-                picked.option + 1, CustomizationOptionName(list[picked.option].first, locale), wanted[picked.option],
-                list[picked.option].second.size(), DescribeCustomizations(list, locale));
+                shownNumber(picked.option), CustomizationOptionName(list[picked.option].first, locale), all[picked.option],
+                list[picked.option].second.size(), DescribeCustomizations(list, shown, locale));
             return false;
         case CustomizationPickError::DependencyUnmet:
             error = fmt::format("appearance value {} ({}) = {} does not go with the other chosen values "
                 "(it exists only together with other choices of another option)",
-                picked.option + 1, CustomizationOptionName(list[picked.option].first, locale), wanted[picked.option]);
+                shownNumber(picked.option), CustomizationOptionName(list[picked.option].first, locale), all[picked.option]);
             return false;
     }
     out = std::move(picked.choices);
@@ -374,7 +440,7 @@ struct NpcDisplayOptionRow
     uint32 ID;
     int32 ChrCustomizationOptionID;
     int32 ChrCustomizationChoiceID;
-    int32 CreatureDisplayInfoExtraID;
+    uint32 CreatureDisplayInfoExtraID;                  // parent index: always unsigned
 };
 
 struct NpcDisplayOptionLoadInfo
@@ -384,13 +450,15 @@ struct NpcDisplayOptionLoadInfo
         { .IsSigned = false, .Type = FT_INT, .Name = "ID" },
         { .IsSigned = true, .Type = FT_INT, .Name = "ChrCustomizationOptionID" },
         { .IsSigned = true, .Type = FT_INT, .Name = "ChrCustomizationChoiceID" },
-        { .IsSigned = true, .Type = FT_INT, .Name = "CreatureDisplayInfoExtraID" },
+        { .IsSigned = false, .Type = FT_INT, .Name = "CreatureDisplayInfoExtraID" },
     };
     // Read from the file only (DB2StorageBase::Load), never from the hotfix database: no statement.
     static constexpr DB2LoadInfo Instance{ Fields, 4, &CreatureDisplayInfoOptionMeta::Instance, MAX_HOTFIXDATABASE_STATEMENTS };
 };
 
 using BakedChoices = std::unordered_map<uint32 /*extra id*/, std::vector<std::pair<uint32, uint32>>>;
+
+uint32 NpcOptionTableHash = 0;                          // CreatureDisplayInfoOption's table hash, once the file is read
 
 BakedChoices const& NpcBakedChoices()
 {
@@ -409,9 +477,10 @@ BakedChoices const& NpcBakedChoices()
             TC_LOG_WARN("playerbot.v2", "ForeverBot Creator: CreatureDisplayInfoOption.db2 not read ({}); the preview cannot match looks.", e.what());
             return;
         }
+        NpcOptionTableHash = store.GetTableHash();
         for (NpcDisplayOptionRow const* row : store)
-            if (row->CreatureDisplayInfoExtraID > 0 && row->ChrCustomizationOptionID > 0 && row->ChrCustomizationChoiceID > 0)
-                byExtra[uint32(row->CreatureDisplayInfoExtraID)].emplace_back(uint32(row->ChrCustomizationOptionID), uint32(row->ChrCustomizationChoiceID));
+            if (row->CreatureDisplayInfoExtraID && row->ChrCustomizationOptionID > 0 && row->ChrCustomizationChoiceID > 0)
+                byExtra[row->CreatureDisplayInfoExtraID].emplace_back(uint32(row->ChrCustomizationOptionID), uint32(row->ChrCustomizationChoiceID));
         TC_LOG_INFO("playerbot.v2", "ForeverBot Creator: {} NPC displays with baked looks read for the preview.", byExtra.size());
     });
     return byExtra;
@@ -507,16 +576,113 @@ PreviewSet const& PreviewCandidates(uint8 race, uint8 gender, uint8 cls)
     return set;
 }
 
+// One record as a hotfix row, the way DB2StorageBase::WriteRecord sends a stored one (records are packed, see
+// DB2Structure.h): the ID only when it is a field of the data, then every field in the table's order.
+void WriteHotfixRow(DB2Meta const* meta, void const* record, ByteBuffer& out)
+{
+    char const* p = static_cast<char const*>(record);
+    if (!meta->HasIndexFieldInData())
+        p += 4;
+    for (uint32 i = 0; i < meta->FieldCount; ++i)
+        for (uint8 a = 0; a < meta->Fields[i].ArraySize; ++a)
+            switch (meta->Fields[i].Type)
+            {
+                case FT_INT:   out << *reinterpret_cast<uint32 const*>(p); p += 4; break;
+                case FT_FLOAT: out << *reinterpret_cast<float const*>(p);  p += 4; break;
+                case FT_BYTE:  out << *reinterpret_cast<uint8 const*>(p);  p += 1; break;
+                case FT_SHORT: out << *reinterpret_cast<uint16 const*>(p); p += 2; break;
+                case FT_LONG:  out << *reinterpret_cast<uint64 const*>(p); p += 8; break;
+                default: ASSERT(false, "WriteHotfixRow: a table with text"); break;
+            }
+}
+
+// One row into a hotfix push for this client. SMSG_HOTFIX_CONNECT is what the client applies to its tables at once (as at
+// login); a plain SMSG_DB_REPLY it only files in its cache, to be read at the next login. The row is also kept for
+// CMSG_DB_QUERY_BULK (PrivateDbRecords).
+void AddHotfixRow(WorldSession* sess, WorldPackets::Hotfix::HotfixConnect& push, int32 pushId, uint32 tableHash, uint32 recordId,
+                  DB2Meta const* meta, void const* record)
+{
+    std::size_t const pos = push.HotfixContent.size();
+    WriteHotfixRow(meta, record, push.HotfixContent);
+    WorldPackets::Hotfix::HotfixConnect::HotfixData& data = push.Hotfixes.emplace_back();
+    data.Record.ID.PushID = pushId;
+    data.Record.ID.UniqueID = uint32(push.Hotfixes.size());
+    data.Record.TableHash = tableHash;
+    data.Record.RecordID = int32(recordId);
+    data.Record.HotfixStatus = DB2Manager::HotfixRecord::Status::Valid;
+    data.Size = uint32(push.HotfixContent.size() - pos);
+    PrivateDbRecords::Set(sess->GetAccountId(), tableHash, recordId,
+        std::vector<uint8>(push.HotfixContent.data() + pos, push.HotfixContent.data() + push.HotfixContent.size()));
+}
+
 } // anonymous
+
+// The exact look as a display of its own, made for this one client: a CreatureDisplayInfoExtra row of the race, sex and
+// class without baked textures, its CreatureDisplayInfoOption rows (one chosen value per option; 0 = random shows the
+// first), and a CreatureDisplayInfo row of the race and sex's character model that points at it. The rows go to the
+// client as one hotfix push (SMSG_HOTFIX_CONNECT) before the answer; every request takes new ids from a range no client file
+// uses, so the client never shows a cached older look.
+uint32 BotCharacterFactory::ExactPreviewDisplay(WorldSession* sess, uint8 race, uint8 gender, uint8 cls, std::vector<uint32> const& wanted)
+{
+    if (!sess)
+        return 0;
+    NpcBakedChoices();                                  // reads CreatureDisplayInfoOption (for its table hash)
+    ChrModelEntry const* chr = sDB2Manager.GetChrModel(race, gender);
+    CreatureDisplayInfoEntry const* base = chr ? sCreatureDisplayInfoStore.LookupEntry(chr->DisplayID) : nullptr;
+    if (!base || !NpcOptionTableHash)
+        return 0;
+
+    PrivateDbRecords::Clear(sess->GetAccountId());     // only the newest look is kept for the client to ask about
+    // Ids from 1 900 000 000 up, past every client file; the count starts from the clock, so a restarted server does not
+    // hand out ids the client still has cached from before (a cached row is not replaced by a reply it did not ask for).
+    // Every id stays below 2^31: the client reads them signed (a preview with larger row ids showed nothing).
+    static std::atomic<uint32> next{ uint32(time(nullptr)) % 30000u * 100u };
+    uint32 const slot = next.fetch_add(1) % 3000000u;
+    uint32 const displayId = 1900000000u + slot;            // CreatureDisplayInfo
+    uint32 const extraId = 1900000000u + slot;              // CreatureDisplayInfoExtra
+    auto const rowId = [slot](uint32 n) { return 1900000000u + slot * 64u + n; };   // up to 64 rows per look, < 2 092 000 000
+
+    WorldPackets::Hotfix::HotfixConnect push;
+    int32 const pushId = int32(displayId);
+    CreatureDisplayInfoExtraEntry extra{};
+    extra.ID = extraId;
+    extra.DisplayRaceID = int8(race);
+    extra.DisplaySexID = int8(gender);
+    extra.DisplayClassID = int8(cls);
+    AddHotfixRow(sess, push, pushId, sCreatureDisplayInfoExtraStore.GetTableHash(), extraId, &CreatureDisplayInfoExtraMeta::Instance, &extra);
+
+    AllowedCustomizationList const list = CreatorOrderedCustomizations(race, gender, cls);
+    std::vector<uint32> const all = ExpandToAllOptions(list, CreatorShownOptions(list, race, gender), wanted);
+    uint32 n = 0;
+    for (size_t i = 0; i < list.size() && n < 64; ++i)
+    {
+        auto const& choices = list[i].second;
+        if (choices.empty())
+            continue;
+        uint32 const pick = (all[i] >= 1 && all[i] <= choices.size()) ? all[i] - 1 : 0;
+        NpcDisplayOptionRow row{ rowId(n), int32(list[i].first->ID), int32(choices[pick]->ID), extraId };
+        AddHotfixRow(sess, push, pushId, NpcOptionTableHash, row.ID, &CreatureDisplayInfoOptionMeta::Instance, &row);
+        ++n;
+    }
+
+    CreatureDisplayInfoEntry display = *base;
+    display.ID = displayId;
+    display.ExtendedDisplayInfoID = int32(extraId);
+    AddHotfixRow(sess, push, pushId, sCreatureDisplayInfoStore.GetTableHash(), displayId, &CreatureDisplayInfoMeta::Instance, &display);
+    sess->SendPacket(push.Write());
+    TC_LOG_DEBUG("playerbot.v2", "ForeverBot Creator: exact preview display {} ({} options) sent to {}.", displayId, n, sess->GetPlayerInfo());
+    return displayId;
+}
 
 uint32 BotCharacterFactory::PreviewDisplay(uint8 race, uint8 gender, uint8 cls, std::vector<uint32> const& wanted)
 {
     // The chosen values as (option id, choice id), numbered as in CreateOptions::customization (0 = random, not asked).
     std::vector<std::pair<uint32, uint32>> asked;
     AllowedCustomizationList const list = CreatorOrderedCustomizations(race, gender, cls);
-    for (size_t i = 0; i < wanted.size() && i < list.size(); ++i)
-        if (wanted[i] >= 1 && wanted[i] <= list[i].second.size())
-            asked.emplace_back(list[i].first->ID, list[i].second[wanted[i] - 1]->ID);
+    std::vector<uint32> const all = ExpandToAllOptions(list, CreatorShownOptions(list, race, gender), wanted);
+    for (size_t i = 0; i < list.size(); ++i)
+        if (all[i] >= 1 && all[i] <= list[i].second.size())
+            asked.emplace_back(list[i].first->ID, list[i].second[all[i] - 1]->ID);
 
     PreviewSet const& set = PreviewCandidates(race, gender, cls);
     // The display that shows most of the chosen values; among those one of the chosen class, then the lowest id (so one
@@ -541,8 +707,9 @@ uint32 BotCharacterFactory::PreviewDisplay(uint8 race, uint8 gender, uint8 cls, 
 std::vector<BotCharacterFactory::AppearanceOption> BotCharacterFactory::AppearanceOptions(uint8 race, uint8 gender, uint8 cls, LocaleConstant locale)
 {
     std::vector<AppearanceOption> out;
-    for (auto const& [opt, choices] : CreatorOrderedCustomizations(race, gender, cls))
-        out.push_back({ opt->ID, CustomizationOptionName(opt, locale), uint32(choices.size()) });
+    AllowedCustomizationList const list = CreatorOrderedCustomizations(race, gender, cls);
+    for (size_t i : CreatorShownOptions(list, race, gender))
+        out.push_back({ list[i].first->ID, CustomizationOptionName(list[i].first, locale), uint32(list[i].second.size()) });
     return out;
 }
 
@@ -555,8 +722,10 @@ bool BotCharacterFactory::PickAppearance(uint8 race, uint8 gender, uint8 cls, st
 std::vector<uint32> BotCharacterFactory::AppearanceNumbers(uint8 race, uint8 gender, uint8 cls, std::vector<std::pair<uint32, uint32>> const& current)
 {
     std::vector<uint32> out;
-    for (auto const& [opt, choices] : CreatorOrderedCustomizations(race, gender, cls))
+    AllowedCustomizationList const list = CreatorOrderedCustomizations(race, gender, cls);
+    for (size_t i : CreatorShownOptions(list, race, gender))
     {
+        auto const& [opt, choices] = list[i];
         uint32 number = 0;
         auto const stored = std::ranges::find_if(current, [&](auto const& c) { return c.first == opt->ID; });
         if (stored != current.end())

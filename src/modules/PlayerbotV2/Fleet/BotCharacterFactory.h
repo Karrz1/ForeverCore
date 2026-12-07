@@ -100,6 +100,8 @@ public:
     // eyes the player picked, as far as such an NPC exists). Never one baked with a choice this race cannot take. Falls back
     // to the bare ChrModel display; 0 when the race and sex have no model.
     static uint32 PreviewDisplay(uint8 race, uint8 gender, uint8 cls, std::vector<uint32> const& wanted);
+    // The exact look as a display made for this one client (hotfix rows sent to sess first); 0 when it cannot be made.
+    static uint32 ExactPreviewDisplay(WorldSession* sess, uint8 race, uint8 gender, uint8 cls, std::vector<uint32> const& wanted);
 
     // A full appearance for (race, gender, class): the `wanted` values as in CreateOptions::customization, the rest
     // rolled around them so every dependency between choices holds. False with `error` set when a value does not fit.

@@ -1637,7 +1637,7 @@ void HandleBotTrade(WorldSession* session, uint32 seq, bool commit, std::vector<
 //        joined by ','>|<owned>|<max owned, 0 = none>|<costs: create,rename,surname,customize,randomize>|<create cooldown s>|<surnames 0/1>
 //   CREATOR_OPTIONS_REQ[|<race>|<gender>|<class>]
 //     -> CREATOR_OPTIONS_RESP|<race:class.class...;...>|<class:t.h.d roles;...>|<appearance: name:choices;...>|<display id>
-//   CREATOR_PREVIEW_REQ|<race>|<gender>|<class>|<look n,n,...>  -> CREATOR_PREVIEW_RESP|<display id>
+//   CREATOR_PREVIEW_REQ|<race>|<gender>|<class>|<look n,n,...>  -> CREATOR_PREVIEW_RESP|<display id>|<exact display id>
 //        (appearance and the character model's display id only with race/gender/class)
 //   CREATOR_NAMECHECK_REQ|<name>
 //     -> CREATOR_NAMECHECK_RESP|<code>|<message>
@@ -1699,15 +1699,20 @@ void HandleCreatorOptions(uint32 seq, WorldSession* sess, std::vector<std::strin
     Player* me = sess->GetPlayer();
     std::string races, roles;
     std::set<uint8> classes;
-    for (uint8 race : svc.CreatableRaces(me))
+    // Every race, so the window can show the other faction's too: those end in "!" (not creatable for this character;
+    // the add-on grays them out, the service refuses them anyway). Older add-ons read only the digits and ignore the mark.
+    auto const mine = svc.CreatableRaces(me);
+    for (uint8 race : svc.CreatableRaces(nullptr))
     {
+        bool const own = std::ranges::find(mine, race) != mine.end();
         std::string list;
         for (uint8 cls : svc.CreatableClasses(race))
         {
             list += Trinity::StringFormat("{}{}", list.empty() ? "" : ".", cls);
-            classes.insert(cls);
+            if (own)
+                classes.insert(cls);
         }
-        races += Trinity::StringFormat("{}{}:{}", races.empty() ? "" : ";", race, list);
+        races += Trinity::StringFormat("{}{}:{}{}", races.empty() ? "" : ";", race, list, own ? "" : "!");
     }
     for (uint8 cls : classes)
     {
@@ -1742,7 +1747,9 @@ void HandleCreatorOptions(uint32 seq, WorldSession* sess, std::vector<std::strin
     SendFields(sess, seq, "CREATOR_OPTIONS_RESP", { races, roles, Escape(looks), display });
 }
 
-// CREATOR_PREVIEW_REQ|<race>|<gender>|<class>|<look n,n,... (0 = random)> -> CREATOR_PREVIEW_RESP|<display id>
+// CREATOR_PREVIEW_REQ|<race>|<gender>|<class>|<look n,n,... (0 = random)> -> CREATOR_PREVIEW_RESP|<display id>|<exact id>
+// The first id is the closest textured NPC display; the second the exact look made for this client (hotfix rows sent just
+// before, see BotCharacterFactory::ExactPreviewDisplay). Empty when there is none.
 // The 3D preview after a look change: the textured model of this body that shows most of the chosen values
 // (BotCharacterFactory::PreviewDisplay). Like CREATOR_OPTIONS, only a pair the realm lets this player create is answered.
 void HandleCreatorPreview(uint32 seq, WorldSession* sess, std::vector<std::string> const& fields)
@@ -1750,7 +1757,7 @@ void HandleCreatorPreview(uint32 seq, WorldSession* sess, std::vector<std::strin
     namespace C = V2::Creator;
     if (!CreatorAddonOn(sess, seq, "CREATOR_PREVIEW_RESP", false, {}))
         return;
-    std::string display;
+    std::string display, exact;     // closest NPC display; the exact look made for this client
     if (fields.size() >= 3)
     {
         uint8 const race = uint8(std::strtoul(fields[0].c_str(), nullptr, 10));
@@ -1775,9 +1782,11 @@ void HandleCreatorPreview(uint32 seq, WorldSession* sess, std::vector<std::strin
             }
             if (uint32 const id = V2::BotCharacterFactory::PreviewDisplay(race, gender, cls, wanted))
                 display = std::to_string(id);
+            if (uint32 const id = V2::BotCharacterFactory::ExactPreviewDisplay(sess, race, gender, cls, wanted))
+                exact = std::to_string(id);
         }
     }
-    SendFields(sess, seq, "CREATOR_PREVIEW_RESP", { display });
+    SendFields(sess, seq, "CREATOR_PREVIEW_RESP", { display, exact });
 }
 
 void HandleCreatorNameCheck(uint32 seq, WorldSession* sess, std::vector<std::string> const& fields)
