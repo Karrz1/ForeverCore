@@ -12,6 +12,9 @@
 #include "CharacterPackets.h"
 #include "DatabaseEnv.h"
 #include "DBCEnums.h"
+#include "DB2DatabaseLoader.h"
+#include "DB2Metadata.h"
+#include "DB2Store.h"
 #include "DB2Stores.h"
 #include "DB2Structure.h"
 #include "RaceMask.h"
@@ -26,6 +29,7 @@
 #include "SharedDefines.h"
 #include "StringFormat.h"
 #include "Util.h"
+#include "World.h"
 #include "WorldSession.h"
 
 #include <fmt/format.h>
@@ -35,6 +39,7 @@
 #include <mutex>
 #include <set>
 #include <tuple>
+#include <unordered_map>
 
 namespace Playerbot::V2 {
 
@@ -360,7 +365,178 @@ bool PickCustomizations(uint8 race, uint8 gender, uint8 cls, std::vector<uint32>
 // The onCommitted callbacks of creations still waiting for their transaction (world thread only).
 AsyncCallbackProcessor<TransactionCallback> g_commitCallbacks;
 
+// ---- creator preview: NPC displays of a race and sex, with the customization choices baked into them ----------------------
+// CreatureDisplayInfoOption.db2 lists, per CreatureDisplayInfoExtra, the (option, choice) pairs an NPC display was baked with.
+// The core does not load it (nothing else needs it), so the preview reads the file once on first use; without it the preview
+// still works, it only cannot match looks.
+struct NpcDisplayOptionRow
+{
+    uint32 ID;
+    int32 ChrCustomizationOptionID;
+    int32 ChrCustomizationChoiceID;
+    int32 CreatureDisplayInfoExtraID;
+};
+
+struct NpcDisplayOptionLoadInfo
+{
+    static constexpr DB2FieldMeta Fields[4] =
+    {
+        { .IsSigned = false, .Type = FT_INT, .Name = "ID" },
+        { .IsSigned = true, .Type = FT_INT, .Name = "ChrCustomizationOptionID" },
+        { .IsSigned = true, .Type = FT_INT, .Name = "ChrCustomizationChoiceID" },
+        { .IsSigned = true, .Type = FT_INT, .Name = "CreatureDisplayInfoExtraID" },
+    };
+    // Read from the file only (DB2StorageBase::Load), never from the hotfix database: no statement.
+    static constexpr DB2LoadInfo Instance{ Fields, 4, &CreatureDisplayInfoOptionMeta::Instance, MAX_HOTFIXDATABASE_STATEMENTS };
+};
+
+using BakedChoices = std::unordered_map<uint32 /*extra id*/, std::vector<std::pair<uint32, uint32>>>;
+
+BakedChoices const& NpcBakedChoices()
+{
+    static BakedChoices byExtra;
+    static std::once_flag once;
+    std::call_once(once, []
+    {
+        static DB2Storage<NpcDisplayOptionRow> store("CreatureDisplayInfoOption.db2", &NpcDisplayOptionLoadInfo::Instance);
+        std::string const path = sWorld->GetDataPath() + "dbc/" + localeNames[sWorld->GetDefaultDbcLocale()] + '/';
+        try
+        {
+            store.Load(path, sWorld->GetDefaultDbcLocale());
+        }
+        catch (std::exception const& e)
+        {
+            TC_LOG_WARN("playerbot.v2", "ForeverBot Creator: CreatureDisplayInfoOption.db2 not read ({}); the preview cannot match looks.", e.what());
+            return;
+        }
+        for (NpcDisplayOptionRow const* row : store)
+            if (row->CreatureDisplayInfoExtraID > 0 && row->ChrCustomizationOptionID > 0 && row->ChrCustomizationChoiceID > 0)
+                byExtra[uint32(row->CreatureDisplayInfoExtraID)].emplace_back(uint32(row->ChrCustomizationOptionID), uint32(row->ChrCustomizationChoiceID));
+        TC_LOG_INFO("playerbot.v2", "ForeverBot Creator: {} NPC displays with baked looks read for the preview.", byExtra.size());
+    });
+    return byExtra;
+}
+
+struct PreviewCandidate
+{
+    uint32 display = 0;
+    bool sameClass = false;
+    std::vector<std::pair<uint32, uint32>> choices;    // (option id, choice id), only options a character of this race has
+};
+
+struct PreviewSet
+{
+    uint32 bareModel = 0;                               // ChrModel.DisplayID: untextured, the last resort
+    std::vector<PreviewCandidate> candidates;           // by display id
+};
+
+// The textured NPC displays of exactly this body (same model as the race and sex's ChrModel, same race and sex in their
+// CreatureDisplayInfoExtra). A display baked with a choice this race and sex cannot take is left out: the other faction's
+// variant of a shared race (Skyborne 95 Alliance / 96 Horde share the body) shows its own eyes and markings.
+PreviewSet const& PreviewCandidates(uint8 race, uint8 gender, uint8 cls)
+{
+    static std::mutex lock;
+    static std::map<std::tuple<uint8, uint8, uint8>, PreviewSet> cache;
+    std::lock_guard guard(lock);
+    auto [it, fresh] = cache.try_emplace({ race, gender, cls });
+    PreviewSet& set = it->second;
+    if (!fresh)
+        return set;
+
+    ChrModelEntry const* chr = sDB2Manager.GetChrModel(race, gender);
+    if (!chr)
+        return set;
+    set.bareModel = chr->DisplayID;
+    CreatureDisplayInfoEntry const* base = sCreatureDisplayInfoStore.LookupEntry(chr->DisplayID);
+    if (!base)
+        return set;
+
+    BakedChoices const& baked = NpcBakedChoices();
+    // Every choice the data gives a character of this race and sex, by option. Only the race decides here (the class,
+    // achievement and NPC-only rules are not the point): a choice whose requirement names other races only, such as the
+    // eyes of the other faction's variant of a shared body, is missing from this list.
+    auto const raceMayTake = [race](uint32 reqId)
+    {
+        ChrCustomizationReqEntry const* req = reqId ? sChrCustomizationReqStore.LookupEntry(reqId) : nullptr;
+        return !req || req->RaceMask.IsEmpty() || req->RaceMask == RACEMASK_ALL_v<int32, 2> || req->RaceMask.HasRace(Races(race));
+    };
+    std::map<uint32, std::set<uint32>> raceChoices;
+    if (auto const* options = sDB2Manager.GetCustomiztionOptions(race, gender))
+        for (ChrCustomizationOptionEntry const* opt : *options)
+        {
+            if (!opt)
+                continue;
+            std::set<uint32>& mine = raceChoices[opt->ID];      // listed even when empty: the option is this body's
+            if (!raceMayTake(opt->ChrCustomizationReqID))
+                continue;
+            if (auto const* choices = sDB2Manager.GetCustomiztionChoices(opt->ID))
+                for (ChrCustomizationChoiceEntry const* c : *choices)
+                    if (c && raceMayTake(c->ChrCustomizationReqID))
+                        mine.insert(c->ID);
+        }
+
+    for (CreatureDisplayInfoEntry const* info : sCreatureDisplayInfoStore)
+    {
+        if (info->ModelID != base->ModelID || info->ExtendedDisplayInfoID <= 0)
+            continue;
+        CreatureDisplayInfoExtraEntry const* extra = sCreatureDisplayInfoExtraStore.LookupEntry(info->ExtendedDisplayInfoID);
+        if (!extra || extra->DisplayRaceID != race || extra->DisplaySexID != gender
+            || (extra->BakeMaterialResourcesID <= 0 && extra->HDBakeMaterialResourcesID <= 0))
+            continue;
+        PreviewCandidate c;
+        c.display = info->ID;
+        c.sameClass = extra->DisplayClassID == cls;
+        bool fits = true;
+        if (auto b = baked.find(extra->ID); b != baked.end())
+            for (auto const& [opt, choice] : b->second)
+            {
+                auto const known = raceChoices.find(opt);
+                if (known == raceChoices.end())
+                    continue;                           // an option characters of this race do not have
+                if (!known->second.contains(choice))
+                {
+                    fits = false;                       // a choice this race cannot take (the other faction's look)
+                    break;
+                }
+                c.choices.emplace_back(opt, choice);
+            }
+        if (fits)
+            set.candidates.push_back(std::move(c));
+    }
+    std::ranges::sort(set.candidates, {}, &PreviewCandidate::display);
+    return set;
+}
+
 } // anonymous
+
+uint32 BotCharacterFactory::PreviewDisplay(uint8 race, uint8 gender, uint8 cls, std::vector<uint32> const& wanted)
+{
+    // The chosen values as (option id, choice id), numbered as in CreateOptions::customization (0 = random, not asked).
+    std::vector<std::pair<uint32, uint32>> asked;
+    AllowedCustomizationList const list = CreatorOrderedCustomizations(race, gender, cls);
+    for (size_t i = 0; i < wanted.size() && i < list.size(); ++i)
+        if (wanted[i] >= 1 && wanted[i] <= list[i].second.size())
+            asked.emplace_back(list[i].first->ID, list[i].second[wanted[i] - 1]->ID);
+
+    PreviewSet const& set = PreviewCandidates(race, gender, cls);
+    // The display that shows most of the chosen values; among those one of the chosen class, then the lowest id (so one
+    // pick always shows one figure).
+    PreviewCandidate const* best = nullptr;
+    size_t bestHits = 0;
+    for (PreviewCandidate const& c : set.candidates)
+    {
+        size_t hits = 0;
+        for (auto const& a : asked)
+            if (std::ranges::find(c.choices, a) != c.choices.end())
+                ++hits;
+        if (!best || hits > bestHits || (hits == bestHits && c.sameClass && !best->sameClass))
+        {
+            best = &c;
+            bestHits = hits;
+        }
+    }
+    return best ? best->display : set.bareModel;
+}
 
 std::vector<BotCharacterFactory::AppearanceOption> BotCharacterFactory::AppearanceOptions(uint8 race, uint8 gender, uint8 cls, LocaleConstant locale)
 {

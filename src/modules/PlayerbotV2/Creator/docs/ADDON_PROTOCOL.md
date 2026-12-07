@@ -7,7 +7,8 @@ Frames use the existing PBC framing `1|seqHex|idx|tot|MTYPE|payload`; fields are
 | Request | Response |
 |---|---|
 | `CREATOR_CAPS_REQ` | `CREATOR_CAPS_RESP\|on\|backend\|capsHex\|create,surname,rename,customize,randomize\|owned\|maxOwned\|costs(5, copper)\|createCooldownLeft\|surnamesEnabled` |
-| `CREATOR_OPTIONS_REQ[\|race\|gender\|class]` | `CREATOR_OPTIONS_RESP\|race:cls.cls;...\|cls:t.h.d;...\|optionName:choices;...\|displayId` (appearance and the ChrModel display id for the 3D preview only for a creatable pair) |
+| `CREATOR_OPTIONS_REQ[\|race\|gender\|class]` | `CREATOR_OPTIONS_RESP\|race:cls.cls;...\|cls:t.h.d;...\|optionName:choices;...\|displayId` (appearance and a display id for the 3D preview only for a creatable pair) |
+| `CREATOR_PREVIEW_REQ\|race\|gender\|class\|look n,n,... (0 random)` | `CREATOR_PREVIEW_RESP\|displayId`: the textured NPC display of the same body that shows most of the chosen values, never one baked with a choice the race cannot take (`BotCharacterFactory::PreviewDisplay`) |
 | `CREATOR_NAMECHECK_REQ\|name` | `CREATOR_NAMECHECK_RESP\|code\|message` |
 | `CREATOR_CREATE_REQ\|reqId\|name\|surname\|race\|class\|role(0 tank,1 healer,2 dps)\|gender(0/1)\|spec\|look` | `CREATOR_CREATE_RESP\|reqId\|code\|state\|guidLow\|cost\|message` |
 | `CREATOR_RENAME_REQ\|reqId\|companion\|newName` | `CREATOR_RENAME_RESP\|reqId\|code\|state\|message` |

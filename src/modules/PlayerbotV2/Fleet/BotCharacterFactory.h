@@ -94,6 +94,13 @@ public:
     };
     static std::vector<AppearanceOption> AppearanceOptions(uint8 race, uint8 gender, uint8 cls, LocaleConstant locale);
 
+    // The display the ForeverBot Creator window previews for (race, gender, class) and the chosen values (`wanted` as in
+    // CreateOptions::customization, 0 = random). An in-game model cannot take customization choices before the character
+    // exists, so this is the textured NPC display of the same body that shows most of the chosen values (the hair, skin or
+    // eyes the player picked, as far as such an NPC exists). Never one baked with a choice this race cannot take. Falls back
+    // to the bare ChrModel display; 0 when the race and sex have no model.
+    static uint32 PreviewDisplay(uint8 race, uint8 gender, uint8 cls, std::vector<uint32> const& wanted);
+
     // A full appearance for (race, gender, class): the `wanted` values as in CreateOptions::customization, the rest
     // rolled around them so every dependency between choices holds. False with `error` set when a value does not fit.
     // `out` is (option id, choice id) sorted by option id, the shape character_customizations stores.
