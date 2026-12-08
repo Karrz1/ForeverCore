@@ -64,6 +64,7 @@ struct CreateSpec
     uint8               role = 0;      // Playerbot::Role value
     uint32              spec = 0;      // 0 = the role's default spec
     std::vector<uint32> look;          // creator numbering, empty = rolled
+    std::vector<uint16> professions;   // chosen primary professions (skill lines, checked), empty = the class pairing
 };
 
 class BotCreatorBackend

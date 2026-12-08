@@ -79,6 +79,7 @@ struct CreateRequest
     uint8               role = 0xFF;          // Playerbot::Role value; 0xFF = not given
     std::optional<std::string> spec;          // a spec word or id
     std::vector<uint32> look;
+    std::vector<uint16> professions;          // primary profession skill lines (CreatorProfessions.h), empty = automatic
     std::string         requestId;            // the add-on's request id, empty from a command
     char const*         via = "command";
 };

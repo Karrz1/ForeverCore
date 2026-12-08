@@ -12,6 +12,8 @@
 #include "Threading/TickScheduler.h"
 #include "Diagnostics/PerfCounters.h"
 #include "Creator/BotCreatorService.h"
+#include "Creator/CreatorProfessions.h"
+#include "Bot/ClassTables.h"   // IsVanillaRealm: which professions the Creator offers
 #include "Fleet/BotCharacterFactory.h"
 #include "Fleet/OwnerRegistry.h"
 #include "Fleet/BotIdentityRegistry.h"
@@ -1637,11 +1639,13 @@ void HandleBotTrade(WorldSession* session, uint32 seq, bool commit, std::vector<
 //        joined by ','>|<owned>|<max owned, 0 = none>|<costs: create,rename,surname,customize,randomize>|<create cooldown s>|<surnames 0/1>
 //   CREATOR_OPTIONS_REQ[|<race>|<gender>|<class>]
 //     -> CREATOR_OPTIONS_RESP|<race:class.class...;...>|<class:t.h.d roles;...>|<appearance: name:choices;...>|<display id>
+//        |<choosable primary professions: skill.skill...>|<secondary professions every bot gets: skill.skill...>
 //   CREATOR_PREVIEW_REQ|<race>|<gender>|<class>|<look n,n,...>  -> CREATOR_PREVIEW_RESP|<display id>|<exact display id>
 //        (appearance and the character model's display id only with race/gender/class)
 //   CREATOR_NAMECHECK_REQ|<name>
 //     -> CREATOR_NAMECHECK_RESP|<code>|<message>
 //   CREATOR_CREATE_REQ|<req id>|<name>|<surname>|<race>|<class>|<role 0 tank 1 healer 2 dps>|<gender 0/1>|<spec>|<n,n,... or ''>
+//                     [|<primary professions: skill.skill, '' = automatic>]   (optional; older add-ons leave it out)
 //     -> CREATOR_CREATE_RESP|<req id>|<code>|<state>|<guid low>|<cost>|<message>
 //   CREATOR_RENAME_REQ|<req id>|<companion>|<new name>             -> CREATOR_RENAME_RESP|<req id>|<code>|<state>|<message>
 //   CREATOR_SURNAME_REQ|<req id>|<companion>|<surname, '' clears>   -> CREATOR_SURNAME_RESP|<req id>|<code>|<state>|<message>
@@ -1744,7 +1748,14 @@ void HandleCreatorOptions(uint32 seq, WorldSession* sess, std::vector<std::strin
                 display = std::to_string(id);
         }
     }
-    SendFields(sess, seq, "CREATOR_OPTIONS_RESP", { races, roles, Escape(looks), display });
+    // The professions a new companion may start with: the choosable primaries of this realm and the secondaries every
+    // bot gets from the setup pipeline (shown as a note). Skill line ids joined by '.'; older add-ons ignore both fields.
+    bool const classic = ::Playerbot::IsVanillaRealm();
+    std::string primaries, secondaries;
+    for (uint16 skill : C::ChoosableProfessions(classic))
+        primaries += Trinity::StringFormat("{}{}", primaries.empty() ? "" : ".", skill);
+    secondaries = classic ? "185.356.129" : "185.356";   // Cooking, Fishing, First Aid (only Classic still has it)
+    SendFields(sess, seq, "CREATOR_OPTIONS_RESP", { races, roles, Escape(looks), display, primaries, secondaries });
 }
 
 // CREATOR_PREVIEW_REQ|<race>|<gender>|<class>|<look n,n,... (0 = random)> -> CREATOR_PREVIEW_RESP|<display id>|<exact id>
@@ -1845,6 +1856,11 @@ void HandleCreatorCreate(uint32 seq, WorldSession* sess, std::vector<std::string
     if (!fields[8].empty() && !C::ParseLook(fields[8], req.look))
     {
         r.error = C::Error::InvalidAppearance;
+        r.message = C::ErrorText(r.error);
+    }
+    else if (fields.size() > 9 && !C::ParseProfessionList(fields[9], req.professions))
+    {
+        r.error = C::Error::InvalidProfession;
         r.message = C::ErrorText(r.error);
     }
     else

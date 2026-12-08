@@ -40,6 +40,7 @@ enum class Error : uint8
     InvalidRole,
     InvalidSpec,
     InvalidAppearance,
+    InvalidProfession,
     BotNotFound,
     BotNotPersistent,
     BotOnline,
@@ -82,6 +83,7 @@ inline char const* ErrorCode(Error e)
         case Error::InvalidRole:           return "INVALID_ROLE";
         case Error::InvalidSpec:           return "INVALID_SPEC";
         case Error::InvalidAppearance:     return "INVALID_APPEARANCE";
+        case Error::InvalidProfession:     return "INVALID_PROFESSION";
         case Error::BotNotFound:           return "BOT_NOT_FOUND";
         case Error::BotNotPersistent:      return "BOT_NOT_PERSISTENT";
         case Error::BotOnline:             return "BOT_ONLINE";
@@ -127,6 +129,7 @@ inline char const* ErrorText(Error e)
         case Error::InvalidRole:           return "That class cannot play that role.";
         case Error::InvalidSpec:           return "That specialization does not fit the class and role.";
         case Error::InvalidAppearance:     return "That appearance is not available.";
+        case Error::InvalidProfession:     return "Pick up to two different primary professions this realm has.";
         case Error::BotNotFound:           return "No companion of yours has that name.";
         case Error::BotNotPersistent:      return "Only your own permanent companions can be changed.";
         case Error::BotOnline:             return "The companion must be offline: `.bot dismiss` it first.";

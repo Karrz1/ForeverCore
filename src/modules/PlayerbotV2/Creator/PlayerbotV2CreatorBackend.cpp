@@ -35,6 +35,7 @@ bool PlayerbotV2CreatorBackend::CreateCompanion(WorldSession* ownerSession, uint
 {
     BotCharacterFactory::CreateOptions options;
     options.customization = spec.look;
+    options.professions = spec.professions;
     options.nameFromPool = false;   // typed by the player: never bound to or released into BotNamePool
     options.onCommitted = std::move(onStored);
 

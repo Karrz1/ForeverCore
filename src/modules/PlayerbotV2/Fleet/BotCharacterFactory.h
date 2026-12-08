@@ -61,6 +61,10 @@ public:
         // (AppearanceOptions), each the 1-based number of the choice in that option; 0 or a missing value is rolled.
         // Empty = everything rolled. A value the race/sex/class cannot take is refused before any account slot is taken.
         std::vector<uint32> customization;
+        // Primary professions the player picked in the Creator (skill lines of Creator/CreatorProfessions.h, already
+        // checked): their Apprentice ranks, tools and starter recipes are learned before the first save. Empty = none;
+        // the setup pipeline then gives the class pairing at level 10.
+        std::vector<uint16> professions;
         // false: the name was typed by a player, not drawn from BotNamePool. It is then never bound to or released
         // into the pool (a typed name that happens to be an unused pool row must not be pushed into the pool twice).
         bool nameFromPool = true;

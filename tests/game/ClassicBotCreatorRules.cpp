@@ -20,6 +20,7 @@
 #include "tc_catch2.h"
 
 #include "../../src/modules/PlayerbotV2/Creator/CreatorRules.h"
+#include "../../src/modules/PlayerbotV2/Creator/CreatorProfessions.h"
 
 using namespace Playerbot::V2::Creator;
 
@@ -190,4 +191,60 @@ TEST_CASE("BotCreator: costs and limits never wrap", "[botcreator]")
     CHECK(MayOwnAnother(9, 10));
     CHECK_FALSE(MayOwnAnother(10, 10));
     CHECK(MayOwnAnother(1000, 0));
+}
+
+TEST_CASE("BotCreator: the profession list of the add-on", "[botcreator]")
+{
+    std::vector<uint16> v;
+    CHECK(ParseProfessionList("", v));
+    CHECK(v.empty());
+    REQUIRE(ParseProfessionList("186.164", v));
+    CHECK(v == std::vector<uint16>{ 186, 164 });
+    REQUIRE(ParseProfessionList("171", v));
+    CHECK(v == std::vector<uint16>{ 171 });
+    CHECK_FALSE(ParseProfessionList("186.", v));
+    CHECK_FALSE(ParseProfessionList(".186", v));
+    CHECK_FALSE(ParseProfessionList("186..164", v));
+    CHECK_FALSE(ParseProfessionList("abc", v));
+    CHECK_FALSE(ParseProfessionList("0", v));
+    CHECK_FALSE(ParseProfessionList("70000", v));
+    CHECK_FALSE(ParseProfessionList("123456", v));
+}
+
+TEST_CASE("BotCreator: a profession choice the realm allows", "[botcreator]")
+{
+    // nothing picked: the class pairing of the setup pipeline
+    CHECK(ProfessionChoiceValid({}, true));
+    // one or two different primaries of the realm
+    CHECK(ProfessionChoiceValid({ 186 }, true));
+    CHECK(ProfessionChoiceValid({ 186, 164 }, true));
+    CHECK(ProfessionChoiceValid({ 182, 171 }, false));
+    // never three, never the same twice
+    CHECK_FALSE(ProfessionChoiceValid({ 186, 164, 171 }, true));
+    CHECK_FALSE(ProfessionChoiceValid({ 186, 186 }, true));
+    // not a primary profession (Cooking 185, First Aid 129) or not a skill at all
+    CHECK_FALSE(ProfessionChoiceValid({ 185 }, true));
+    CHECK_FALSE(ProfessionChoiceValid({ 129, 186 }, true));
+    CHECK_FALSE(ProfessionChoiceValid({ 9999 }, false));
+    // Jewelcrafting and Inscription only where the realm has them
+    CHECK_FALSE(ProfessionChoiceValid({ 755 }, true));
+    CHECK_FALSE(ProfessionChoiceValid({ 186, 773 }, true));
+    CHECK(ProfessionChoiceValid({ 755, 773 }, false));
+}
+
+TEST_CASE("BotCreator: the choosable professions per realm", "[botcreator]")
+{
+    std::vector<uint16> const classic = ChoosableProfessions(true);
+    std::vector<uint16> const modern = ChoosableProfessions(false);
+    CHECK(classic.size() == 9);
+    CHECK(modern.size() == 11);
+    CHECK(std::find(classic.begin(), classic.end(), 755) == classic.end());
+    CHECK(std::find(modern.begin(), modern.end(), 773) != modern.end());
+    for (uint16 skill : modern)
+    {
+        auto const* p = FindPrimaryProfession(skill);
+        REQUIRE(p);
+        CHECK(p->apprentice != 0);
+    }
+    CHECK(FindPrimaryProfession(185) == nullptr);
 }

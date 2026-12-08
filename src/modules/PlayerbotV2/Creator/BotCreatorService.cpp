@@ -1,6 +1,7 @@
 // ForeverBot Creator - Created by Tempritscher (OxideGer). Part of the WoW Forever Bots module (PlayerbotV2, GPL-2.0).
 #include "BotCreatorService.h"
 #include "PlayerbotV2CreatorBackend.h"
+#include "CreatorProfessions.h"
 
 #include "../Bot/ClassTables.h"
 #include "../Bot/SpecWords.h"
@@ -546,6 +547,9 @@ Result BotCreatorService::Create(WorldSession* sess, CreateRequest const& req)
             return Refuse(sess, op, Error::InvalidAppearance, detail);
     }
 
+    if (!ProfessionChoiceValid(req.professions, ::Playerbot::IsVanillaRealm()))
+        return Refuse(sess, op, Error::InvalidProfession);
+
     bool const overridden = GmOverride(sess);
     if (!overridden && !MayOwnAnother(OwnedCount(account), cfg_.maxOwnedBots))
         return Refuse(sess, op, Error::OwnerLimitReached, Trinity::StringFormat("The limit is {}.", cfg_.maxOwnedBots));
@@ -597,6 +601,7 @@ Result BotCreatorService::Create(WorldSession* sess, CreateRequest const& req)
     spec_.role = req.role;
     spec_.spec = spec;
     spec_.look = req.look;
+    spec_.professions = req.professions;
 
     ObjectGuid guid;
     Error error = Error::None;

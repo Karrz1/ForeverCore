@@ -3,6 +3,7 @@
 #include "BotIdentityRegistry.h"
 #include "BotNamePool.h"
 #include "BotCustomizationRoll.h"
+#include "../Creator/CreatorProfessions.h"
 #include "../Services.h"
 #include "../Session/BotSession.h"
 
@@ -29,6 +30,7 @@
 #include "Player.h"
 #include "RealmList.h"
 #include "ScriptMgr.h"
+#include "SpellMgr.h"
 #include "SharedDefines.h"
 #include "StringFormat.h"
 #include "Util.h"
@@ -894,6 +896,19 @@ BotCharacterFactory::Result BotCharacterFactory::Create(
     }
 
     newChar->SetAtLoginFlag(AT_LOGIN_FIRST);   // grants starting items + cinematic on first login
+
+    // Creator: the primary professions the player picked. Learned before the first save so they ride the same character
+    // rows (character_spell / character_skills) and survive until the setup pipeline raises them at level 10, which keeps
+    // a bot's own professions instead of adding the class pairing. Not in the world yet: LearnSpell sends nothing.
+    for (uint16 const skill : options.professions)
+    {
+        Creator::PrimaryProfession const* prof = Creator::FindPrimaryProfession(skill);
+        if (!prof || !sSpellMgr->GetSpellInfo(prof->apprentice, DIFFICULTY_NONE))
+            continue;
+        newChar->LearnSpell(prof->apprentice, /*dependent=*/false);
+        if (newChar->GetPureMaxSkillValue(skill) == 0)
+            newChar->SetSkill(skill, 1, 1, 75);
+    }
 
     // The save commits asynchronously - the call returns before the
     // INSERT INTO characters has actually landed on the DB worker. Under
