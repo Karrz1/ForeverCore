@@ -34,6 +34,8 @@
 #include "Fleet/BotCoordinationBus.h"
 #include "Fleet/CraftOrderBoard.h"
 #include "Fleet/PlayerCraftOrders.h"
+#include "Session/RemoteCamp.h"
+#include "Session/RemoteSupply.h"
 #include "Fleet/BotQueueFiller.h"
 #include "Fleet/PickupGroups.h"     // the bots' own pickup groups break up at the end of their life
 #include "Fleet/JunkQuestResolver.h"
@@ -2992,6 +2994,8 @@ void Module::OnWorldUpdate(std::chrono::milliseconds diff)
         {
             ::Playerbot::V2::PlayerCraftOrders::Tick(GameTime::GetGameTimeMS());
             BotCommandParser::TickVendorRuns(GameTime::GetGameTimeMS());   // "sell junk": sells on arrival
+            ::Playerbot::V2::RemoteCamp::Tick(GameTime::GetGameTimeMS());   // the panel's "Place X Here" jobs
+            ::Playerbot::V2::RemoteSupply::Tick(GameTime::GetGameTimeMS()); // the camp supply vendor runs
         }
     }
 

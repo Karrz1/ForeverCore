@@ -4,6 +4,7 @@
 #include "Fleet/BotPool.h"   // Pool::IsScenarioBot - a test character trades with nobody
 #include "BotSnapshotView.h"
 #include "TradeRule.h"
+#include "Api/RemoteInventoryRules.h"
 #include "BotTrade.h"
 #include "BotTradeShop.h"   // TradeShop::TakeGiftGear - traded upgrades to wear
 #include "Player.h"         // EQUIPMENT_SLOT_* for wear_gift_gear
@@ -1207,6 +1208,15 @@ void BotAI::dispatch_layers(BotSnapshotView s, GroupSnapshotView g,
     {
         // A scenario test character (the scorecard raids in Tier 3 test gear) never buys, sells or takes a gift: cancelled at once.
         em.trade_decline();
+    }
+    else if (s.has_trade_request() && !s.trade_partner_is_real() &&
+             V2::RemoteInventory::TransferExpected(s.bot_id(), s.raw().social_events.trade_partner_guid.GetCounter(),
+                                                   s.published_at_ms()))
+    {
+        // ForeverBots Remote: its owner handed an item from one of his bots to another from the panel (INV_ACT give,
+        // Session/AddonRemote.cpp). Only that pair, for one window: the giver fills its side (TradeShop::StoreGift) and accepts,
+        // the taker takes it as a gift. Every other trade between two bots is still cancelled below.
+        em.trade_accept_owner(s.raw().social_events.trade_partner_guid, true);
     }
     else if (s.has_trade_request() &&
         AcceptsTradeFrom(Services::Config().behavior_accept_owner_trade(), s.trade_partner_is_real(),
