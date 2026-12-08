@@ -93,6 +93,11 @@
 #  include <psapi.h>
 #else
 #  include <unistd.h>
+#  ifdef __APPLE__
+#    include <mach/mach_init.h>
+#    include <mach/task.h>
+#    include <mach/task_info.h>
+#  endif
 #endif
 
 namespace Playerbot::V2::Fleet {
@@ -179,6 +184,13 @@ static uint64 ProcessRssKb()
     PROCESS_MEMORY_COUNTERS pmc{};
     if (K32GetProcessMemoryInfo(GetCurrentProcess(), &pmc, sizeof(pmc)))
         return uint64(pmc.WorkingSetSize / 1024);
+    return 0;
+#elif defined(__APPLE__)
+    // no /proc on macOS: the Mach task info has the resident size (in bytes)
+    mach_task_basic_info_data_t info{};
+    mach_msg_type_number_t count = MACH_TASK_BASIC_INFO_COUNT;
+    if (task_info(mach_task_self(), MACH_TASK_BASIC_INFO, reinterpret_cast<task_info_t>(&info), &count) == KERN_SUCCESS)
+        return uint64(info.resident_size / 1024);
     return 0;
 #else
     if (FILE* f = std::fopen("/proc/self/statm", "r"))
