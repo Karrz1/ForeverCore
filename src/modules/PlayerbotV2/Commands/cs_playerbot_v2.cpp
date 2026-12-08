@@ -52,6 +52,7 @@
 #include "LfgBotFill.h"
 #include "Fleet/AutoRaid.h"    // a raid made for one more member may go back to a party
 #include "HireHooks.h"       // hired bots (Hire/ module): asked only through Fleet::Hiring()
+#include "Creator/BotCreatorService.h"   // ForeverBot Creator: .bot create / namecheck / rename / surname / appearance / randomize
 #include "Bot/ClassTables.h"
 #include "StringFormat.h"
 #include "PlayerbotMovement.h"  // BotMovement::SafeTeleport for GM summonall
@@ -732,6 +733,15 @@ public:
 
     std::span<ChatCommandBuilder const> GetCommands() const override
     {
+        static ChatCommandTable creatorTable =
+        {
+            { "help",          HandleCreatorHelp,     rbac::RBAC_PERM_COMMAND_GM, Console::Yes },
+            { "inspect",       HandleCreatorInspect,  rbac::RBAC_PERM_COMMAND_GM, Console::Yes },
+            { "audit",         HandleCreatorAudit,    rbac::RBAC_PERM_COMMAND_GM, Console::Yes },
+            { "stats",         HandleCreatorStats,    rbac::RBAC_PERM_COMMAND_GM, Console::Yes },
+            { "reload",        HandleCreatorReload,   rbac::RBAC_PERM_COMMAND_GM, Console::Yes },
+            { "transfer",      HandleCreatorTransfer, rbac::RBAC_PERM_COMMAND_GM, Console::Yes },
+        };
         static ChatCommandTable v2Table =
         {
             { "inspect",       HandleInspect,       rbac::RBAC_PERM_COMMAND_GM, Console::Yes },
@@ -842,6 +852,8 @@ public:
             { "pathcompare",   HandlePathCompare,   rbac::RBAC_PERM_COMMAND_GM, Console::Yes },
             { "terrainprofile",HandleTerrainProfile,rbac::RBAC_PERM_COMMAND_GM, Console::Yes },
             { "meta",          HandleMeta,          rbac::RBAC_PERM_COMMAND_GM, Console::No  },
+            // ForeverBot Creator administration (GM only): help, inspect, audit, stats, reload, transfer.
+            { "creator",       creatorTable },
             // Player-facing â gated to RBAC_PERM_JOIN_NORMAL_BG (the
             // "is a regular player" perm every account has by default)
             // so a normal user can summon their own alts without GM
@@ -859,6 +871,14 @@ public:
         static ChatCommandTable botTable =
         {
             { "about",         HandleBotAbout,      rbac::RBAC_PERM_JOIN_NORMAL_BG, Console::Yes },
+            // ForeverBot Creator (by Tempritscher / OxideGer, Creator/README.md): every player, for their own companions only. Off until
+            // Playerbot.Creator.Enable = 1; each one goes through Creator::BotCreatorService, which checks ownership, limits and costs.
+            { "create",        HandleBotCreate,     rbac::RBAC_PERM_JOIN_NORMAL_BG, Console::No  },
+            { "namecheck",     HandleBotNameCheck,  rbac::RBAC_PERM_JOIN_NORMAL_BG, Console::No  },
+            { "rename",        HandleBotRename,     rbac::RBAC_PERM_JOIN_NORMAL_BG, Console::No  },
+            { "surname",       HandleBotSurname,    rbac::RBAC_PERM_JOIN_NORMAL_BG, Console::No  },
+            { "appearance",    HandleBotAppearance, rbac::RBAC_PERM_JOIN_NORMAL_BG, Console::No  },
+            { "randomize",     HandleBotRandomize,  rbac::RBAC_PERM_JOIN_NORMAL_BG, Console::No  },
             { "addon",         HandleBotAddonHello, rbac::RBAC_PERM_JOIN_NORMAL_BG, Console::No },
             { "add",           HandleBotAdd,        rbac::RBAC_PERM_JOIN_NORMAL_BG, Console::No  },
             { "lfg",           HandleBotLfg,        rbac::RBAC_PERM_JOIN_NORMAL_BG, Console::No  },
@@ -1225,6 +1245,228 @@ public:
         if (!outMsg.empty())   // a hired companion that was called instead has said so itself
             handler->SendSysMessage(outMsg.c_str());
         return ok ? true : Refuse(handler);
+    }
+
+    // ---- ForeverBot Creator (Creator/README.md; by Tempritscher / OxideGer) ------------------------------------------------------
+    // The commands only turn words into ids and print the answer: every rule lives in Creator::BotCreatorService, which the
+    // ForeverBots add-on's CREATOR_* messages use as well.
+
+    static char const* CreatorRaceWord(uint8 race)
+    {
+        switch (race)
+        {
+            case RACE_HUMAN: return "human"; case RACE_ORC: return "orc"; case RACE_DWARF: return "dwarf";
+            case RACE_NIGHTELF: return "nightelf"; case RACE_UNDEAD_PLAYER: return "undead"; case RACE_TAUREN: return "tauren";
+            case RACE_GNOME: return "gnome"; case RACE_TROLL: return "troll";
+            default: return Playerbot::V2::Fleet::Skyborne::IsSkyborneRace(race) ? "skyborne" : "?";
+        }
+    }
+
+    // A race word for `.bot create`: the `.bot add` words, and "skyborne" for the Skyborne race of the caller's faction.
+    static uint8 CreatorRace(Player const* me, std::string const& word)
+    {
+        if (ToLowerAscii(word) == "skyborne")
+            return me->GetTeam() == ALLIANCE ? uint8(Playerbot::V2::Fleet::Skyborne::kRaceAlliance) : uint8(Playerbot::V2::Fleet::Skyborne::kRaceHorde);
+        return ParseRace(word);
+    }
+
+    // The answer of a Creator operation, with the error code a player can quote in a bug report.
+    static bool CreatorReply(ChatHandler* handler, Playerbot::V2::Creator::Result const& r)
+    {
+        if (r.ok())
+        {
+            handler->SendSysMessage(r.message);
+            return true;
+        }
+        handler->PSendSysMessage("%s (%s)", r.message.c_str(), Playerbot::V2::Creator::ErrorCode(r.error));
+        return Refuse(handler);
+    }
+
+    static void CreatorCreateUsage(ChatHandler* handler, Player const* me)
+    {
+        handler->SendSysMessage("Usage: .bot create <name> <race> <class> <tank|healer|dps> <male|female> [--surname <surname>] [--spec <spec>] [--look <n,n,...>]");
+        handler->SendSysMessage("e.g. .bot create Ragnar human warrior tank male --surname Stoneborn --spec protection. A surname with spaces goes in quotes.");
+        if (!me)
+            return;
+        auto& creator = Playerbot::V2::Creator::Service();
+        std::string races;
+        for (uint8 race : creator.CreatableRaces(me))
+        {
+            std::string classes;
+            for (uint8 cls : creator.CreatableClasses(race))
+                classes += std::string(classes.empty() ? "" : " ") + ClassName(cls);
+            races += Trinity::StringFormat("{}{} ({})", races.empty() ? "" : "; ", CreatorRaceWord(race), classes);
+        }
+        handler->PSendSysMessage("Your faction: %s.", races.c_str());
+        handler->SendSysMessage("`.bot appearance <name>` lists a companion's look options; --look takes one number per option in that order (0 = random).");
+    }
+
+    // .bot create <name> <race> <class> <role> <gender> [--surname <surname>] [--spec <spec>] [--look <n,n,...>]
+    static bool HandleBotCreate(ChatHandler* handler, Tail args)
+    {
+        Playerbot::BotLanguage::LocalizedHandler localized(handler); handler = localized.Get();   // replies in the player's language
+        WorldSession* sess = handler->GetSession();
+        Player* me = sess ? sess->GetPlayer() : nullptr;
+        if (!me)
+            return false;
+        namespace C = Playerbot::V2::Creator;
+        C::CreateArgs const a = C::ParseCreateArgs(std::string_view(args));
+        if (!a.error.empty())
+        {
+            if (!std::string_view(args).empty())
+                handler->PSendSysMessage("%s.", a.error.c_str());
+            CreatorCreateUsage(handler, me);
+            return Refuse(handler);
+        }
+        C::CreateRequest req;
+        req.name = a.name;
+        if (a.hasSurname)
+            req.surname = a.surname;
+        req.race = CreatorRace(me, a.race);
+        req.cls = ParseClass(a.cls);
+        bool roleOk = false;
+        Playerbot::Role const role = ParseRoleWord(a.role, roleOk);
+        req.role = roleOk ? uint8(role) : 0xFF;
+        req.gender = (a.gender == "male" || a.gender == "m") ? uint8(GENDER_MALE) : (a.gender == "female" || a.gender == "f") ? uint8(GENDER_FEMALE) : 0xFF;
+        if (a.hasSpec)
+            req.spec = a.spec;
+        req.look = a.look;
+        req.via = "command";
+        return CreatorReply(handler, C::Service().Create(sess, req));
+    }
+
+    // .bot namecheck <name>: whether a name is free right now (advisory: `.bot create` checks it again).
+    static bool HandleBotNameCheck(ChatHandler* handler, std::string const& name)
+    {
+        Playerbot::BotLanguage::LocalizedHandler localized(handler); handler = localized.Get();
+        WorldSession* sess = handler->GetSession();
+        if (!sess || !sess->GetPlayer())
+            return false;
+        return CreatorReply(handler, Playerbot::V2::Creator::Service().NameCheck(sess, name, "command"));
+    }
+
+    // .bot rename <companion> <new name>: an offline companion of yours gets a new first name (same character, same everything else).
+    static bool HandleBotRename(ChatHandler* handler, std::string const& bot, std::string const& newName)
+    {
+        Playerbot::BotLanguage::LocalizedHandler localized(handler); handler = localized.Get();
+        WorldSession* sess = handler->GetSession();
+        if (!sess || !sess->GetPlayer())
+            return false;
+        return CreatorReply(handler, Playerbot::V2::Creator::Service().Rename(sess, bot, newName, "command"));
+    }
+
+    // .bot surname <companion> <surname | clear>: sets or clears an offline companion's surname. Spaces are allowed ("of the Vale").
+    static bool HandleBotSurname(ChatHandler* handler, std::string const& bot, Tail rest)
+    {
+        Playerbot::BotLanguage::LocalizedHandler localized(handler); handler = localized.Get();
+        WorldSession* sess = handler->GetSession();
+        if (!sess || !sess->GetPlayer())
+            return false;
+        std::string text(rest);
+        while (!text.empty() && (text.back() == ' ' || text.back() == '\t')) text.pop_back();
+        while (!text.empty() && (text.front() == ' ' || text.front() == '\t')) text.erase(text.begin());
+        if (text.size() >= 2 && text.front() == '"' && text.back() == '"')
+            text = text.substr(1, text.size() - 2);
+        if (text.empty())
+        {
+            handler->SendSysMessage("Usage: .bot surname <companion> <surname> | .bot surname <companion> clear");
+            return Refuse(handler);
+        }
+        std::optional<std::string> surname;
+        if (ToLowerAscii(text) != "clear")
+            surname = text;
+        return CreatorReply(handler, Playerbot::V2::Creator::Service().SetSurname(sess, bot, surname, "command"));
+    }
+
+    // .bot appearance <companion>                lists its look options and the current choices
+    // .bot appearance <companion> set <n,n,...>  changes them (offline only); one number per option in that order, 0 = keep
+    static bool HandleBotAppearance(ChatHandler* handler, std::string const& bot, Optional<std::string> word, Optional<std::string> values)
+    {
+        Playerbot::BotLanguage::LocalizedHandler localized(handler); handler = localized.Get();
+        WorldSession* sess = handler->GetSession();
+        if (!sess || !sess->GetPlayer())
+            return false;
+        namespace C = Playerbot::V2::Creator;
+        if (!word)
+        {
+            std::vector<std::string> lines;
+            C::Result const r = C::Service().DescribeAppearance(sess, bot, lines);
+            if (!r.ok())
+                return CreatorReply(handler, r);
+            for (std::string const& l : lines)
+                handler->SendSysMessage(l);
+            handler->PSendSysMessage("`.bot appearance %s set <n,n,...>` changes it (0 keeps a choice), `.bot randomize %s` rolls a new look.",
+                                     bot.c_str(), bot.c_str());
+            return true;
+        }
+        std::vector<uint32> numbers;
+        if (ToLowerAscii(*word) != "set" || !values || !C::ParseLook(*values, numbers))
+        {
+            handler->SendSysMessage("Usage: .bot appearance <companion> [set <n,n,...>]");
+            return Refuse(handler);
+        }
+        if (std::ranges::all_of(numbers, [](uint32 v) { return v == 0; }))
+        {
+            handler->SendSysMessage("Nothing to change: every number is 0 (keep).");
+            return Refuse(handler);
+        }
+        return CreatorReply(handler, C::Service().Customize(sess, bot, numbers, "command"));
+    }
+
+    // .bot randomize <companion>: a new random look for an offline companion, drawn by the same rules as a new bot's.
+    static bool HandleBotRandomize(ChatHandler* handler, std::string const& bot)
+    {
+        Playerbot::BotLanguage::LocalizedHandler localized(handler); handler = localized.Get();
+        WorldSession* sess = handler->GetSession();
+        if (!sess || !sess->GetPlayer())
+            return false;
+        return CreatorReply(handler, Playerbot::V2::Creator::Service().Randomize(sess, bot, "command"));
+    }
+
+    static bool HandleCreatorHelp(ChatHandler* handler)
+    {
+        handler->SendSysMessage("ForeverBot Creator - Tempritscher (OxideGer). Players: .bot create, .bot namecheck, .bot rename, .bot surname, .bot appearance, .bot randomize.");
+        handler->SendSysMessage("GM: .playerbot creator inspect <bot> | audit [bot name|account id] | stats | reload (Playerbot.Creator.* from the config) | transfer <bot> <new owner character>");
+        for (std::string const& l : Playerbot::V2::Creator::Service().Stats())
+            handler->SendSysMessage(l);
+        return true;
+    }
+
+    static bool HandleCreatorInspect(ChatHandler* handler, std::string const& bot)
+    {
+        for (std::string const& l : Playerbot::V2::Creator::Service().Inspect(bot))
+            handler->SendSysMessage(l);
+        return true;
+    }
+
+    static bool HandleCreatorAudit(ChatHandler* handler, Optional<std::string> filter)
+    {
+        for (std::string const& l : Playerbot::V2::Creator::Service().AuditTail(filter.value_or(std::string())))
+            handler->SendSysMessage(l);
+        return true;
+    }
+
+    static bool HandleCreatorStats(ChatHandler* handler)
+    {
+        for (std::string const& l : Playerbot::V2::Creator::Service().Stats())
+            handler->SendSysMessage(l);
+        return true;
+    }
+
+    // Reads Playerbot.Creator.* again. The config file itself is re-read by the core's `.reload config` first.
+    static bool HandleCreatorReload(ChatHandler* handler)
+    {
+        Playerbot::V2::Creator::Service().ReloadConfig();
+        handler->SendSysMessage("Playerbot.Creator.* reloaded (run `.reload config` first if the file changed).");
+        for (std::string const& l : Playerbot::V2::Creator::Service().Stats())
+            handler->SendSysMessage(l);
+        return true;
+    }
+
+    // .playerbot creator transfer <bot> <character>: the offline permanent companion becomes that player character's (audited).
+    static bool HandleCreatorTransfer(ChatHandler* handler, std::string const& bot, std::string const& newOwner)
+    {
+        return CreatorReply(handler, Playerbot::V2::Creator::Service().Transfer(handler->GetSession(), bot, newOwner));
     }
 
     // A companion of `me`'s account that is not out (not in the group, not called a moment ago) for `role`, the same class first:

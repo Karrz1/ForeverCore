@@ -152,6 +152,7 @@
 #include <cctype>
 #include <string_view>
 #include "Bot/DeathCause.h"
+#include "Creator/BotCreatorService.h"
 
 #if !TRINITY_PLAYERBOT_V2
 #error "PlayerbotV2 module compiled without TRINITY_PLAYERBOT_V2 defined; CMake misconfiguration"
@@ -993,6 +994,10 @@ void Module::Init()
     // customization options in the Classic 1.60 data crashed the owner's
     // client when such a bot came into view). Before any bot logs in.
     BotCharacterFactory::RepairAppearances();
+
+    // ForeverBot Creator: its switches and the cooldowns still running (Creator/README.md). After the migrations above,
+    // which made its tables.
+    Creator::Service().Init(migrations.applied_versions(MigrationTarget::Characters).contains(Creator::kRequiredMigration));
 
     // Load operator-curated world knowledge (roads, cities, danger zones,
     // hubs, vendors, mailboxes, innkeepers, crossroads). Populated via
@@ -1850,6 +1855,7 @@ void Module::OnWorldUpdate(std::chrono::milliseconds diff)
     static TickId      next_tick    = 1;
     total += diff;
     BotLanguage::Update();   // the login queries for the players' client language
+    Creator::Service().Update();   // ForeverBot Creator: the database answers of its writes (new companions, renames, looks)
     BotCommandParser::TickRaidResets();   // "raid reset": close the emptied instances, then clear the locks
     {
         static std::chrono::milliseconds last_hint_check{0};

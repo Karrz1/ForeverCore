@@ -58,6 +58,7 @@ if(NOT BUILD_PLAYERBOT_V2)
     ClassicArmorSwapGate.cpp
     ClassicArmorTypeFit.cpp
     ClassicBotCustomizationRoll.cpp
+    ClassicBotCreatorRules.cpp
     ClassicBotListedGroupPlan.cpp
     ClassicLfgRoleGap.cpp
     ClassicDungeonFinderPlan.cpp
