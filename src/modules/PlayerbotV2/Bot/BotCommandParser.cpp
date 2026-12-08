@@ -3371,39 +3371,16 @@ static bool OrderEnchant(Player* sender, Player* bot, std::string const& n)
         return true;
     }
     std::string const name = piece->GetTemplate()->GetName(DEFAULT_LOCALE);
-    // As "trade me" (BotBridge RunTrade): a window already open between the two of them is used, the trade handler makes the rest of
-    // the checks (faction, logging out, already trading).
-    TradeData* const open = bot->GetTradeData();
-    bool const same_window = open && open->GetTrader() == sender;
-    if (open && !same_window)
+    switch (::Playerbot::TradeShop::BeginEnchant(bot, sender, piece))
     {
-        say("i'm trading with someone else right now");
-        return true;
-    }
-    if (!same_window && sender->GetTradeData())
-    {
-        say("you're already trading with someone");
-        return true;
-    }
-    if (sender->GetMap() != bot->GetMap() || !bot->IsWithinDistInMap(sender, TRADE_DISTANCE - 1.0f))
-    {
-        say("come closer so we can trade");
-        return true;
-    }
-    if (!same_window)
-    {
-        WorldPacket packet(CMSG_INITIATE_TRADE);
-        WorldPackets::Trade::InitiateTrade init(std::move(packet));
-        init.Guid = sender->GetGUID();
-        bot->GetSession()->HandleInitiateTradeOpcode(init);
+        case ::Playerbot::TradeShop::EnchantStart::Ok:           break;
+        case ::Playerbot::TradeShop::EnchantStart::BotTrading:   say("i'm trading with someone else right now"); return true;
+        case ::Playerbot::TradeShop::EnchantStart::OwnerTrading: say("you're already trading with someone"); return true;
+        case ::Playerbot::TradeShop::EnchantStart::TooFar:       say("come closer so we can trade"); return true;
+        case ::Playerbot::TradeShop::EnchantStart::BadPiece:     say("i can't find that, not worn and not in my bags"); return true;
+        default:                                                 say("the trade did not open"); return true;
     }
     TradeData* const window = bot->GetTradeData();
-    if (!window || window->GetTrader() != sender)
-    {
-        say("the trade did not open");
-        return true;
-    }
-    ::Playerbot::TradeShop::StoreEnchantJob(bot, sender->GetGUID(), piece->GetGUID(), window->GetSerial());
     say(name + " goes in the bottom slot of the trade: put your enchant on it and accept");
     TC_LOG_INFO("playerbot.v2", "[owner_order] [enchant] {} <- {}: \"{}\" -> {} ({}) in the not-traded slot, window {}", bot->GetName(),
         sender->GetName(), n, name, piece->IsEquipped() ? "worn" : "bags", window->GetSerial());

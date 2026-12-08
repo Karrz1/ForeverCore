@@ -2,6 +2,7 @@
 
 #include "Bot/SelfControl.h"
 #include "Session/SelfBotController.h"
+#include "Session/AddonRemote.h"
 #include "Bot/BotAI.h"
 #include "Bot/BotCommandParser.h"
 #include "Bot/BotPersonality.h"
@@ -1703,6 +1704,11 @@ void DispatchAssembled(WorldSession* sess, uint32 seq,
     {
         HandleSelfToggle(seq, sess, fields);
     }
+    else if (::Playerbot::V2::AddonRemote::Handles(mtype))
+    {
+        // ForeverBots Remote (the panel's remote inventory): its own file, the same send helpers.
+        ::Playerbot::V2::AddonRemote::Dispatch(sess, seq, mtype, fields, { &SendFields, &Escape, &PushEvent });
+    }
     else if (mtype == "ACK")
     {
         // Retry spool not implemented in v1 — silent drop.
@@ -1783,7 +1789,8 @@ bool OnAddonWhisper(Player* sender, Player* /*receiver*/,
             && mtype != "BOT_TRADE_VIEW"
             && mtype != "BOT_TRADE_ACCEPT"
             && mtype != "HIRE_REQ"
-            && mtype != "ASSIGN_REQ")
+            && mtype != "ASSIGN_REQ"
+            && !::Playerbot::V2::AddonRemote::Handles(mtype))   // an account of alts only owns no companion: the handler checks
             return false;
     }
 
@@ -1827,6 +1834,7 @@ bool OnAddonWhisper(Player* sender, Player* /*receiver*/,
 
 void OnSessionLogout(uint32 sessionAccountId)
 {
+    ::Playerbot::V2::AddonRemote::OnSessionLogout(sessionAccountId);
     {
         std::lock_guard lk(g_sys_mtx);
         g_sys_reply.erase(sessionAccountId);
