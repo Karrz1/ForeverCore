@@ -3829,6 +3829,12 @@ Result API::start_attack(ObjectGuid target, uint8 avoid_school_mask)
     if (tu == p_) return Result::InvalidTarget;
     if (!tu->IsAlive()) return Result::InvalidTarget;
 
+    // Combat chase bypasses move_to. A target on shore cannot be followed
+    // while the passenger coordinates are relative to a scheduled ship.
+    if (TransportBase const* ship = p_->GetTransport();
+        ship && ship->GetTransportGUID().IsMOTransport() && tu->GetTransport() != ship)
+        return Result::ServerRefused;
+
     // Friendly-fire gate. Unit::Attack() itself never validates hostility Ã¢Â€Â”
     // it happily arms the swing timer against a groupmate Ã¢Â€Â” and the spell
     // engine only rejects at cast time (BAD_TARGETS), so a friendly victim
