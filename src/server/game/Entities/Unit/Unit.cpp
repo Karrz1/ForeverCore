@@ -6724,6 +6724,21 @@ Minion* Unit::GetFirstMinion() const
     return nullptr;
 }
 
+// Pet::LoadPetFromDB claims the control slot before the asynchronous map insertion.
+static Pet* FindLoadingGuardianPet(Unit const& owner)
+{
+    ObjectGuid const guid = owner.GetPetGUID();
+    if (!guid.IsPet())
+        return nullptr;
+
+    for (Unit* controlled : owner.m_Controlled)
+        if (controlled->GetGUID() == guid && controlled->GetOwnerGUID() == owner.GetGUID())
+            if (Pet* pet = controlled->ToPet(); pet && pet->IsLoading())
+                return pet;
+
+    return nullptr;
+}
+
 Guardian* Unit::GetGuardianPet() const
 {
     ObjectGuid pet_guid = GetPetGUID();
@@ -6732,6 +6747,9 @@ Guardian* Unit::GetGuardianPet() const
         if (Creature* pet = ObjectAccessor::GetCreatureOrPetOrVehicle(*this, pet_guid))
             if (pet->HasUnitTypeMask(UNIT_MASK_GUARDIAN))
                 return (Guardian*)pet;
+
+        if (FindLoadingGuardianPet(*this))
+            return nullptr;
 
         TC_LOG_FATAL("entities.unit", "Unit::GetGuardianPet: Guardian {} not exist.", pet_guid.ToString());
         const_cast<Unit*>(this)->SetPetGUID(ObjectGuid::Empty);
@@ -6771,7 +6789,11 @@ void Unit::SetMinion(Minion *minion, bool apply)
         // Can only have one pet. If a new one is summoned, dismiss the old one.
         if (minion->IsGuardianPet())
         {
-            if (Guardian* oldPet = GetGuardianPet())
+            Guardian* oldPet = FindLoadingGuardianPet(*this);
+            if (!oldPet)
+                oldPet = GetGuardianPet();
+
+            if (oldPet)
             {
                 if (oldPet != minion && (oldPet->IsPet() || minion->IsPet() || oldPet->GetEntry() != minion->GetEntry()))
                 {

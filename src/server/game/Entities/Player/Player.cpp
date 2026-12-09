@@ -23941,10 +23941,26 @@ Pet* Player::GetPet() const
     return nullptr;
 }
 
+static Pet* GetPetForCleanup(Player const& owner)
+{
+    if (Pet* pet = owner.GetPet())
+        return pet;
+
+    // A pending load belongs to the owner but is not in the map's object store yet.
+    ObjectGuid const guid = owner.GetPetGUID();
+    if (guid.IsPet())
+        for (Unit* controlled : owner.m_Controlled)
+            if (controlled->GetGUID() == guid && controlled->GetOwnerGUID() == owner.GetGUID())
+                if (Pet* pet = controlled->ToPet(); pet && pet->IsLoading())
+                    return pet;
+
+    return nullptr;
+}
+
 void Player::RemovePet(Pet* pet, PetSaveMode mode, bool returnreagent)
 {
     if (!pet)
-        pet = GetPet();
+        pet = GetPetForCleanup(*this);
 
     if (pet)
     {
@@ -23990,10 +24006,13 @@ void Player::RemovePet(Pet* pet, PetSaveMode mode, bool returnreagent)
         return;
     }
 
-    pet->CombatStop();
+    if (!pet->IsLoading() || pet->IsInWorld())
+    {
+        pet->CombatStop();
 
-    // exit areatriggers before saving to remove auras applied by them
-    pet->ExitAllAreaTriggers();
+        // Exit area triggers before saving to remove auras applied by them.
+        pet->ExitAllAreaTriggers();
+    }
 
     // only if current pet in slot
     pet->SavePetToDB(mode);
@@ -30268,7 +30287,7 @@ void Player::EnablePetControlsOnDismount()
 
 void Player::UnsummonPetTemporaryIfAny()
 {
-    Pet* pet = GetPet();
+    Pet* pet = GetPetForCleanup(*this);
     if (!pet)
         return;
 

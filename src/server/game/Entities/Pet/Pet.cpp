@@ -402,6 +402,10 @@ bool Pet::LoadPetFromDB(Player* owner, uint32 petEntry, uint32 petnumber, bool c
 
         uint32 newPetIndex = std::distance(petStable->ActivePets.begin(), activePetItr);
 
+        // Cancel the previous load while its stable identity still matches the old pet.
+        if (petStable->CurrentPetIndex && !owner->GetPetGUID().IsEmpty())
+            owner->RemovePet(nullptr, PET_SAVE_NOT_IN_SLOT);
+
         petStable->SetCurrentActivePetIndex(newPetIndex);
     }
 
@@ -447,8 +451,8 @@ bool Pet::LoadPetFromDB(Player* owner, uint32 petEntry, uint32 petnumber, bool c
             // The owner's pet guid was assigned synchronously when the load began, before the pet
             // entered the world. Release it so the parked-pet retry can resummon — a dangling guid
             // would block ResummonPetTemporaryUnSummonedIfAny until relog or manual summon. This is
-            // a no-op if a newer pet already claimed the slot or RemovePet already cleared it.
-            if (ownerValid)
+            // RemovePet already detached a cancelled load. Only its callback may delete it.
+            if (ownerValid && !m_removed)
                 owner->SetMinion(this, false);
 
             delete this;
