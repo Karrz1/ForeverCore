@@ -7,6 +7,7 @@ The look (static/theme.css, static/app.js) is shared with the planned GM portal.
 
 Usage:
   py -3 support_server.py [config.json]                      run the site (default config: support_site.json next to this file)
+  py -3 support_server.py --check-config [config.json]       validate TLS and database read access, then exit
   py -3 support_server.py --make-token <bnetAccountId> <realmId> [config.json]
                                                               issue a 1 hour test token and print the URL (desktop browser test)
 Account page (/account): Battle.net account, game accounts, characters on every realm, and the authenticator (TOTP, any
@@ -2136,6 +2137,11 @@ class TLSServer(ThreadingHTTPServer):
 
 def main():
     args = sys.argv[1:]
+    if args and args[0] == '--check-config':
+        if len(args) > 2:
+            sys.exit('Usage: support_server.py --check-config [config.json]')
+        from support_preflight import check_config
+        sys.exit(check_config(args[1] if len(args) == 2 else os.path.join(HERE, 'support_site.json'), pymysql))
     if args and args[0] == '--make-token':
         load_config(args[3] if len(args) > 3 else os.path.join(HERE, 'support_site.json'))
         return make_token(int(args[1]), int(args[2]))
