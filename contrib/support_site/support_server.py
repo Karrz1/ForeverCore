@@ -12,6 +12,7 @@ Usage:
 Account page (/account): Battle.net account, game accounts, characters on every realm, and the authenticator (TOTP, any
 authenticator app). bnetserver asks for its code at login; secured accounts get the +4 backpack slots in game.
 Shop (/shop): shop points, premium status, selling gold on the Gold Market (premium accounts; ".shop goldlist" through RA).
+Shop catalog (/shop/catalog): browse published products and see recent purchases on the signed-in game account.
 Shop admin (/staff/shop, staff level >= shop_admin_level): products and tabs of the in-game Store, Gold Market listings,
 accounts (points, premium, Gold Market bans), the service fee. Product changes are pushed with ".shop reload" on every realm.
 
@@ -114,11 +115,35 @@ SHOP_PRESETS = {
 }
 GOLD_MARKET_MAX_GOLD = 200000
 GOLD_MARKET_MIN_PRICE = 2
+GOLD_MARKET_PRODUCT_BASE = 0x40000000  # TokenHandler.cpp adds the listing ID to this base.
 
 
 def shop_account(account_id):
     row = query_one(auth_db(), 'SELECT Points, Premium, GoldMarketBanned, GoldMarketBanReason FROM account_shop_points WHERE AccountID = %s', (account_id,))
     return row or {'Points': 0, 'Premium': 0, 'GoldMarketBanned': 0, 'GoldMarketBanReason': ''}
+
+
+def shop_catalog_products():
+    return query(world_db(), 'SELECT p.ID, p.GroupID, p.Name, p.Description, p.Price, p.NormalPrice, g.Name AS GroupName '
+                 'FROM shop_product p JOIN shop_group g ON g.ID = p.GroupID WHERE p.Enabled = 1 '
+                 'ORDER BY g.Ordering, g.ID, p.Ordering, p.ID')
+
+
+def shop_purchase_history(account_id):
+    return query(auth_db(), 'SELECT ProductID, Price, UNIX_TIMESTAMP(Time) AS purchased FROM shop_purchase_log '
+                 'WHERE AccountID = %s ORDER BY ID DESC LIMIT 20', (account_id,))
+
+
+def shop_purchase_names(purchases):
+    ids = tuple(dict.fromkeys(row['ProductID'] for row in purchases))
+    if not ids:
+        return {}
+    placeholders = ', '.join(['%s'] * len(ids))
+    try:
+        return {row['ID']: row['Name'] for row in query(world_db(), 'SELECT ID, Name FROM shop_product WHERE ID IN (%s)' % placeholders, ids)}
+    except pymysql.MySQLError:
+        # The receipt still has its original price and date when the world catalog is unavailable.
+        return {}
 
 
 def shop_setting(name, default):
@@ -737,7 +762,7 @@ class Handler(BaseHTTPRequestHandler):
                 continue
             href, ic, label, count = item
             active = current == href or (href == '/tickets' and current == '/ticket') or (href == '/armory' and current.startswith('/armory')) or \
-                (href == '/staff/shop' and current.startswith('/staff/shop'))
+                (href == '/shop' and current == '/shop/catalog') or (href == '/staff/shop' and current.startswith('/staff/shop'))
             links.append('<a href="%s" class="%s" title="%s">%s<span class="lbl">%s</span>%s</a>' % (
                 esc(href), 'on' if active else '', esc(label), icon(ic), esc(label), '<span class="count">%d</span>' % count if count else ''))
         nav = '<nav class="nav">%s</nav>' % ''.join(links)
@@ -1497,9 +1522,66 @@ class Handler(BaseHTTPRequestHandler):
         body = note + '<div class="cols"><div class="stack">%s%s</div><div class="stack">%s%s</div></div>' % (
             panel('Sell gold', sell, sub='Gold Market'),
             panel('My listings', mine, sub='%d of %d' % (len(listings), max_listings), flush=True),
-            panel('Shop account', status, right='<span class="tag green">Premium</span>' if acc['Premium'] else ''),
+            panel('Shop account', status + '<a class="btn" href="/shop/catalog">Browse catalog and purchase history</a>',
+                  right='<span class="tag green">Premium</span>' if acc['Premium'] else ''),
             panel('My realm transfers', moves, flush=True))
         self.page('Shop', body, 'Your shop points, and gold you sell to other players for points.')
+
+    def shop_catalog(self):
+        try:
+            products = shop_catalog_products()
+        except pymysql.MySQLError:
+            catalog = panel('Shop catalog', '<div class="empty">The shop catalog is temporarily unavailable.</div>', flush=True)
+        else:
+            groups = {p['GroupID']: p['GroupName'] for p in products}
+            selected = self.query.get('group', '')
+            if selected not in {str(group) for group in groups}:
+                selected = ''
+            search = self.query.get('q', '').strip()[:100]
+            search_term = search.casefold()
+            controls = ''
+            if groups:
+                options = '<option value="">All categories</option>' + ''.join(
+                    '<option value="%d"%s>%s</option>' % (group, ' selected' if str(group) == selected else '', esc(name))
+                    for group, name in groups.items())
+                controls = ('<form method="get" action="/shop/catalog" class="form-row">'
+                            '<label class="field"><span>Product name</span><input type="search" name="q" value="%s" maxlength="100"></label>'
+                            '<label class="field"><span>Category</span><select name="group">%s</select></label>'
+                            '<div class="actions"><button class="btn" type="submit">Filter</button>'
+                            '<a class="btn ghost" href="/shop/catalog">Clear</a></div></form>') % (esc(search), options)
+            rows = []
+            for product in products:
+                if (selected and str(product['GroupID']) != selected) or search_term not in product['Name'].casefold():
+                    continue
+                normal = ' <span class="muted"><s>%s</s></span>' % '{:,}'.format(product['NormalPrice']) if product['NormalPrice'] > product['Price'] else ''
+                rows.append('<tr><td><b>%s</b><div class="muted small">%s</div></td><td>%s</td><td class="num">%s%s</td></tr>' % (
+                    esc(product['Name']), esc(product['Description']), esc(product['GroupName']), '{:,}'.format(product['Price']), normal))
+            if rows:
+                catalog_content = ('<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Product</th><th>Category</th>'
+                                   '<th class="num">Points</th></tr></thead><tbody>%s</tbody></table></div>') % ''.join(rows)
+            else:
+                message = 'No products match these filters.' if products else 'There are no products in the catalog.'
+                catalog_content = '<div class="empty">%s</div>' % message
+            catalog = panel('Shop catalog', controls + catalog_content)
+
+        try:
+            purchases = shop_purchase_history(self.session['account'])
+        except pymysql.MySQLError:
+            history = '<div class="empty">Purchase history is temporarily unavailable.</div>'
+        else:
+            names_by_id = shop_purchase_names(purchases)
+            rows = []
+            for row in purchases:
+                product_id = row['ProductID']
+                name = names_by_id.get(product_id) or ('Gold Market purchase' if product_id > GOLD_MARKET_PRODUCT_BASE else 'Product #%d' % product_id)
+                rows.append('<tr><td>%s</td><td class="num">%s</td><td>%s</td></tr>' % (
+                    esc(name), '{:,}'.format(row['Price']), esc(fmt_time(row['purchased']))))
+            history = ('<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Product</th><th class="num">Points paid</th>'
+                       '<th>When</th></tr></thead><tbody>%s</tbody></table></div>') % ''.join(rows) if rows else '<div class="empty">No purchases yet.</div>'
+
+        return self.page('Shop catalog', '<div class="stack">%s%s<a href="/shop">Back to the Shop</a></div>' % (
+            catalog, panel('Recent purchases', history, flush=True)),
+            'Browse products and see the last 20 purchases on this game account. Check availability and buy in the in-game Shop.')
 
     def shop_gold_list(self):
         s = self.session
@@ -2042,6 +2124,7 @@ ROUTES = {
     ('POST', '/ticket/status'): Handler.ticket_status,
     ('GET', '/staff'): Handler.staff,
     ('GET', '/shop'): Handler.shop_page,
+    ('GET', '/shop/catalog'): Handler.shop_catalog,
     ('POST', '/shop/gold/list'): Handler.shop_gold_list,
     ('POST', '/shop/gold/cancel'): Handler.shop_gold_cancel,
     ('GET', '/staff/shop'): Handler.staff_shop,
