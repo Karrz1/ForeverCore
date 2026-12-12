@@ -7220,7 +7220,13 @@ std::shared_ptr<BotSnapshot const> BotSnapshotBuilder::Build(Player* p, BotAI* b
                 const double n = double(matched->Points.size());
                 const float cx = float(sx / n);
                 const float cy = float(sy / n);
-                const float cz = float(sz / n);
+                float cz = float(sz / n);
+                // About a third of the quest_poi_points rows have no height (Z = 0), which puts the goal below or above the ground where no
+                // path leads. Near the goal, where the bot walks to it in one go (idle:pursue_quest_goal), the height of the ground is
+                // taken instead. Not farther out: that would load distant grids.
+                if (cz == 0.f && uint32(matched->MapID) == p->GetMapId() && p->GetExactDist2d(cx, cy) < 300.f)
+                    if (float const ground = p->GetMap()->GetGridHeight(p->GetPhaseShift(), cx, cy); ground > INVALID_HEIGHT)
+                        cz = ground;
                 float radius_sq = 0.f;
                 for (auto const& pt : matched->Points)
                 {
