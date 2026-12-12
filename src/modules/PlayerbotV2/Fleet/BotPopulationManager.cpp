@@ -1283,6 +1283,7 @@ void BotPopulationManager::RunGearBackfill(uint32 now_ms)
         BotId const id = gear_scan_[gear_scan_pos_++];
         Player* p = ObjectAccessor::FindConnectedPlayer(ObjectGuid::Create<HighGuid::Player>(id));
         if (!p || !p->IsInWorld()) continue;
+        if (!p->GetSession() || !p->GetSession()->IsBot()) continue;   // a self bot: its spells and gear are up to its player
         TopUpSpellsOnce(p);
         // Before the re-gear cap and gate: a well-geared companion still needs its new spells.
         CompanionUpkeep(id, p);

@@ -558,6 +558,8 @@ WorldLocation FindCapitalRescuePos(bool alliance)
 void GlobalStuckRescue(Player* p, BotAI* ai)
 {
     if (!p || !ai) return;
+    // Not a self bot: a player on a real client is never teleported by the bot logic.
+    if (!p->GetSession() || !p->GetSession()->IsBot()) return;
     if (!p->IsInWorld()) return;
     if (p->IsBeingTeleported()) return;
     if (p->IsFlying() || p->IsFalling()) return;
@@ -3860,7 +3862,8 @@ void Module::OnLevelUp(Player* p, uint8 new_level)
     // class quest abilities and weapon skills, as the setup pipeline does for a bot it levels. Without this a questing bot
     // only trains when it happens to stand beside a trainer with a gold in its bag and keeps rank 1 for dozens of levels.
     // Talents follow by themselves: idle:apply_context_talents is keyed on the level and spends the new point along the build.
-    if (!Services::Registry().has(p->GetGUID().GetCounter()))
+    // Not a self bot: what the character of a player on a real client learns is up to the player.
+    if (!p->GetSession() || !p->GetSession()->IsBot() || !Services::Registry().has(p->GetGUID().GetCounter()))
         return;
     ::Playerbot::API api(p);
     api.purge_foreign_class_spells();
@@ -4179,8 +4182,8 @@ void Module::OnGroupMemberJoined(Group* /*g*/, Player* p)
     if (!initialized_) return;
     // A bot in a group rides when its leader does, so it has to hold the riding and mount spell its level allows. Companions get them in
     // their upkeep; a world bot a player invited had them only from the gear pass, if that had come round. learn_riding_free is
-    // idempotent and level-gated (nothing below 40).
-    if (p && Services::Registry().has(p->GetGUID().GetCounter()))
+    // idempotent and level-gated (nothing below 40). A self bot's riding is up to its player.
+    if (p && p->GetSession() && p->GetSession()->IsBot() && Services::Registry().has(p->GetGUID().GetCounter()))
         if (uint32 const changed = ::Playerbot::API(p).learn_riding_free())
             TC_LOG_INFO("playerbot.v2", "[mount] {} joined a group: riding and mount brought up to level {} ({} change(s))", p->GetName(),
                         uint32(p->GetLevel()), changed);
