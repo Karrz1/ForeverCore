@@ -6151,8 +6151,16 @@ SpellCastResult Spell::CheckCast(bool strict, int32* param1 /*= nullptr*/, int32
 
     if (m_caster->GetTypeId() == TYPEID_PLAYER && VMAP::VMapFactory::createOrGetVMapManager()->isLineOfSightCalcEnabled())
     {
+        // Classic.ShapeshiftIndoorsRules: default 1 (enabled/restrict) keeps Vanilla behaviour,
+        // shapeshift forms are refused indoors; 0 allows them indoors
+        bool const allowShapeshiftIndoors = !sWorld->getBoolConfig(CONFIG_CLASSIC_SHAPESHIFT_INDOORS_RULES);
+        // Shapeshift spells either apply SPELL_AURA_MOD_SHAPESHIFT directly (Bear Form, Cat Form, …)
+        // or are dummy spells like Travel Form (783) that carry stance requirements instead
+        bool const isShapeshiftSpell = m_spellInfo->HasAura(SPELL_AURA_MOD_SHAPESHIFT) ||
+            (m_spellInfo->Stances | m_spellInfo->StancesNot) != 0;
         if (m_spellInfo->HasAttribute(SPELL_ATTR0_ONLY_OUTDOORS) &&
-            !m_caster->IsOutdoors())
+            !m_caster->IsOutdoors() &&
+            !(allowShapeshiftIndoors && isShapeshiftSpell))
             return SPELL_FAILED_ONLY_OUTDOORS;
 
         if (m_spellInfo->HasAttribute(SPELL_ATTR0_ONLY_INDOORS) &&

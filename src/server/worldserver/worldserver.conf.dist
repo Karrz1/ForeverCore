@@ -5351,10 +5351,21 @@ Classic.OfficialFeatureFlags = 1
 #        Description: Vanilla mount rules: no mounting indoors (buildings, caves), walking indoors dismounts, and no mounting
 #                     in the Warsong Gulch start rooms while the doors are closed. The indoor test uses the WMO flags of
 #                     the vmaps (needs vmap.enableLOS).
-#        Default:     1 - (Enabled)
+#        Default:     1 - (Enabled, Vanilla Behaviour - Refused Indoors)
 #                     0 - (Disabled)
 
 Classic.MountIndoorsRules = 1
+
+#    Classic.ShapeshiftIndoorsRules
+#        Description: Vanilla shapeshift rules: refuse shapeshift forms (Travel Form, Bear Form, Cat Form,
+#                     Aquatic Form, Ghost Wolf, etc.) indoors like mounts. Travel Form carries
+#                     SPELL_ATTR0_ONLY_OUTDOORS in the client data and is normally refused indoors.
+#                     Set to 0 to allow shapeshifting indoors. Works with Classic.MountIndoorsRules:
+#                     mounts are still controlled by their own setting.
+#        Default:     1 - (Enabled, Vanilla Behaviour - Refused Indoors)
+#                     0 - (Disabled)
+
+Classic.ShapeshiftIndoorsRules = 1
 
 #    Classic.SecuredBagSlotsForAll
 #        Description: Every account gets the 4 extra backpack slots (and no "attach an Authenticator" prompt) that the

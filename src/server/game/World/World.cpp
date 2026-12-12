@@ -753,6 +753,7 @@ void World::LoadConfigSettings(bool reload)
         { .Name = "Loot.SharedEncounterLoot"sv, .DefaultValue = true, .Index = CONFIG_LOOT_SHARED_ENCOUNTER_LOOT },
         { .Name = "Load.Locales"sv, .DefaultValue = true, .Index = CONFIG_LOAD_LOCALES },
         { .Name = "Classic.MountIndoorsRules"sv, .DefaultValue = true, .Index = CONFIG_CLASSIC_MOUNT_INDOORS_RULES },
+        { .Name = "Classic.ShapeshiftIndoorsRules"sv, .DefaultValue = true, .Index = CONFIG_CLASSIC_SHAPESHIFT_INDOORS_RULES },
         { .Name = "Classic.SecuredBagSlotsForAll"sv, .DefaultValue = true, .Index = CONFIG_CLASSIC_SECURED_BAG_SLOTS_FOR_ALL },
         { .Name = "Classic.ForeverCreatureHealth"sv, .DefaultValue = true, .Index = CONFIG_CLASSIC_FOREVER_CREATURE_HEALTH },
         { .Name = "Classic.ForeverKillXp"sv, .DefaultValue = false, .Index = CONFIG_CLASSIC_FOREVER_KILL_XP },

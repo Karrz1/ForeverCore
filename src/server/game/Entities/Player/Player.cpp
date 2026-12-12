@@ -7240,7 +7240,25 @@ void Player::UpdateZoneAndAreaId()
 void Player::UpdateIndoorsOutdoorsAuras()
 {
     if (sWorld->getBoolConfig(CONFIG_VMAP_INDOOR_CHECK))
-        RemoveAurasWithAttribute(IsOutdoors() ? SPELL_ATTR0_ONLY_INDOORS : SPELL_ATTR0_ONLY_OUTDOORS);
+    {
+        if (!IsOutdoors() && !sWorld->getBoolConfig(CONFIG_CLASSIC_SHAPESHIFT_INDOORS_RULES))
+        {
+            // Classic.ShapeshiftIndoorsRules: 0 allows shapeshift forms indoors, keep their aura
+            // even though the spell carries SPELL_ATTR0_ONLY_OUTDOORS
+            for (AuraApplicationMap::iterator iter = m_appliedAuras.begin(); iter != m_appliedAuras.end();)
+            {
+                SpellInfo const* spell = iter->second->GetBase()->GetSpellInfo();
+                if (spell->HasAttribute(SPELL_ATTR0_ONLY_OUTDOORS) && !spell->HasAura(SPELL_AURA_MOD_SHAPESHIFT))
+                    RemoveAura(iter);
+                else
+                    ++iter;
+            }
+        }
+        else
+        {
+            RemoveAurasWithAttribute(IsOutdoors() ? SPELL_ATTR0_ONLY_INDOORS : SPELL_ATTR0_ONLY_OUTDOORS);
+        }
+    }
 
     // Classic: walking indoors dismounts
     if (HasAuraType(SPELL_AURA_MOUNTED) && IsMountRestrictedHere(false))
