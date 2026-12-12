@@ -1,0 +1,20 @@
+## Interface: 16001
+## Title: WoW Forever Bots
+## Notes: One-click PlayerbotV2 companions: add a bot of any class and role, call, dismiss and command your bots.
+## Author: Karrz
+## Version: 0.6.25
+## IconTexture: Interface\AddOns\ForeverBots\Textures\mono_fb64.tga
+## SavedVariables: ForeverBotsDB
+
+Locale_ruRU.lua
+ForeverBots_Hire.lua
+ForeverBots.lua
+ForeverBots_Net.lua
+ForeverBots_Windows.lua
+ForeverBots_Gear.lua
+ForeverBots_Quests.lua
+ForeverBots_Spec.lua
+ForeverBots_Finder.lua
+ForeverBots_Place.lua
+ForeverBots_Trade.lua
+ForeverBots_MicroMenu.lua
