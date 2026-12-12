@@ -871,6 +871,7 @@ void DispatchInGroup(BotAI& ai,
     }
     const bool engage_allowed =
         owner_passive || ai.owner_stance() == BotAI::OwnerStance::Aggressive || !staying;
+    bool aggressive_opened = false;   // the Aggressive stance opened on a mob on this tick (see fight_owns_movement)
     // Not in a battleground: BgDispatch (State_Idle) and the in-combat BG layer own movement and targets there. This chain trusts
     // creature victims at any range, so a teammate's fight with a mob pulled a bot off its ordered march (AV tower runs).
     // In the group's fight the target is GroupFightPick's (State_InCombat): this chain's Passive, leash and tank-first gates are its
@@ -1123,6 +1124,7 @@ void DispatchInGroup(BotAI& ai,
             for (auto const& u : snapshot.raw().combat.nearby_enemies)
             {
                 if (u.hp <= 0 || !u.in_los || u.no_xp_kill || u.is_pacified || u.untargetable) continue;
+                if (ai.start_attack_recently_refused(u.guid.GetCounter(), snapshot.published_at_ms())) continue;   // try the next one
                 const float ox = u.x - leader_member->x, oy = u.y - leader_member->y;
                 const float d2 = ox * ox + oy * oy;
                 if (d2 <= kR2 && d2 < best_dsq) { best_dsq = d2; assist_target = u.guid; }
@@ -1134,7 +1136,7 @@ void DispatchInGroup(BotAI& ai,
         if (!assist_target.IsEmpty() && assist_target != snapshot.victim() &&
             (aggressive_pick || !ThreatHoldActive(ai, snapshot, assist_target, &group)))
         {
-            emit.start_attack(assist_target);
+            aggressive_opened = emit.start_attack(assist_target) && aggressive_pick;
             ai.set_last_rule_fired("ingroup:assist");
             // Why a bot opened on its own (playtest, Deadmines 2026-10-15: "they run in as if not passive"): the stance, the order window
             // and the mob's state at the moment of the opener, once a second per bot at most.
@@ -1401,6 +1403,16 @@ void DispatchInGroup(BotAI& ai,
     // follow, formation and follow distance are out-of-combat behaviour (rule 6). Not for a bot far off, which still rejoins.
     if (ai.group_fight() && dist < kDetourMaxRange)
         fight_owns_movement = true;
+    // Aggressive stance: the mob this bot opened on is nobody's fight yet (no victim, and the leader is not on it), so none of the tests above
+    // hold, and the follow would take over on every tick: the bot would pick a mob and walk on behind its leader. The chase has the movement
+    // until the leash break above drops the mob.
+    if (!fight_owns_movement && dist < kDetourMaxRange && ai.owner_stance() == BotAI::OwnerStance::Aggressive && !group.leader_is_bot() &&
+        !snapshot.is_in_raid())
+    {
+        NearbyUnit const* av = snapshot.victim().IsEmpty() ? nullptr : snapshot.victim_info();
+        fight_owns_movement = aggressive_opened ||
+            (av && av->hp > 0 && DistanceXY(av->x, av->y, leader_member->x, leader_member->y) <= Services::Config().behavior_aggressive_radius_yd() + 10.0f);
+    }
     // The one answer to "does another layer own this bot's movement right now": the follow, the slot move and the recall all stand
     // down for it (a rooted bot cannot follow either).
     bool const movement_owned_elsewhere =
