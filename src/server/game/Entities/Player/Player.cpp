@@ -29571,6 +29571,13 @@ void Player::StoreLootItem(ObjectGuid lootWorldObjectGuid, uint8 lootSlot, Loot*
 
     if (!item || item->is_looted)
     {
+        // A slot the loot view already served (client 1.60.1.71346 auto-loot re-sends slots it has taken) is a
+        // repeated request, not an error: the item is already in the bag. Answer it silently instead of the
+        // client's "Already looted" popup. A slot outside the list (a stale window) keeps the error so the
+        // client refreshes it.
+        if (lootSlot < loot->items.size())
+            return;
+
         SendEquipError(EQUIP_ERR_LOOT_GONE, nullptr, nullptr);
         return;
     }
