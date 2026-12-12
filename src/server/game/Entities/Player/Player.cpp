@@ -11732,6 +11732,33 @@ InventoryResult Player::CanStoreItem(uint8 bag, uint8 slot, ItemPosCountVec &des
 
     // not specific bag or have space for partly store only in specific bag
 
+    bool const preferDedicatedBag = !pItem && (pProto->GetBagFamily() || pProto->IsCraftingReagent());
+    auto tryMergeBackpack = [&]() -> Optional<InventoryResult>
+    {
+        return tryHandleInvStoreResult(CanStoreItem_InInventorySlots(INVENTORY_SLOT_ITEM_START, inventorySlotEnd,
+            dest, pProto, count, true, pItem, bag, slot));
+    };
+    auto tryMergeGeneralBags = [&]() -> Optional<InventoryResult>
+    {
+        for (uint32 i = INVENTORY_SLOT_BAG_START; i < INVENTORY_SLOT_BAG_END; i++)
+        {
+            if (Optional<InventoryResult> handled = tryHandleBagStoreResult(
+                CanStoreItem_InBag(i, dest, pProto, count, true, true, pItem, bag, slot)))
+                return handled;
+        }
+        return std::nullopt;
+    };
+    auto tryMergeReagentBag = [&]() -> Optional<InventoryResult>
+    {
+        for (uint32 i = REAGENT_BAG_SLOT_START; i < REAGENT_BAG_SLOT_END; i++)
+        {
+            if (Optional<InventoryResult> handled = tryHandleBagStoreResult(
+                CanStoreItem_InBag(i, dest, pProto, count, true, true, pItem, bag, slot)))
+                return handled;
+        }
+        return std::nullopt;
+    };
+
     // search stack for merge to
     if (pProto->GetMaxStackSize() != 1)
     {
@@ -11746,9 +11773,10 @@ InventoryResult Player::CanStoreItem(uint8 bag, uint8 slot, ItemPosCountVec &des
         if (Optional<InventoryResult> res2 = tryHandleInvStoreResult(res))
             return *res2;
 
-        res = CanStoreItem_InInventorySlots(INVENTORY_SLOT_ITEM_START, inventorySlotEnd, dest, pProto, count, true, pItem, bag, slot);
-        if (Optional<InventoryResult> res2 = tryHandleInvStoreResult(res))
-            return *res2;
+        // Existing items keep the normal merge-first behavior. New items with a dedicated bag type try it first.
+        if (!preferDedicatedBag)
+            if (Optional<InventoryResult> res2 = tryMergeBackpack())
+                return *res2;
 
         // Classic 1.60: a profession or soul bag may sit in the reagent bag slot too (ITEM_FLAG5_CLASSIC_FITS_REAGENT_BAG_SLOT)
         if (pProto->GetBagFamily())
@@ -11761,22 +11789,13 @@ InventoryResult Player::CanStoreItem(uint8 bag, uint8 slot, ItemPosCountVec &des
             }
         }
 
-        if (pProto->IsCraftingReagent())
-        {
-            for (uint32 i = REAGENT_BAG_SLOT_START; i < REAGENT_BAG_SLOT_END; i++)
-            {
-                res = CanStoreItem_InBag(i, dest, pProto, count, true, true, pItem, bag, slot);
-                if (Optional<InventoryResult> res2 = tryHandleBagStoreResult(res))
-                    return *res2;
-            }
-        }
-
-        for (uint32 i = INVENTORY_SLOT_BAG_START; i < INVENTORY_SLOT_BAG_END; i++)
-        {
-            res = CanStoreItem_InBag(i, dest, pProto, count, true, true, pItem, bag, slot);
-            if (Optional<InventoryResult> res2 = tryHandleBagStoreResult(res))
+        if (!preferDedicatedBag && pProto->IsCraftingReagent())
+            if (Optional<InventoryResult> res2 = tryMergeReagentBag())
                 return *res2;
-        }
+
+        if (!preferDedicatedBag)
+            if (Optional<InventoryResult> res2 = tryMergeGeneralBags())
+                return *res2;
     }
 
     // search free slot - key ring case (keys go on the key ring before any bag, like the client's own sorting)
@@ -11800,12 +11819,24 @@ InventoryResult Player::CanStoreItem(uint8 bag, uint8 slot, ItemPosCountVec &des
 
     if (pProto->IsCraftingReagent())
     {
+        if (preferDedicatedBag && pProto->GetMaxStackSize() != 1)
+            if (Optional<InventoryResult> res2 = tryMergeReagentBag())
+                return *res2;
+
         for (uint32 i = REAGENT_BAG_SLOT_START; i < REAGENT_BAG_SLOT_END; i++)
         {
             res = CanStoreItem_InBag(i, dest, pProto, count, false, true, pItem, bag, slot);
             if (Optional<InventoryResult> res2 = tryHandleBagStoreResult(res))
                 return *res2;
         }
+    }
+
+    if (preferDedicatedBag && pProto->GetMaxStackSize() != 1)
+    {
+        if (Optional<InventoryResult> res2 = tryMergeBackpack())
+            return *res2;
+        if (Optional<InventoryResult> res2 = tryMergeGeneralBags())
+            return *res2;
     }
 
     if (pItem && pItem->IsNotEmptyBag())
