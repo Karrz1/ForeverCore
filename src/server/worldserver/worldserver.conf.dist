@@ -5247,7 +5247,10 @@ Classic.AdventureGuide = 0
 #    Classic.OpcodeGroupShift
 #        Description: Client 1.60.1.70291 numbers the message groups one higher than 70245 (and changed some packet and
 #                     update field layouts). -1 picks it from the realm's game build (realmlist.gamebuild >= 70291).
-#        Default:     -1 - (From the realm build)
+#                     A realm with gamebuild 0 serves any client build: it always uses the newest numbering, because
+#                     SMSG_AUTH_CHALLENGE is sent before CMSG_AUTH_SESSION says which build connected (70291+ clients
+#                     accept that; older ones cannot finish the handshake).
+#        Default:     -1 - (From the realm build; gamebuild 0: 70291+)
 #                      0 - (70245 and older)
 #                      1 - (70291 and newer)
 
