@@ -974,6 +974,8 @@ public:
             return OwnerStance::Passive;
         return set;
     }
+    // The stance as the owner ordered it, without a self bot's features: what is stored (BotCommandParser PersistOwnerOrders).
+    OwnerStance ordered_stance() const { return OwnerStance(orders_.stance.load(std::memory_order_relaxed)); }
     bool set_owner_stance(OwnerStance st) { return orders_.stance.exchange(uint8_t(st), std::memory_order_relaxed) != uint8_t(st); }
     // Starts no fight on its own: Defensive (Passive) or the full Passive (NoFight).
     bool owner_passive() const { OwnerStance const st = owner_stance(); return st == OwnerStance::Passive || st == OwnerStance::NoFight; }

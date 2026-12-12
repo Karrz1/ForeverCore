@@ -126,7 +126,7 @@ void ApplyClassicRoleSpec(Player const* p, ::Playerbot::Role role)
 
 // An owner's `/setrole` on a companion is its declared role: stored with it (Role::Unknown clears) so a relog or
 // `.bot call` pins the same role again instead of re-inferring one from its talents.
-// The owner's standing orders on a companion ("loot all", "gather on") are stored with it, so a relog, `.bot call` or restart keeps them
+// The owner's standing orders on a companion ("loot all", "gather on", the stance) are stored with it, so a relog, `.bot call` or restart keeps them
 // (Alex Black Cat, RU general 11-21: an alt's gather and loot all were gone after every relog). Bots nobody owns are not written.
 void PersistOwnerOrders(Player const* p, ::Playerbot::BotAI const* ai)
 {
@@ -136,7 +136,8 @@ void PersistOwnerOrders(Player const* p, ::Playerbot::BotAI const* ai)
     if (::Playerbot::Services::Owners().GetOwner(id).account_id == 0)
         return;
     using OR = ::Playerbot::OwnerRegistry;
-    uint8 const orders = (ai->loot_all() ? OR::kOwnerOrderLootAll : 0) | (ai->gather_ordered() ? OR::kOwnerOrderGather : 0);
+    uint8 const orders = (ai->loot_all() ? OR::kOwnerOrderLootAll : 0) | (ai->gather_ordered() ? OR::kOwnerOrderGather : 0) |
+        uint8((uint8(ai->ordered_stance()) << OR::kOwnerOrderStanceShift) & OR::kOwnerOrderStance);
     ::Playerbot::Services::Owners().SaveOwnerOrders(id, orders);
 }
 
@@ -1892,6 +1893,7 @@ bool OwnerWordOrder(Player* sender, Player* bot, std::string const& n)
         {
             if (ai->set_owner_stance(BotAI::OwnerStance::NoFight))
                 TC_LOG_INFO("playerbot.v2", "[owner_order] {} <- {}: passive (attacks nothing, heals and buffs only)", me, sender->GetName());
+            PersistOwnerOrders(bot, ai);
             ai->close_owner_order_window();
             if (ai->owner_command() == BotAI::OwnerCommand::Engage)
                 ai->exit_manual();
@@ -1910,6 +1912,7 @@ bool OwnerWordOrder(Player* sender, Player* bot, std::string const& n)
         {
             if (ai->set_owner_stance(BotAI::OwnerStance::Passive))
                 TC_LOG_INFO("playerbot.v2", "[owner_order] {} <- {}: defensive (starts no fights until attack / pull)", me, sender->GetName());
+            PersistOwnerOrders(bot, ai);
             // Defensive after an Attack / Pull ends that order's 15 s window and its Engage at once; a Stay / Hold is kept.
             ai->close_owner_order_window();
             if (ai->owner_command() == BotAI::OwnerCommand::Engage)
@@ -1926,6 +1929,7 @@ bool OwnerWordOrder(Player* sender, Player* bot, std::string const& n)
             if (ai->set_owner_stance(BotAI::OwnerStance::Aggressive))
                 TC_LOG_INFO("playerbot.v2", "[owner_order] {} <- {}: aggressive (attacks hostiles within {:.0f} yd of the owner)", me,
                             sender->GetName(), Services::Config().behavior_aggressive_radius_yd());
+            PersistOwnerOrders(bot, ai);
             // A Stay / Hold stays: aggressive changes the stance only (it used to cancel the Stay silently).
             if (!ai->holding_position(GameTime::GetGameTimeMS()))
             {
