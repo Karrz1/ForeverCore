@@ -228,17 +228,22 @@ namespace
     uint32 FillGap(Player* leader, LfgRoleGap gap, uint32 size, std::string& report)
     {
         uint32 started = 0;
+        // A started bot joins seconds later, so the members to come are counted here. By the group's own count, a full group that lacks
+        // two roles would make room only for the first bot and end up one over its size.
+        Group const* const before = leader->GetGroup();
+        uint32 expected = before ? before->GetMembersCount() : 1;
         auto add = [&](uint8 cls, Playerbot::Role role, uint8 count)
         {
             for (uint8 i = 0; i < count; ++i)
             {
-                if (Group const* group = leader->GetGroup(); group && group->GetMembersCount() >= size)
+                if (expected >= size)
                 {
                     if (role == Playerbot::Role::Dps || !DropDamageBot(leader, report))
                     {
                         report += " The group is full.";
                         return;
                     }
+                    --expected;
                 }
                 // A group of more than 5 is a raid: the first companion makes the group, the next ones need it converted before they
                 // are invited. The open-world companion cap does not apply here, the dungeon's own limit does (inside an instance).
@@ -258,6 +263,7 @@ namespace
                     return;
                 }
                 ++started;
+                ++expected;
             }
         };
         add(CLASS_WARRIOR, Playerbot::Role::Tank, gap.tank);
