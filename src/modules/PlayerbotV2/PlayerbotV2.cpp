@@ -1056,7 +1056,8 @@ void Module::Init()
 // that's nowhere near where it was (the follow_recall spam in the logs). Only
 // a group that contains a human is allowed to persist. And once that human has
 // been logged out for more than 30 minutes, the group is disbanded too — the
-// bots would otherwise follow an absent leader forever.
+// bots would otherwise follow an absent leader forever. The exception is a
+// group whose bots are all somebody's companions: they wait for their owner.
 //
 // Two entry points:
 //   * on_shutdown=true  (Module::Shutdown): disband every pure-bot group so
@@ -1170,6 +1171,17 @@ namespace
             if (any_human_online)
             {
                 g_group_humans_offline_since.erase(gid);   // reset the AFK timer
+                continue;
+            }
+            // Companions only: the party stays together, or a player who was away for longer than that would come back to none.
+            bool const has_world_bot = std::ranges::any_of(group->GetMemberSlots(), [](Group::MemberSlot const& slot)
+            {
+                BotId const id = slot.guid.GetCounter();
+                return Services::Lifecycle().is_bot(id) && Services::Owners().GetOwner(id).account_id == 0;
+            });
+            if (!has_world_bot)
+            {
+                g_group_humans_offline_since.erase(gid);
                 continue;
             }
             // All humans offline — start / check the 30-min disband timer.
