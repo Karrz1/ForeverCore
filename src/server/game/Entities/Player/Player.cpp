@@ -7241,14 +7241,25 @@ void Player::UpdateIndoorsOutdoorsAuras()
 {
     if (sWorld->getBoolConfig(CONFIG_VMAP_INDOOR_CHECK))
     {
-        if (!IsOutdoors() && !sWorld->getBoolConfig(CONFIG_CLASSIC_SHAPESHIFT_INDOORS_RULES))
+        if (!IsOutdoors())
         {
-            // Classic.ShapeshiftIndoorsRules: 0 allows shapeshift forms indoors, keep their aura
-            // even though the spell carries SPELL_ATTR0_ONLY_OUTDOORS
+            // Walking indoors: remove outdoor-only auras.
+            // Mounts are never removed for simply walking indoors — mounting itself is
+            // blocked by Spell.cpp when Classic.MountIndoorsRules = 1, but riding an
+            // already-active mount inside is allowed.
+            // Shapeshifts are kept when Classic.ShapeshiftIndoorsRules = 0,
+            // removed when = 1 (Vanilla behaviour).
+            bool const allowShapeshiftIndoors = !sWorld->getBoolConfig(CONFIG_CLASSIC_SHAPESHIFT_INDOORS_RULES);
             for (AuraApplicationMap::iterator iter = m_appliedAuras.begin(); iter != m_appliedAuras.end();)
             {
                 SpellInfo const* spell = iter->second->GetBase()->GetSpellInfo();
-                if (spell->HasAttribute(SPELL_ATTR0_ONLY_OUTDOORS) && !spell->HasAura(SPELL_AURA_MOD_SHAPESHIFT))
+                if (spell->HasAura(SPELL_AURA_MOUNTED))
+                {
+                    ++iter;  // never dismount for walking indoors
+                    continue;
+                }
+                if (spell->HasAttribute(SPELL_ATTR0_ONLY_OUTDOORS) &&
+                    !(spell->HasAura(SPELL_AURA_MOD_SHAPESHIFT) && allowShapeshiftIndoors))
                     RemoveAura(iter);
                 else
                     ++iter;
@@ -7256,11 +7267,12 @@ void Player::UpdateIndoorsOutdoorsAuras()
         }
         else
         {
-            RemoveAurasWithAttribute(IsOutdoors() ? SPELL_ATTR0_ONLY_INDOORS : SPELL_ATTR0_ONLY_OUTDOORS);
+            // Walking outdoors: strip indoor-only auras (unchanged Vanilla behavior)
+            RemoveAurasWithAttribute(SPELL_ATTR0_ONLY_INDOORS);
         }
     }
 
-    // Classic: walking indoors dismounts
+    // Belt and suspenders: explicit indoor mount check (checkStartArea = false = walking indoors)
     if (HasAuraType(SPELL_AURA_MOUNTED) && IsMountRestrictedHere(false))
         RemoveAurasByType(SPELL_AURA_MOUNTED);
 }
@@ -7269,6 +7281,11 @@ void Player::UpdateIndoorsOutdoorsAuras()
 bool Player::IsMountRestrictedHere(bool checkStartArea) const
 {
     if (!sWorld->getBoolConfig(CONFIG_CLASSIC_MOUNT_INDOORS_RULES))
+        return false;
+
+    // never dismount for simply walking indoors: mounting is still blocked by the spell check
+    // above (checkStartArea == true), but riding an already-active mount inside is allowed
+    if (!checkStartArea)
         return false;
 
     if (Battleground const* bg = GetBattleground(); bg && !bg->isArena())
