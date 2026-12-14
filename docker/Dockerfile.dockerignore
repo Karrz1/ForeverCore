@@ -1,0 +1,7 @@
+# Build context is the repository root. Send the sources, not the history, and of docker/ only the two scripts the
+# image needs (never data/, certs/ or .env).
+.git
+build*/
+docker/*
+!docker/entrypoint.sh
+!docker/extract.sh

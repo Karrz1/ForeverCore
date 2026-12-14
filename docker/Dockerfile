@@ -1,0 +1,108 @@
+# ForeverCore (WoW Forever client 1.60.1) built from this checkout. Only Docker is needed, from the repository root:
+#   docker build -f docker/Dockerfile -t forevercore .
+# (docker compose does the same from docker/docker-compose.yml.)
+#
+# build:      compile worldserver, bnetserver (with the PlayerbotV2 bots) and the map extractors
+# tdb:        download the Forever database release (world + hotfixes)
+# bot-bridge: the bots' language model bridge (src/modules/PlayerbotV2/tools/bot_bridge_ollama.py)
+# runtime:    slim image for worldserver, bnetserver and the extractor (the default target)
+
+ARG UBUNTU_VERSION=24.04
+
+############################ build ############################
+FROM ubuntu:${UBUNTU_VERSION} AS build
+
+ARG DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        ca-certificates cmake make gcc g++ clang \
+        libmysqlclient-dev libssl-dev libbz2-dev libreadline-dev libncurses-dev libboost-all-dev \
+    && rm -rf /var/lib/apt/lists/*
+
+# Only what CMake reads, so editing docker/ (the entrypoint) or the docs never recompiles the core
+WORKDIR /src/TrinityCore
+COPY CMakeLists.txt PreLoad.cmake revision_data.h.in.cmake ./
+COPY cmake/ cmake/
+COPY dep/ dep/
+COPY tests/ tests/
+COPY sql/ sql/
+COPY src/ src/
+
+# BUILD_JOBS: lower it on small machines (GCC needs ~2 GB RAM per job on the biggest files)
+ARG BUILD_JOBS=4
+# TOOLS=1: also build mapextractor / vmap4extractor / vmap4assembler / mmaps_generator
+ARG TOOLS=1
+WORKDIR /src/TrinityCore/build
+RUN cmake .. \
+        -DCMAKE_BUILD_TYPE=Release \
+        -DCMAKE_INSTALL_PREFIX=/opt/trinitycore \
+        -DTOOLS=${TOOLS} \
+        -DWITH_WARNINGS=0 \
+        -DWITHOUT_GIT=1 \
+        -DBUILD_PLAYERBOT_V2=1 \
+    && make -j"${BUILD_JOBS}" \
+    && make install
+
+# CascLib opens every CASC file O_RDWR on Linux, which fails (EROFS) on the read-only client mount used by the
+# extractor service. Fall back to O_RDONLY: the extractors only read. (Separate layer: incremental rebuild only.)
+RUN sed -i 's|handle = open(szFileName, oflag \| O_LARGEFILE);|handle = open(szFileName, oflag \| O_LARGEFILE);\n        if(handle == -1 \&\& oflag == O_RDWR \&\& (errno == EROFS \|\| errno == EACCES))\n            handle = open(szFileName, O_RDONLY \| O_LARGEFILE);|' \
+        /src/TrinityCore/dep/CascLib/src/common/FileStream.cpp \
+    && grep -q "errno == EROFS" /src/TrinityCore/dep/CascLib/src/common/FileStream.cpp \
+    && make -j"${BUILD_JOBS}" \
+    && make install
+
+############################ database release ############################
+FROM ubuntu:${UBUNTU_VERSION} AS tdb
+
+ARG DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl p7zip-full \
+    && rm -rf /var/lib/apt/lists/*
+
+ARG TDB_URL=https://github.com/Karrz1/ForeverCore/releases/download/forever-tdb-2026-10-14/TDB_full_forever_2026_10_14.7z
+WORKDIR /tdb
+RUN curl -fL --retry 3 -o tdb.7z "${TDB_URL}" \
+    && 7z e -y tdb.7z '*.sql' -r \
+    && rm tdb.7z \
+    # the dump creates its views with DEFINER=`trinity`@`localhost`: as any other account (e.g. trinity@'%' in the
+    # mysql container) that needs SUPER/SET_USER_ID and the import stops (error 1227). Without the clause the views
+    # belong to the importing user.
+    && sed -i -E 's#/\*!50013 DEFINER=`[^`]*`@`[^`]*` SQL SECURITY DEFINER \*/##' /tdb/*.sql \
+    && ! grep -l 'DEFINER=' /tdb/*.sql \
+    && ls -la /tdb
+
+############################ bot bridge ############################
+# The PlayerbotV2 bot bridge (src/modules/PlayerbotV2/BOT_BRIDGE.md): reads the worldserver's bridge folder, asks a
+# language model on an OpenAI-style service (Ollama by default) what each bot says and does, writes the answers back.
+# Standard library only.
+#   docker build --target bot-bridge -f docker/Dockerfile .
+FROM python:3.12-slim AS bot-bridge
+COPY src/modules/PlayerbotV2/tools/bot_bridge_ollama.py /app/bot_bridge_ollama.py
+ENV PYTHONUNBUFFERED=1
+ENTRYPOINT ["python", "/app/bot_bridge_ollama.py"]
+
+############################ runtime ############################
+FROM ubuntu:${UBUNTU_VERSION}
+
+ARG DEBIAN_FRONTEND=noninteractive
+# mysql-client is required: the TrinityCore DB updater shells out to the `mysql` binary
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        ca-certificates tzdata mysql-client \
+        libmysqlclient21 libssl3t64 libbz2-1.0 libreadline8t64 libncurses6 \
+        libboost-filesystem1.83.0 libboost-program-options1.83.0 libboost-regex1.83.0 \
+        libboost-locale1.83.0 libboost-thread1.83.0 libboost-iostreams1.83.0 \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY --from=build /opt/trinitycore /opt/trinitycore
+# The updater looks for sql/ under the source directory baked in at build time
+COPY --from=build /src/TrinityCore/sql /src/TrinityCore/sql
+# The bots' in-game add-ons, matching this server's bot code, for handing out to players
+COPY --from=build /src/TrinityCore/src/modules/PlayerbotV2/Addon /opt/trinitycore/addons
+# worldserver's auto-setup imports TDB_full_*.sql from its working directory
+COPY --from=tdb /tdb/ /opt/trinitycore/bin/
+COPY docker/entrypoint.sh docker/extract.sh /usr/local/bin/
+RUN chmod +x /usr/local/bin/entrypoint.sh /usr/local/bin/extract.sh \
+    && mkdir -p /opt/trinitycore/data /opt/trinitycore/logs /opt/trinitycore/certs /opt/trinitycore/overrides
+
+ENV LD_LIBRARY_PATH=/opt/trinitycore/lib
+WORKDIR /opt/trinitycore/bin
+ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
+CMD ["worldserver"]
