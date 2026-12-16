@@ -656,12 +656,21 @@
     var el;
     if (/\.(mp4|webm)$/.test(name)) {
       el = document.createElement('video');
-      el.muted = true; el.loop = true; el.playsInline = true; el.autoplay = !still;
-      el.setAttribute('muted', ''); el.setAttribute('playsinline', ''); el.preload = 'auto';
+      // the owner chose a video, so it plays even with reduced motion (only the sparks stay off then);
+      // where the browser blocks autoplay (energy saver, iOS low power) it starts on the first tap or key
+      el.muted = true; el.loop = true; el.playsInline = true; el.autoplay = true;
+      el.setAttribute('muted', ''); el.setAttribute('playsinline', ''); el.setAttribute('autoplay', ''); el.preload = 'auto';
       el.src = '/' + name;
+      var start = function () { el.play().catch(function () {}); };
+      el.addEventListener('canplay', start, { once: true });
+      ['pointerdown', 'keydown', 'touchstart'].forEach(function (type) {
+        document.addEventListener(type, function kick() {
+          if (!el.paused) { document.removeEventListener(type, kick); return; }
+          start();
+        });
+      });
       document.addEventListener('visibilitychange', function () {
-        if (still) return;
-        if (document.hidden) el.pause(); else el.play().catch(function () {});
+        if (document.hidden) el.pause(); else start();
       });
     } else {
       el = document.createElement('img');
