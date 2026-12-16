@@ -3707,6 +3707,8 @@ private:
     bool   was_resting_ = false;
     uint32 rest_stood_ms_ = 0;
     uint32 last_resting_ms_ = 0;
+    uint32 rest_walk_off_ms_ = 0;   // the anchor first moved during this rest (0: not yet / not resting), Classic::LedRestKeepsSeat
+    bool   rest_follow_dropped_ = false;   // the rest leash dropped the FOLLOW generator for this rest
     std::vector<std::pair<ObjectGuid, uint32>> chase_unreachable_;   // target, until (ms)
     int32  rest_aura_left_ms_ = -1;
     std::atomic<bool> stay_return_set_{false};
@@ -6173,6 +6175,31 @@ public:
     uint32 since_rest_broken_ms(uint32 now_ms) const
     {
         return rest_stood_ms_ != 0 && now_ms >= rest_stood_ms_ ? now_ms - rest_stood_ms_ : ~0u;
+    }
+    // The rest leash (Classic::LedRestKeepsSeat): since the follow anchor first moved during the bot's current rest (0: it has not, or the
+    // bot is not resting). Noted by the follow every tick; a rest that ends clears it.
+    uint32 rest_walk_off_ms(bool resting, bool anchor_moving, uint32 now_ms)
+    {
+        if (!resting)
+        {
+            rest_walk_off_ms_ = 0;
+            rest_follow_dropped_ = false;
+            return 0;
+        }
+        if (rest_walk_off_ms_ == 0 && anchor_moving)
+            rest_walk_off_ms_ = now_ms ? now_ms : 1u;
+        if (rest_walk_off_ms_ == 0 || now_ms < rest_walk_off_ms_)
+            return 0;
+        return now_ms - rest_walk_off_ms_ ? now_ms - rest_walk_off_ms_ : 1u;
+    }
+    // Once per rest: true the first time it is asked. The FOLLOW generator a bot sat down with survives StopMoving and re-splines the bot
+    // toward the anchor once he leaves its range, which stands it up whatever the rules decide; the leash drops it once (Clear + MoveIdle).
+    bool take_rest_follow_drop()
+    {
+        if (rest_follow_dropped_)
+            return false;
+        rest_follow_dropped_ = true;
+        return true;
     }
     // Since the bot was last seen eating / drinking (~0u: never). The "drinking" line is said once per rest (Classic::SayDrinkingIfDue).
     uint32 since_resting_ms(uint32 now_ms) const
