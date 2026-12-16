@@ -306,6 +306,7 @@ RegisterPanel.DiscordUrl = ""
 #                     Files missing there come from the built-in page.
 #                     A background.mp4 / .webm / .webp / .jpg there becomes the page
 #                     background (a video loops muted; keep it under about 15 MB).
+#                     A logo.svg / .webp / .png there replaces the built-in crest.
 #        Default:     "" - the built-in page
 
 RegisterPanel.WebRoot = ""

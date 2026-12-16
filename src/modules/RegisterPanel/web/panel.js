@@ -674,6 +674,17 @@
     return true;
   }
 
+  // an owner's logo (logo.* in RegisterPanel.WebRoot) replaces the built-in crest
+  function mountLogo(name) {
+    var crest = document.querySelector('.crest');
+    if (!crest || !name || !/^logo\.(svg|webp|png)$/.test(name)) return;
+    var img = document.createElement('img');
+    img.className = 'crest-art crest-own';
+    img.alt = (document.getElementById('realmName') || {}).textContent || 'Logo';
+    img.src = '/' + name;
+    img.onload = function () { crest.textContent = ''; crest.appendChild(img); };
+  }
+
   function ambient(withMedia) {
     var canvas = document.getElementById('portal');
     if (!canvas || !canvas.getContext || still) return;
@@ -735,7 +746,7 @@
 
   function boot() {
     fetch('/api/info', { cache: 'no-store' }).then(function (r) { return r.json(); })
-      .then(function (info) { ambient(mountBackground(info && info.background)); })
+      .then(function (info) { mountLogo(info && info.logo); ambient(mountBackground(info && info.background)); })
       .catch(function () { ambient(false); });
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);

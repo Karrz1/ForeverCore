@@ -124,7 +124,7 @@ Errors come back as `{"ok":false,"error":"<code>"}` with a fitting HTTP status. 
 
 ## Customizing the page
 
-Set `RegisterPanel.WebRoot` to a folder. Any of `index.html`, `panel.css`, `panel.js`, `i18n.js`, `favicon.svg` found there replaces the built-in copy, and the rest stays built-in. The join script is always the built-in one. Keep in mind the Content-Security-Policy: no inline scripts or styles, and no external hosts. A background of your own goes there too: `background.mp4`, `background.webm`, `background.webp` or `background.jpg` (the first one found, checked at start and on `.reload config`) fills the page behind the forms, a video plays muted in a loop; without one the page shows its built-in glow. The panel sends the file whole (no range requests), so keep a video small (about 15 MB) or older Safari may not play it.
+Set `RegisterPanel.WebRoot` to a folder. Any of `index.html`, `panel.css`, `panel.js`, `i18n.js`, `favicon.svg` found there replaces the built-in copy, and the rest stays built-in. The join script is always the built-in one. Keep in mind the Content-Security-Policy: no inline scripts or styles, and no external hosts. A background of your own goes there too: `background.mp4`, `background.webm`, `background.webp` or `background.jpg` (the first one found, checked at start and on `.reload config`) fills the page behind the forms, a video plays muted in a loop; without one the page shows its built-in glow. The panel sends the file whole (no range requests), so keep a video small (about 15 MB) or older Safari may not play it. Likewise `logo.svg`, `logo.webp` or `logo.png` there replaces the built-in crest above the forms (use art you have the rights to).
 
 ## Tests
 

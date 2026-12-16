@@ -84,6 +84,8 @@ std::string_view ContentType(std::string_view name)
         return "image/jpeg";
     if (name.ends_with(".webp"))
         return "image/webp";
+    if (name.ends_with(".png"))
+        return "image/png";
     return "application/octet-stream";
 }
 
@@ -93,6 +95,16 @@ Web::EmbeddedFile const* FindEmbedded(std::string_view name)
         if (name == file.Name)
             return &file;
     return nullptr;
+}
+
+// the first of these file names that exists in the owner's web folder, or empty
+std::string FirstOwnerFile(std::string const& webRoot, std::initializer_list<char const*> names)
+{
+    if (!webRoot.empty())
+        for (char const* name : names)
+            if (std::ifstream(webRoot + "/" + name, std::ios::binary))
+                return name;
+    return {};
 }
 
 std::string ConfigString(std::string_view name, std::string_view def)
@@ -281,14 +293,9 @@ void Panel::LoadSettings(bool reload)
         "https://github.com/Karrz1/Karrz-playerbots-wow-forever/releases/latest/download/WoWForeverLauncher.exe"));
     s->DiscordUrl = SafeUrl(ConfigString("RegisterPanel.DiscordUrl", ""));
     s->WebRoot = ConfigString("RegisterPanel.WebRoot", "");
-    // an owner's own background (loop video or picture), looked up once per (re)load; the first one found wins
-    if (!s->WebRoot.empty())
-        for (char const* name : { "background.mp4", "background.webm", "background.webp", "background.jpg" })
-            if (std::ifstream(s->WebRoot + "/" + name, std::ios::binary))
-            {
-                s->Background = name;
-                break;
-            }
+    // an owner's own background (loop video or picture) and logo, looked up once per (re)load
+    s->Background = FirstOwnerFile(s->WebRoot, { "background.mp4", "background.webm", "background.webp", "background.jpg" });
+    s->Logo = FirstOwnerFile(s->WebRoot, { "logo.svg", "logo.webp", "logo.png" });
     s->PublicUrl = SafeUrl(ConfigString("RegisterPanel.PublicUrl", ""));
     while (!s->PublicUrl.empty() && s->PublicUrl.back() == '/')
         s->PublicUrl.pop_back();
@@ -706,6 +713,8 @@ Panel::RequestHandlerResult Panel::Handle(Trinity::Net::Http::AbstractSocket& so
             ServeFile(context, path.substr(1), *settings);
         else if (get && !settings->Background.empty() && path.substr(1) == settings->Background)
             ServeFile(context, settings->Background, *settings);
+        else if (get && !settings->Logo.empty() && path.substr(1) == settings->Logo)
+            ServeFile(context, settings->Logo, *settings);
         else if (get && path == "/api/info")
             ServeInfo(context, *settings);
         else if (get && path == "/api/challenge")
@@ -815,7 +824,7 @@ void Panel::ServeInfo(RequestContext& context, Settings const& settings)
         "\"open\":{},\"invite\":{},\"nameCheck\":{},\"domain\":\"{}\","
         "\"name\":{{\"min\":{},\"max\":{}}},\"password\":{{\"min\":{},\"max\":{}}},"
         "\"passwordChange\":{},\"recovery\":{},"
-        "\"join\":{},\"joinCode\":\"{}\",\"launcherUrl\":\"{}\",\"discordUrl\":\"{}\",\"background\":\"{}\",\"version\":\"{}\"}}",
+        "\"join\":{},\"joinCode\":\"{}\",\"launcherUrl\":\"{}\",\"discordUrl\":\"{}\",\"background\":\"{}\",\"logo\":\"{}\",\"version\":\"{}\"}}",
         Rules::JsonEscape(_realmName), Rules::JsonEscape(settings.Title), status,
         _players.load(std::memory_order_relaxed), _uptime.load(std::memory_order_relaxed), AccountCount(),
         settings.Open ? "true" : "false", settings.InviteCode.empty() ? "false" : "true", settings.NameCheck ? "true" : "false",
@@ -823,7 +832,8 @@ void Panel::ServeInfo(RequestContext& context, Settings const& settings)
         settings.NameMinLength, settings.NameMaxLength, settings.PasswordMinLength, settings.PasswordMaxLength,
         settings.PasswordChange ? "true" : "false", RecoveryOn(settings) ? "true" : "false",
         joinMode, joinMode == 1 ? Rules::JsonEscape(joinCode) : std::string(),
-        Rules::JsonEscape(settings.LauncherUrl), Rules::JsonEscape(settings.DiscordUrl), Rules::JsonEscape(settings.Background), PANEL_VERSION));
+        Rules::JsonEscape(settings.LauncherUrl), Rules::JsonEscape(settings.DiscordUrl),
+        Rules::JsonEscape(settings.Background), Rules::JsonEscape(settings.Logo), PANEL_VERSION));
 }
 
 void Panel::ServeChallenge(RequestContext& context, Settings const& settings, std::string const& ip)
