@@ -295,6 +295,16 @@ void Panel::LoadSettings(bool reload)
     s->WebRoot = ConfigString("RegisterPanel.WebRoot", "");
     // an owner's own background (loop video or picture) and logo, looked up once per (re)load
     s->Background = FirstOwnerFile(s->WebRoot, { "background.mp4", "background.webm", "background.webp", "background.jpg" });
+    if (!s->WebRoot.empty() && sConfigMgr->GetBoolDefault("RegisterPanel.Background.Hourly", true))
+    {
+        for (char const* scene : { "darkportal", "undercity", "darnassus", "ironforge", "thunderbluff", "stormwind", "valanaar", "orgrimmar" })
+        {
+            std::string prefix = std::string("backgrounds/") + scene + "/";
+            for (char const* filename : { "background.jpg", "background.mp4" })
+                if (std::ifstream(s->WebRoot + "/" + prefix + filename, std::ios::binary))
+                    s->BackgroundFiles.push_back(prefix + filename);
+        }
+    }
     s->Logo = FirstOwnerFile(s->WebRoot, { "logo.svg", "logo.webp", "logo.png" });
     s->PublicUrl = SafeUrl(ConfigString("RegisterPanel.PublicUrl", ""));
     while (!s->PublicUrl.empty() && s->PublicUrl.back() == '/')
@@ -713,6 +723,9 @@ Panel::RequestHandlerResult Panel::Handle(Trinity::Net::Http::AbstractSocket& so
             ServeFile(context, path.substr(1), *settings);
         else if (get && !settings->Background.empty() && path.substr(1) == settings->Background)
             ServeFile(context, settings->Background, *settings);
+        else if (get && path.starts_with("/backgrounds/") &&
+            std::find(settings->BackgroundFiles.begin(), settings->BackgroundFiles.end(), path.substr(1)) != settings->BackgroundFiles.end())
+            ServeFile(context, path.substr(1), *settings);
         else if (get && !settings->Logo.empty() && path.substr(1) == settings->Logo)
             ServeFile(context, settings->Logo, *settings);
         else if (get && path == "/api/info")
@@ -818,19 +831,26 @@ void Panel::ServeInfo(RequestContext& context, Settings const& settings)
     uint32 const joinMode = joinCode.empty() ? 0 : settings.ShowJoinCode;
     bool const ticked = _ticked.load(std::memory_order_acquire);
     std::string_view status = !ticked ? "starting" : World::IsStopped() ? "stopping" : "up";
+    std::string files;
+    for (std::string const& file : settings.BackgroundFiles)
+    {
+        if (!files.empty())
+            files += ',';
+        files += "\"" + Rules::JsonEscape(file) + "\"";
+    }
 
     SetJson(context, http::status::ok, Trinity::StringFormat(
         "{{\"realm\":\"{}\",\"title\":\"{}\",\"status\":\"{}\",\"players\":{},\"uptime\":{},\"accounts\":{},"
         "\"open\":{},\"invite\":{},\"nameCheck\":{},\"domain\":\"{}\","
         "\"name\":{{\"min\":{},\"max\":{}}},\"password\":{{\"min\":{},\"max\":{}}},"
-        "\"passwordChange\":{},\"recovery\":{},"
+        "\"passwordChange\":{},\"recovery\":{},\"backgroundFiles\":[{}],"
         "\"join\":{},\"joinCode\":\"{}\",\"launcherUrl\":\"{}\",\"discordUrl\":\"{}\",\"background\":\"{}\",\"logo\":\"{}\",\"version\":\"{}\"}}",
         Rules::JsonEscape(_realmName), Rules::JsonEscape(settings.Title), status,
         _players.load(std::memory_order_relaxed), _uptime.load(std::memory_order_relaxed), AccountCount(),
         settings.Open ? "true" : "false", settings.InviteCode.empty() ? "false" : "true", settings.NameCheck ? "true" : "false",
         Rules::JsonEscape(settings.AccountDomain),
         settings.NameMinLength, settings.NameMaxLength, settings.PasswordMinLength, settings.PasswordMaxLength,
-        settings.PasswordChange ? "true" : "false", RecoveryOn(settings) ? "true" : "false",
+        settings.PasswordChange ? "true" : "false", RecoveryOn(settings) ? "true" : "false", files,
         joinMode, joinMode == 1 ? Rules::JsonEscape(joinCode) : std::string(),
         Rules::JsonEscape(settings.LauncherUrl), Rules::JsonEscape(settings.DiscordUrl),
         Rules::JsonEscape(settings.Background), Rules::JsonEscape(settings.Logo), PANEL_VERSION));
