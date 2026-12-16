@@ -33,6 +33,25 @@ namespace Battlenet::Services
 {
 namespace Shared
 {
+namespace
+{
+// The realm picked in the launcher (the login ticket's "-<realm id>"), when it is online and the account may enter it. The game
+// is then shown that realm and its ruleset alone: no realm choice on the ruleset screen, which several realms of one ruleset (a
+// test realm beside the main one) would otherwise offer an administrator.
+std::shared_ptr<Realm const> GetPickedRealm(Session const* session)
+{
+    uint32 pickedRealmId = session->GetPickedRealmId();
+    if (!pickedRealmId || !session->GetGameAccountInfo())
+        return nullptr;
+
+    std::shared_ptr<Realm const> realm = sRealmList->GetRealm(Battlenet::RealmHandle(0, 0, pickedRealmId));
+    if (!realm || realm->PopulationLevel == RealmPopulationState::Offline || session->GetGameAccountInfo()->SecurityLevel < realm->AllowedSecurityLevel)
+        return nullptr;
+
+    return realm;
+}
+}
+
 std::string_view GameUtilities::ParseParamName(std::string_view command)
 {
     if (command.starts_with("Command_"sv))
@@ -139,6 +158,11 @@ uint32 GameUtilities::HandleGetAllValuesForAttribute(Session const* session, std
     switch (Trinity::HashFnv1a<>::GetHash(command))
     {
         case Trinity::HashFnv1a<>::GetHash("Command_RealmListRequest_v1"sv):
+            if (std::shared_ptr<Realm const> picked = GetPickedRealm(session))
+            {
+                responseValues.emplace_back(picked->Id.GetSubRegionAddress());
+                return ERROR_OK;
+            }
             // the game account is chosen with the realm list ticket, which a client asks for first; without it, a player's realms
             for (std::string& subRegion : sRealmList->GetSubRegions(session->GetGameAccountInfo() ? session->GetGameAccountInfo()->SecurityLevel : SEC_PLAYER))
                 responseValues.emplace_back(std::move(subRegion));
@@ -393,6 +417,9 @@ uint32 GameUtilities::GetSuperDistrictList(Session const* session,
     std::vector<std::pair<std::string_view, Variant>>& responseValues)
 {
     std::string superDistricts = sRealmList->GetClassicSuperDistrictListEntries();
+    if (std::shared_ptr<Realm const> picked = GetPickedRealm(session))
+        if (uint32 superDistrictId = GetClassicSuperDistrictForContentSet(picked->ContentSetId))
+            superDistricts = Trinity::StringFormat(R"({{"superDistrictID":{},"disallowLogin":false,"holdDownUntilTime":0}})", superDistrictId);
 
     std::string json = Trinity::StringFormat(R"(JSONSuperDistrictList:{{"superDistricts":[{}]}})", superDistricts);
     TC_LOG_DEBUG("session.rpc", "{} Param_SuperDistrictList = {}", session->GetClientInfo(), json);
