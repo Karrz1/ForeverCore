@@ -304,6 +304,8 @@ RegisterPanel.DiscordUrl = ""
 #        Description: Folder with your own copies of index.html, panel.css, panel.js,
 #                     i18n.js and favicon.svg (start from src/modules/RegisterPanel/web).
 #                     Files missing there come from the built-in page.
+#                     A background.mp4 / .webm / .webp / .jpg there becomes the page
+#                     background (a video loops muted; keep it under about 15 MB).
 #        Default:     "" - the built-in page
 
 RegisterPanel.WebRoot = ""

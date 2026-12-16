@@ -65,8 +65,26 @@ constexpr std::string_view JOIN_ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";  
 
 // ---------------------------------------------------------------------------------------------------------- names
 
+// one @, local part 1-64 chars, a dotted domain, printable ASCII without quotes/separators, at most 320 (MAX_BNET_EMAIL_STR)
+static bool IsPlausibleEmail(std::string_view email)
+{
+    std::size_t const at = email.find('@');
+    if (email.size() > 320 || at == 0 || at > 64 || at + 1 >= email.size() || email.find('@', at + 1) != std::string_view::npos)
+        return false;
+    for (char c : email)
+        if (uint8(c) < 0x21 || uint8(c) > 0x7E || c == '"' || c == '\\' || c == ',' || c == ';' || c == '<' || c == '>')
+            return false;
+    std::string_view const domain = email.substr(at + 1);
+    std::size_t const dot = domain.rfind('.');
+    return dot != std::string_view::npos && dot + 1 < domain.size() && IsAsciiAlnum(domain.front())
+        && domain.find("..") == std::string_view::npos;
+}
+
 NameError CheckAccountName(std::string_view name, std::size_t minLength, std::size_t maxLength)
 {
+    if (name.find('@') != std::string_view::npos)
+        return IsPlausibleEmail(name) ? NameError::None : NameError::BadEmail;
+
     if (name.size() < minLength)
         return NameError::TooShort;
     if (name.size() > maxLength)
@@ -84,6 +102,9 @@ NameError CheckAccountName(std::string_view name, std::size_t minLength, std::si
 
 std::string MakeLogin(std::string_view name, std::string_view domain)
 {
+    if (name.find('@') != std::string_view::npos)
+        return std::string(name);   // an e-mail address already is the whole login
+
     std::string login;
     login.reserve(name.size() + 1 + domain.size());
     login.append(name).append(1, '@').append(domain);
@@ -402,8 +423,16 @@ std::string NormalizeRecoveryCode(std::string_view input)
 
 bool WindowAllows(std::deque<Clock::time_point>& hits, Clock::time_point now, Seconds window, uint32 max)
 {
-    // TODO(human): decide whether one more event fits into the sliding window.
-    (void)hits; (void)now; (void)window; (void)max;
+    // forget the events that left the window (one exactly 'window' old is out, as in Prune)
+    while (!hits.empty() && now - hits.front() >= window)
+        hits.pop_front();
+
+    // a refused event is not recorded: the deque never grows past 'max', and a caller that keeps knocking is let in again as
+    // soon as its oldest counted event leaves the window
+    if (hits.size() >= max)
+        return false;
+
+    hits.push_back(now);
     return true;
 }
 

@@ -58,7 +58,7 @@ constexpr uint64 ACCOUNT_COUNT_CACHE = MINUTE;
 
 // What a page served by the panel may do: only talk to the panel itself, no inline script, no frames.
 constexpr std::string_view CONTENT_SECURITY_POLICY =
-    "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; "
+    "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; media-src 'self'; connect-src 'self'; "
     "base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
 
 uint64 UnixNow()
@@ -76,6 +76,14 @@ std::string_view ContentType(std::string_view name)
         return "text/javascript; charset=utf-8";
     if (name.ends_with(".svg"))
         return "image/svg+xml";
+    if (name.ends_with(".mp4"))
+        return "video/mp4";
+    if (name.ends_with(".webm"))
+        return "video/webm";
+    if (name.ends_with(".jpg"))
+        return "image/jpeg";
+    if (name.ends_with(".webp"))
+        return "image/webp";
     return "application/octet-stream";
 }
 
@@ -138,6 +146,7 @@ std::string_view NameErrorCode(Rules::NameError error)
         case Rules::NameError::TooLong: return "name_long";
         case Rules::NameError::BadCharacter: return "name_chars";
         case Rules::NameError::BadEdge: return "name_edge";
+        case Rules::NameError::BadEmail: return "name_email";
         default: return "";
     }
 }
@@ -272,6 +281,14 @@ void Panel::LoadSettings(bool reload)
         "https://github.com/Karrz1/Karrz-playerbots-wow-forever/releases/latest/download/WoWForeverLauncher.exe"));
     s->DiscordUrl = SafeUrl(ConfigString("RegisterPanel.DiscordUrl", ""));
     s->WebRoot = ConfigString("RegisterPanel.WebRoot", "");
+    // an owner's own background (loop video or picture), looked up once per (re)load; the first one found wins
+    if (!s->WebRoot.empty())
+        for (char const* name : { "background.mp4", "background.webm", "background.webp", "background.jpg" })
+            if (std::ifstream(s->WebRoot + "/" + name, std::ios::binary))
+            {
+                s->Background = name;
+                break;
+            }
     s->PublicUrl = SafeUrl(ConfigString("RegisterPanel.PublicUrl", ""));
     while (!s->PublicUrl.empty() && s->PublicUrl.back() == '/')
         s->PublicUrl.pop_back();
@@ -687,6 +704,8 @@ Panel::RequestHandlerResult Panel::Handle(Trinity::Net::Http::AbstractSocket& so
             ServeFile(context, "index.html", *settings);
         else if (get && (path == "/panel.css" || path == "/panel.js" || path == "/i18n.js" || path == "/favicon.svg"))
             ServeFile(context, path.substr(1), *settings);
+        else if (get && !settings->Background.empty() && path.substr(1) == settings->Background)
+            ServeFile(context, settings->Background, *settings);
         else if (get && path == "/api/info")
             ServeInfo(context, *settings);
         else if (get && path == "/api/challenge")
@@ -796,7 +815,7 @@ void Panel::ServeInfo(RequestContext& context, Settings const& settings)
         "\"open\":{},\"invite\":{},\"nameCheck\":{},\"domain\":\"{}\","
         "\"name\":{{\"min\":{},\"max\":{}}},\"password\":{{\"min\":{},\"max\":{}}},"
         "\"passwordChange\":{},\"recovery\":{},"
-        "\"join\":{},\"joinCode\":\"{}\",\"launcherUrl\":\"{}\",\"discordUrl\":\"{}\",\"version\":\"{}\"}}",
+        "\"join\":{},\"joinCode\":\"{}\",\"launcherUrl\":\"{}\",\"discordUrl\":\"{}\",\"background\":\"{}\",\"version\":\"{}\"}}",
         Rules::JsonEscape(_realmName), Rules::JsonEscape(settings.Title), status,
         _players.load(std::memory_order_relaxed), _uptime.load(std::memory_order_relaxed), AccountCount(),
         settings.Open ? "true" : "false", settings.InviteCode.empty() ? "false" : "true", settings.NameCheck ? "true" : "false",
@@ -804,7 +823,7 @@ void Panel::ServeInfo(RequestContext& context, Settings const& settings)
         settings.NameMinLength, settings.NameMaxLength, settings.PasswordMinLength, settings.PasswordMaxLength,
         settings.PasswordChange ? "true" : "false", RecoveryOn(settings) ? "true" : "false",
         joinMode, joinMode == 1 ? Rules::JsonEscape(joinCode) : std::string(),
-        Rules::JsonEscape(settings.LauncherUrl), Rules::JsonEscape(settings.DiscordUrl), PANEL_VERSION));
+        Rules::JsonEscape(settings.LauncherUrl), Rules::JsonEscape(settings.DiscordUrl), Rules::JsonEscape(settings.Background), PANEL_VERSION));
 }
 
 void Panel::ServeChallenge(RequestContext& context, Settings const& settings, std::string const& ip)

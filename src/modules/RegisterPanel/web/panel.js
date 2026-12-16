@@ -292,6 +292,10 @@
 
   function localNameError(name) {
     if (!info) return '';
+    // an @ makes it an e-mail address: it becomes the login as it is, no @domain is added
+    if (name.indexOf('@') >= 0)
+      return /^[^\s@"\\,;<>]{1,64}@[A-Za-z0-9][^\s@"\\,;<>]*\.[^\s@"\\,;<>.]+$/.test(name) && name.length <= 320
+        && name.indexOf('..') < 0 ? '' : 'name_email';
     if (name.length < info.name.min) return 'name_short';
     if (name.length > info.name.max) return 'name_long';
     if (!/^[A-Za-z0-9._-]+$/.test(name)) return 'name_chars';
@@ -322,6 +326,9 @@
     var error = name ? localNameError(name) : '';
     $('name').setAttribute('aria-invalid', error ? 'true' : 'false');
     setHint('nameHint', error ? t('err_' + error) : '', !!error);
+    $('name').setAttribute('inputmode', name.indexOf('@') >= 0 ? 'email' : 'latin');
+    if (name && !error && info)
+      $('nameHint').textContent = t('login_preview', { login: name.indexOf('@') >= 0 ? name : name + '@' + info.domain });
     if (!name || error || !info || !info.nameCheck) { setBadge(error ? 'invalid' : ''); return; }
     setBadge('checking');
     var seq = ++nameSeq;
@@ -635,4 +642,102 @@
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);
   else start();
+})();
+
+/* Background: the owner's own loop video or picture (background.* in RegisterPanel.WebRoot, named by /api/info),
+   or else a built-in ambient effect. Over either one a light layer of green energy glow, drifting mist and rising
+   sparks. Pauses when the tab is hidden; with prefers-reduced-motion the video stops and nothing moves. */
+(function () {
+  'use strict';
+  var still = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  function mountBackground(name) {
+    if (!name || !/^background\.(mp4|webm|webp|jpg)$/.test(name)) return false;
+    var el;
+    if (/\.(mp4|webm)$/.test(name)) {
+      el = document.createElement('video');
+      el.muted = true; el.loop = true; el.playsInline = true; el.autoplay = !still;
+      el.setAttribute('muted', ''); el.setAttribute('playsinline', ''); el.preload = 'auto';
+      el.src = '/' + name;
+      document.addEventListener('visibilitychange', function () {
+        if (still) return;
+        if (document.hidden) el.pause(); else el.play().catch(function () {});
+      });
+    } else {
+      el = document.createElement('img');
+      el.alt = ''; el.src = '/' + name;
+    }
+    el.className = 'bg-media';
+    el.setAttribute('aria-hidden', 'true');
+    document.body.insertBefore(el, document.body.firstChild);
+    document.body.classList.add('has-bg');
+    return true;
+  }
+
+  function ambient(withMedia) {
+    var canvas = document.getElementById('portal');
+    if (!canvas || !canvas.getContext || still) return;
+    var ctx = canvas.getContext('2d'), w = 0, h = 0, dpr = 1, time = 0, last = 0, sparks = [], mist = [];
+    function rnd(a, b) { return a + Math.random() * (b - a); }
+    function resize() {
+      dpr = Math.min(window.devicePixelRatio || 1, 2);
+      w = window.innerWidth; h = window.innerHeight;
+      canvas.width = Math.ceil(w * dpr); canvas.height = Math.ceil(h * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      mist = [];
+      for (var i = 0; i < 7; i++) mist.push({ x: rnd(0, w), y: rnd(h * 0.4, h), r: rnd(0.25, 0.5) * Math.max(w, h), v: rnd(-12, 12), a: rnd(0.03, 0.07) });
+    }
+    function frame(now) {
+      requestAnimationFrame(frame);
+      if (document.hidden) { last = now; return; }
+      var dt = Math.min(0.05, (now - last) / 1000 || 0); last = now; time += dt;
+      ctx.clearRect(0, 0, w, h);
+      ctx.globalCompositeOperation = 'lighter';
+      if (!withMedia) {
+        // a slow green aurora rising from below the cards
+        var pulse = 0.75 + 0.25 * Math.sin(time * 0.9);
+        for (var b = 0; b < 3; b++) {
+          var bx = w * (0.3 + 0.2 * b) + Math.sin(time * 0.25 + b * 2) * w * 0.08;
+          var gl = ctx.createRadialGradient(bx, h * 1.05, 0, bx, h * 1.05, h * (0.75 + 0.1 * b));
+          gl.addColorStop(0, 'rgba(110, 255, 80,' + (0.16 * pulse) + ')');
+          gl.addColorStop(0.5, 'rgba(40, 140, 60,' + (0.07 * pulse) + ')');
+          gl.addColorStop(1, 'rgba(0, 0, 0, 0)');
+          ctx.fillStyle = gl; ctx.fillRect(0, 0, w, h);
+        }
+        var top = ctx.createRadialGradient(w * 0.5, -h * 0.2, 0, w * 0.5, -h * 0.2, h * 0.9);
+        top.addColorStop(0, 'rgba(226, 180, 92, 0.10)'); top.addColorStop(1, 'rgba(0, 0, 0, 0)');
+        ctx.fillStyle = top; ctx.fillRect(0, 0, w, h);
+      }
+      for (var m = 0; m < mist.length; m++) {
+        var mi = mist[m];
+        mi.x += mi.v * dt; if (mi.x < -mi.r) mi.x = w + mi.r; if (mi.x > w + mi.r) mi.x = -mi.r;
+        var mg = ctx.createRadialGradient(mi.x, mi.y, 0, mi.x, mi.y, mi.r);
+        mg.addColorStop(0, 'rgba(150, 255, 170,' + mi.a + ')'); mg.addColorStop(1, 'rgba(0, 0, 0, 0)');
+        ctx.fillStyle = mg; ctx.fillRect(mi.x - mi.r, mi.y - mi.r, mi.r * 2, mi.r * 2);
+      }
+      if (sparks.length < 160 && Math.random() < 0.6)
+        sparks.push({ x: rnd(0, w), y: h + 5, vx: rnd(-12, 12), vy: rnd(-70, -25), life: 1, green: Math.random() < 0.6, s: rnd(1.2, 2.8) });
+      for (var i = sparks.length - 1; i >= 0; i--) {
+        var s = sparks[i];
+        s.x += (s.vx + Math.sin(time * 1.5 + i) * 8) * dt; s.y += s.vy * dt; s.life -= dt * 0.18;
+        if (s.life <= 0 || s.y < -10) { sparks.splice(i, 1); continue; }
+        var r = s.s * 3, sg = ctx.createRadialGradient(s.x, s.y, 0, s.x, s.y, r);
+        sg.addColorStop(0, s.green ? 'rgba(190, 255, 150,' + s.life + ')' : 'rgba(255, 200, 110,' + s.life + ')');
+        sg.addColorStop(1, 'rgba(0, 0, 0, 0)');
+        ctx.fillStyle = sg; ctx.fillRect(s.x - r, s.y - r, r * 2, r * 2);
+      }
+      ctx.globalCompositeOperation = 'source-over';
+    }
+    resize();
+    window.addEventListener('resize', resize);
+    requestAnimationFrame(frame);
+  }
+
+  function boot() {
+    fetch('/api/info', { cache: 'no-store' }).then(function (r) { return r.json(); })
+      .then(function (info) { ambient(mountBackground(info && info.background)); })
+      .catch(function () { ambient(false); });
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
+  else boot();
 })();

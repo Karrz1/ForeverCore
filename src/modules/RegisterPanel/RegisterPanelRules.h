@@ -47,9 +47,10 @@ enum class NameError
     TooLong,
     BadCharacter,   // only A-Z a-z 0-9 . _ -
     BadEdge,        // must start and end with a letter or digit
+    BadEmail,       // holds an @ but is no plausible e-mail address
 };
 
-// The name the player types at the login screen (without @domain).
+// What the player types to sign up: a plain name (the panel adds @domain) or a whole e-mail address.
 NameError CheckAccountName(std::string_view name, std::size_t minLength, std::size_t maxLength);
 
 // "name@domain", the Battle.net login the core stores (it upper-cases it itself).

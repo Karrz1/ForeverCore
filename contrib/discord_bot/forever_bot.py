@@ -411,6 +411,7 @@ PANEL_ERRORS = {
     'name_long': 'The name is too long ({name_min} to {name_max} characters).',
     'name_chars': 'The name may only use letters, digits, dot, dash and underscore.',
     'name_edge': 'The name must start and end with a letter or digit.',
+    'name_email': 'That is not a valid e-mail address (for example name@example.com).',
     'name_taken': 'That name is already taken. Please choose another one.',
     'pw_short': 'The password is too short ({pw_min} to {pw_max} characters).',
     'pw_long': 'The password is too long ({pw_min} to {pw_max} characters).',

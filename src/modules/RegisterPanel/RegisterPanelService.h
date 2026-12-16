@@ -123,6 +123,7 @@ struct Settings
     std::string DiscordUrl;
     std::string WebRoot;
     std::string PublicUrl;          // how players reach the panel, for the join script; empty = from the request
+    std::string Background;         // background.(mp4|webm|jpg|webp) found in WebRoot at load, empty = built-in effect
 
     bool JoinForward = false;       // tell holders of an old join code the new one
     uint32 JoinKeep = 5;            // old codes kept

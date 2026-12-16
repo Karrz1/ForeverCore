@@ -105,13 +105,27 @@ TEST_CASE("RegisterPanel account names", "[RegisterPanel]")
     CHECK(CheckAccountName("ab", 3, 32) == NameError::TooShort);
     CHECK(CheckAccountName(std::string(33, 'a'), 3, 32) == NameError::TooLong);
     CHECK(CheckAccountName("with space", 3, 32) == NameError::BadCharacter);
-    CHECK(CheckAccountName("mail@host", 3, 32) == NameError::BadCharacter);
+    // an @ makes it an e-mail address: checked as one, length limits of plain names do not apply
+    CHECK(CheckAccountName("player@example.com", 3, 32) == NameError::None);
+    CHECK(CheckAccountName("a@b.de", 8, 32) == NameError::None);
+    CHECK(CheckAccountName("first.last+wow@mail.example.org", 3, 16) == NameError::None);
+    CHECK(CheckAccountName("mail@host", 3, 32) == NameError::BadEmail);
+    CHECK(CheckAccountName("@example.com", 3, 32) == NameError::BadEmail);
+    CHECK(CheckAccountName("player@", 3, 32) == NameError::BadEmail);
+    CHECK(CheckAccountName("a@b@example.com", 3, 32) == NameError::BadEmail);
+    CHECK(CheckAccountName("with space@example.com", 3, 32) == NameError::BadEmail);
+    CHECK(CheckAccountName("player@example..com", 3, 32) == NameError::BadEmail);
+    CHECK(CheckAccountName("player@.example.com", 3, 32) == NameError::BadEmail);
+    CHECK(CheckAccountName("player@example.", 3, 32) == NameError::BadEmail);
+    CHECK(CheckAccountName(std::string(65, 'a') + "@example.com", 3, 32) == NameError::BadEmail);
+    CHECK(CheckAccountName("Gr\xC3\xBCn@example.com", 3, 32) == NameError::BadEmail);
     CHECK(CheckAccountName("quote'name", 3, 32) == NameError::BadCharacter);
     CHECK(CheckAccountName("Gr\xC3\xBCn", 3, 32) == NameError::BadCharacter);
     CHECK(CheckAccountName(".hidden", 3, 32) == NameError::BadEdge);
     CHECK(CheckAccountName("trailing-", 3, 32) == NameError::BadEdge);
 
     CHECK(MakeLogin("Thrall", "local") == "Thrall@local");
+    CHECK(MakeLogin("Player@Example.com", "local") == "Player@Example.com");
 }
 
 TEST_CASE("RegisterPanel passwords", "[RegisterPanel]")
