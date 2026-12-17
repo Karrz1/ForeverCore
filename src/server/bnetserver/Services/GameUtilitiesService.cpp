@@ -33,6 +33,25 @@ namespace Battlenet::Services
 {
 namespace Shared
 {
+namespace
+{
+// The realm picked in the launcher (the login ticket's "-<realm id>"), when it is online and the account may enter it. The game
+// is then shown that realm and its ruleset alone: no realm choice on the ruleset screen, which several realms of one ruleset (a
+// test realm beside the main one) would otherwise offer an administrator.
+std::shared_ptr<Realm const> GetPickedRealm(Session const* session)
+{
+    uint32 pickedRealmId = session->GetPickedRealmId();
+    if (!pickedRealmId || !session->GetGameAccountInfo())
+        return nullptr;
+
+    std::shared_ptr<Realm const> realm = sRealmList->GetRealm(Battlenet::RealmHandle(0, 0, pickedRealmId));
+    if (!realm || realm->PopulationLevel == RealmPopulationState::Offline || session->GetGameAccountInfo()->SecurityLevel < realm->AllowedSecurityLevel)
+        return nullptr;
+
+    return realm;
+}
+}
+
 std::string_view GameUtilities::ParseParamName(std::string_view command)
 {
     if (command.starts_with("Command_"sv))
@@ -139,7 +158,13 @@ uint32 GameUtilities::HandleGetAllValuesForAttribute(Session const* session, std
     switch (Trinity::HashFnv1a<>::GetHash(command))
     {
         case Trinity::HashFnv1a<>::GetHash("Command_RealmListRequest_v1"sv):
-            for (std::string& subRegion : sRealmList->GetSubRegions())
+            if (std::shared_ptr<Realm const> picked = GetPickedRealm(session))
+            {
+                responseValues.emplace_back(picked->Id.GetSubRegionAddress());
+                return ERROR_OK;
+            }
+            // the game account is chosen with the realm list ticket, which a client asks for first; without it, a player's realms
+            for (std::string& subRegion : sRealmList->GetSubRegions(session->GetGameAccountInfo() ? session->GetGameAccountInfo()->SecurityLevel : SEC_PLAYER))
                 responseValues.emplace_back(std::move(subRegion));
             return ERROR_OK;
         default:
@@ -161,9 +186,11 @@ uint32 GameUtilities::GetLastCharPlayed(Session const* session,
     // Classic (1.60+): with a ruleset picked (Param_ContentSetIDFilter = its season) the answer must be that ruleset's realm, and the last
     // character played there. The client always asks for the super realm sub-region (70-1-70), so look the character up by that realm.
     LastPlayedCharacterInfo const* lastPlayerChar = session->GetLastPlayedCharacter(std::get<std::string>(*subRegion));
+    Optional<Battlenet::RealmHandle> pickedRealm;
+    int64 filterContentSet = -1;
     if (Variant const* filter = FindParamValue(params, "Param_ContentSetIDFilter"))
     {
-        int64 filterContentSet = std::visit([]<typename T>(T const& v) -> int64
+        filterContentSet = std::visit([]<typename T>(T const& v) -> int64
         {
             if constexpr (std::is_arithmetic_v<T>)
                 return int64(v);
@@ -172,8 +199,21 @@ uint32 GameUtilities::GetLastCharPlayed(Session const* session,
         }, *filter);
 
         if (filterContentSet >= 0)
-            if (Optional<Battlenet::RealmHandle> rulesetRealm = sRealmList->GetRealmIdForContentSet(uint32(filterContentSet)))
+            if (Optional<Battlenet::RealmHandle> rulesetRealm = sRealmList->GetRealmIdForContentSet(uint32(filterContentSet), session->GetGameAccountInfo()->SecurityLevel))
                 lastPlayerChar = session->GetLastPlayedCharacter(rulesetRealm->GetSubRegionAddress());
+    }
+
+    // The realm picked in the launcher comes first, with the character last played there if that is the account's last one. Not when it
+    // is offline, closed to the account or of another ruleset than the one asked for: then as if none was picked.
+    if (uint32 pickedRealmId = session->GetPickedRealmId())
+    {
+        std::shared_ptr<Realm const> realm = sRealmList->GetRealm(Battlenet::RealmHandle(0, 0, pickedRealmId));
+        if (realm && (filterContentSet < 0 || realm->ContentSetId == uint32(filterContentSet))
+            && !sRealmList->GetRealmEntryJSON(realm->Id, session->GetBuild(), session->GetGameAccountInfo()->SecurityLevel).empty())
+        {
+            pickedRealm = realm->Id;
+            lastPlayerChar = session->GetLastPlayedCharacter(realm->Id.GetSubRegionAddress());
+        }
     }
 
     // GetRealmEntryJSON is empty for an offline realm (or a build / security level mismatch). Do not answer with the last played realm then:
@@ -214,7 +254,7 @@ uint32 GameUtilities::GetLastCharPlayed(Session const* session,
                 return -1;
         }, *contentSetFilter);
 
-        Optional<Battlenet::RealmHandle> realmId = contentSetId >= 0 ? sRealmList->GetRealmIdForContentSet(uint32(contentSetId)) : Optional<Battlenet::RealmHandle>();
+        Optional<Battlenet::RealmHandle> realmId = pickedRealm ? pickedRealm : contentSetId >= 0 ? sRealmList->GetRealmIdForContentSet(uint32(contentSetId), session->GetGameAccountInfo()->SecurityLevel) : Optional<Battlenet::RealmHandle>();
         if (!realmId)
             realmId = sRealmList->GetFirstRealmId();   // no realm for that ruleset: fall back to the first one
         if (contentSetId >= 0 && realmId)
@@ -377,6 +417,9 @@ uint32 GameUtilities::GetSuperDistrictList(Session const* session,
     std::vector<std::pair<std::string_view, Variant>>& responseValues)
 {
     std::string superDistricts = sRealmList->GetClassicSuperDistrictListEntries();
+    if (std::shared_ptr<Realm const> picked = GetPickedRealm(session))
+        if (uint32 superDistrictId = GetClassicSuperDistrictForContentSet(picked->ContentSetId))
+            superDistricts = Trinity::StringFormat(R"({{"superDistrictID":{},"disallowLogin":false,"holdDownUntilTime":0}})", superDistrictId);
 
     std::string json = Trinity::StringFormat(R"(JSONSuperDistrictList:{{"superDistricts":[{}]}})", superDistricts);
     TC_LOG_DEBUG("session.rpc", "{} Param_SuperDistrictList = {}", session->GetClientInfo(), json);
