@@ -61,7 +61,7 @@ namespace Battlenet
         AccountTypes SecurityLevel;
 
         std::unordered_map<uint32 /*realmAddress*/, uint8> CharacterCounts;
-        std::unordered_map<std::string /*subRegion*/, LastPlayedCharacterInfo, Trinity::TransparentHash<std::string_view>, std::equal_to<>> LastPlayedCharacters;
+        std::unordered_map<std::string /*realm address*/, LastPlayedCharacterInfo, Trinity::TransparentHash<std::string_view>, std::equal_to<>> LastPlayedCharacters;
     };
 
     struct AccountInfo
@@ -101,6 +101,10 @@ namespace Battlenet
         void EndLogin() { _loginInFlight = false; }
         void SetHandshakeDone() { _handshakeDone = true; }
 
+        // the realm picked in the launcher, sent behind the login ticket (0: none): the game opens on it
+        void SetPickedRealmId(uint32 realmId) { _pickedRealmId = realmId; }
+        uint32 GetPickedRealmId() const { return _pickedRealmId; }
+
         uint32 GetSessionId() const { return _sessionId; }
         SystemTimePoint GetCreationTime() const { return _creationTime; }
         void SetClientInstanceId(std::string const& ciid) { _clientInstanceId = ciid; }
@@ -111,7 +115,11 @@ namespace Battlenet
         uint32 GetGameAccountId() const { return _gameAccountInfo->Id; }
         GameAccountInfo const* GetGameAccountInfo() const { return _gameAccountInfo; }
         GameAccountInfo const* GetGameAccountInfo(uint32 gameAccountId) const;
-        LastPlayedCharacterInfo const* GetLastPlayedCharacter(std::string_view subRegion) const;
+        // reads LastPlayedCharacters again: characters are played, made and deleted on the realms while this session is open
+        void RefreshLastPlayedCharacters();
+        // the character last played on a realm (its address), and the one last played on any realm of a sub-region (realm group)
+        LastPlayedCharacterInfo const* GetLastPlayedCharacter(std::string_view realmAddress) const;
+        LastPlayedCharacterInfo const* GetLastPlayedCharacterInSubRegion(std::string_view subRegion) const;
 
         std::string const& GetLocale() const { return _locale; }
         std::string const& GetOS() const { return _os; }
@@ -187,6 +195,8 @@ namespace Battlenet
         // requests this connection may send (Network.RequestsPerSecond); over it the connection is closed
         Trinity::Net::RequestRateLimit _requestRateLimit;
         bool _loginInFlight = false;
+
+        uint32 _pickedRealmId = 0;
 
         QueryCallbackProcessor _queryProcessor;
 
