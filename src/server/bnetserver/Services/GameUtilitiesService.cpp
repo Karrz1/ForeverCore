@@ -33,6 +33,25 @@ namespace Battlenet::Services
 {
 namespace Shared
 {
+namespace
+{
+// The realm picked in the launcher (the login ticket's "-<realm id>"), when it is online and the account may enter it. The launcher
+// lists realm groups (one sub-region each, named after its first realm), so the pick stands for that realm's group: the game is shown
+// that group alone, its rulesets as the ruleset screen's cards, and no group choice.
+std::shared_ptr<Realm const> GetPickedRealm(Session const* session)
+{
+    uint32 pickedRealmId = session->GetPickedRealmId();
+    if (!pickedRealmId || !session->GetGameAccountInfo())
+        return nullptr;
+
+    std::shared_ptr<Realm const> realm = sRealmList->GetRealm(Battlenet::RealmHandle(0, 0, pickedRealmId));
+    if (!realm || realm->PopulationLevel == RealmPopulationState::Offline || session->GetGameAccountInfo()->SecurityLevel < realm->AllowedSecurityLevel)
+        return nullptr;
+
+    return realm;
+}
+}
+
 std::string_view GameUtilities::ParseParamName(std::string_view command)
 {
     if (command.starts_with("Command_"sv))
@@ -139,7 +158,13 @@ uint32 GameUtilities::HandleGetAllValuesForAttribute(Session const* session, std
     switch (Trinity::HashFnv1a<>::GetHash(command))
     {
         case Trinity::HashFnv1a<>::GetHash("Command_RealmListRequest_v1"sv):
-            for (std::string& subRegion : sRealmList->GetSubRegions())
+            if (std::shared_ptr<Realm const> picked = GetPickedRealm(session))
+            {
+                responseValues.emplace_back(picked->SubRegion);
+                return ERROR_OK;
+            }
+            // the game account is chosen with the realm list ticket, which a client asks for first; without it, a player's realms
+            for (std::string& subRegion : sRealmList->GetSubRegions(session->GetGameAccountInfo() ? session->GetGameAccountInfo()->SecurityLevel : SEC_PLAYER))
                 responseValues.emplace_back(std::move(subRegion));
             return ERROR_OK;
         default:
@@ -158,12 +183,18 @@ uint32 GameUtilities::GetLastCharPlayed(Session const* session,
     if (!subRegion || !std::holds_alternative<std::string>(*subRegion))
         return ERROR_UTIL_SERVER_UNKNOWN_REALM;
 
-    // Classic (1.60+): with a ruleset picked (Param_ContentSetIDFilter = its season) the answer must be that ruleset's realm, and the last
-    // character played there. The client always asks for the super realm sub-region (70-1-70), so look the character up by that realm.
-    LastPlayedCharacterInfo const* lastPlayerChar = session->GetLastPlayedCharacter(std::get<std::string>(*subRegion));
+    // Classic (1.60+) super realm: the sub-region is a realm group. Without a ruleset, the character last played on any of its realms; with
+    // one (Param_ContentSetIDFilter = its season) the group's realm of that ruleset, and the character last played there. The launcher's
+    // pick decides the group.
+    AccountTypes security = session->GetGameAccountInfo()->SecurityLevel;
+    std::string group = std::get<std::string>(*subRegion);
+    if (std::shared_ptr<Realm const> picked = GetPickedRealm(session))
+        group = picked->SubRegion;
+    LastPlayedCharacterInfo const* lastPlayerChar = session->GetLastPlayedCharacterInSubRegion(group);
+    int64 filterContentSet = -1;
     if (Variant const* filter = FindParamValue(params, "Param_ContentSetIDFilter"))
     {
-        int64 filterContentSet = std::visit([]<typename T>(T const& v) -> int64
+        filterContentSet = std::visit([]<typename T>(T const& v) -> int64
         {
             if constexpr (std::is_arithmetic_v<T>)
                 return int64(v);
@@ -172,8 +203,10 @@ uint32 GameUtilities::GetLastCharPlayed(Session const* session,
         }, *filter);
 
         if (filterContentSet >= 0)
-            if (Optional<Battlenet::RealmHandle> rulesetRealm = sRealmList->GetRealmIdForContentSet(uint32(filterContentSet)))
-                lastPlayerChar = session->GetLastPlayedCharacter(rulesetRealm->GetSubRegionAddress());
+        {
+            Optional<Battlenet::RealmHandle> rulesetRealm = sRealmList->GetRealmIdForContentSet(uint32(filterContentSet), security, group);
+            lastPlayerChar = rulesetRealm ? session->GetLastPlayedCharacter(rulesetRealm->GetAddressString()) : nullptr;
+        }
     }
 
     // GetRealmEntryJSON is empty for an offline realm (or a build / security level mismatch). Do not answer with the last played realm then:
@@ -214,7 +247,7 @@ uint32 GameUtilities::GetLastCharPlayed(Session const* session,
                 return -1;
         }, *contentSetFilter);
 
-        Optional<Battlenet::RealmHandle> realmId = contentSetId >= 0 ? sRealmList->GetRealmIdForContentSet(uint32(contentSetId)) : Optional<Battlenet::RealmHandle>();
+        Optional<Battlenet::RealmHandle> realmId = contentSetId >= 0 ? sRealmList->GetRealmIdForContentSet(uint32(contentSetId), security, group) : Optional<Battlenet::RealmHandle>();
         if (!realmId)
             realmId = sRealmList->GetFirstRealmId();   // no realm for that ruleset: fall back to the first one
         if (contentSetId >= 0 && realmId)
@@ -376,7 +409,10 @@ uint32 GameUtilities::GetSuperDistrictList(Session const* session,
     std::vector<std::pair<std::string_view, Variant>>& /*params*/,
     std::vector<std::pair<std::string_view, Variant>>& responseValues)
 {
-    std::string superDistricts = sRealmList->GetClassicSuperDistrictListEntries();
+    // the rulesets of the group picked in the launcher, else of every group the account may enter
+    AccountTypes security = session->GetGameAccountInfo() ? session->GetGameAccountInfo()->SecurityLevel : SEC_PLAYER;
+    std::shared_ptr<Realm const> picked = GetPickedRealm(session);
+    std::string superDistricts = sRealmList->GetClassicSuperDistrictListEntries(security, picked ? std::string_view(picked->SubRegion) : std::string_view());
 
     std::string json = Trinity::StringFormat(R"(JSONSuperDistrictList:{{"superDistricts":[{}]}})", superDistricts);
     TC_LOG_DEBUG("session.rpc", "{} Param_SuperDistrictList = {}", session->GetClientInfo(), json);
