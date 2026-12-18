@@ -10,6 +10,10 @@
 --   Horde seals get the same PvP rank PlayerConditions the Alliance seals already have (156246-156251; their failure
 --   texts name both factions' ranks, e.g. 'Requires Knight-Captain / Legionnaire (Rank 8)').
 --   272491 Premier Chain Headguard (Horde hunter, item set 361) exists only in hotfixes.item_sparse.
+-- Source: the two vendors on the live WoW Forever realms (Premier sets and seals only; marks and honor per slot as in
+--   LepreStore's in-game vendor check of 2026-11-16) and the client data: ItemSparse.db2 + hotfixes.item_sparse
+--   (Premier blues: quality 3, required level 55, class-restricted), ItemSet.db2 (set pieces; the set name gives the
+--   faction), PlayerCondition.db2 (seal rank conditions 156246-156251).
 DELETE FROM `npc_vendor` WHERE `entry` IN (12777,12792);
 
 -- Captain Dirgehammer (Alliance)
