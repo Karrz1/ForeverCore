@@ -3092,6 +3092,39 @@ void DispatchInCombat(BotAI& ai,
         }
     }
 
+    // ---- An idle target in the player's fight is dropped (#620) ----
+    // A bot in the group fight its player leads keeps no target that is not fighting: an idle mob it took at the start of the fight
+    // (the last-ditch engage's nearest enemy, before the player's own mob was in combat) was kept for good. A healer never walks to its
+    // victim and is given the group's target only while it has none, so it stood the whole fight with nothing in range to cast at
+    // (a mage's Fireball pull in Westfall: a priest companion on an idle Defias Trapper 30 y off, 0 casts in 25 s). Dropped at once,
+    // the group's target picks (the healer seed, GroupFightPick) take the fight's mob on the next tick. A mob the player named (an
+    // Attack order, the bot's focus, the skull) or a member is hitting or casting at stays, and a tank keeps its own pull.
+    if (ai.group_fight() && ai.effective_role(snapshot) != Role::Tank && !snapshot.victim().IsEmpty())
+        if (NearbyUnit const* vu = snapshot.victim_info(); vu && vu->guid == snapshot.victim() && vu->hp > 0 && !vu->unit_in_combat)
+        {
+            ObjectGuid const v = snapshot.victim();
+            uint32 const now_idle = snapshot.published_at_ms();
+            bool named = v == ai.focus_target() || (group.exists() && v == group.skull_target()) ||
+                         (ai.is_manual_mode(now_idle) && ai.owner_command() == BotAI::OwnerCommand::Engage && v == ai.owner_target());
+            // A member's own swing or spell on it (a pull still in flight: the mob is not in combat until it lands) names it too.
+            if (!named)
+                if (auto const* members = group.members())
+                    for (GroupMemberSummary const& m : *members)
+                        if (m.guid != snapshot.guid() && (m.victim == v || (m.is_casting && m.casting_target == v)))
+                        {
+                            named = true;
+                            break;
+                        }
+            if (!named)
+            {
+                TC_LOG_INFO("playerbot.v2", "[idle_target] {} drops entry {} ({}): not in combat, not named, and the group fights",
+                            snapshot.name(), vu->entry, v.GetCounter());
+                emit.stop_attack();
+                ai.set_last_rule_fired("combat:drop_idle_target");
+                return;
+            }
+        }
+
     // ---- Critical-durability flee to repair (soft-lock break) ----
     // Gear at <=20% durability does almost no weapon damage, so the bot can
     // NEITHER kill nor die quickly — it churns in one combat forever (observed:
@@ -5624,8 +5657,9 @@ void DispatchInCombat(BotAI& ai,
         // tank's pull rules once the group is ready (idle:tank_pull_next), so
         // this fallback only picks mobs already fighting the group (on the
         // bot, a member or a member's pet).
-        const bool group_pull_discipline = snapshot.is_in_instance() &&
-            !snapshot.in_battleground() && group.exists();
+        // The open world too (#620): a grouped bot opening on the nearest idle mob mid-fight pulls it, and a healer kept it as its
+        // only target for the whole fight. Only a mob fighting the group (or an attacker below) is taken.
+        const bool group_pull_discipline = !snapshot.in_battleground() && group.exists();
         auto fights_group = [](NearbyUnit const& u) -> bool
         {
             if (!u.unit_in_combat) return false;
