@@ -5032,7 +5032,9 @@ std::shared_ptr<BotSnapshot const> BotSnapshotBuilder::Build(Player* p, BotAI* b
         RaidOrder const* rord = Raid::GetBrain().OrderFor(p->GetGUID().GetCounter());
         return rord && std::find(rord->forbidden_targets.begin(), rord->forbidden_targets.end(), g) != rord->forbidden_targets.end();
     };
-    if (snap->combat.victim.IsEmpty() && !p->GetMap()->IsBattlegroundOrArena())
+    // A healer whose victim already is the group's mob (#620: the fight's own fallback took it, so the seed below never ran) gets it
+    // marked as the group's target too: out of combat itself, with no mob on it, it otherwise never casts at it (HealerMayDps).
+    if (!p->GetMap()->IsBattlegroundOrArena())
     {
         Role const role = (bot_ai && bot_ai->role_override() != Role::Unknown) ? bot_ai->role_override() : snap->group.my_role;
         if (role == Role::Healer)
@@ -5065,7 +5067,12 @@ std::shared_ptr<BotSnapshot const> BotSnapshotBuilder::Build(Player* p, BotAI* b
             GroupFight::HealerTarget const pick = GroupFight::HealerFillerTarget(false, bot_ai && bot_ai->group_fight(), p->IsInCombat(),
                                                                                  leader_mob != nullptr, tank_mob != nullptr);
             Unit const* mob = pick == GroupFight::HealerTarget::Leader ? leader_mob : pick == GroupFight::HealerTarget::Tank ? tank_mob : nullptr;
-            if (mob)
+            if (!snap->combat.victim.IsEmpty())
+            {
+                if (mob && mob->GetGUID() == snap->combat.victim)
+                    snap->combat.victim_group_target = true;
+            }
+            else if (mob)
             {
                 snap->combat.victim = mob->GetGUID();
                 snap->combat.victim_group_target = true;
