@@ -1182,6 +1182,9 @@ struct WorldQuestEntry
 // ObjectMgr / Creature::hasInvolvedQuest from the worker thread.
 struct QuestDiscoveryState
 {
+    // Creature quest givers/enders discovered nearby, independent of the
+    // combat-oriented nearby_friends list (which is nearest-12 and friendly-only).
+    std::vector<NearbyUnit>       nearby_quest_givers;
     std::vector<QuestTurnIn>      quest_turnins;
     std::vector<QuestTurnIn>      quest_offers;
     std::vector<StartingItem>     quest_starting_items;
@@ -1189,6 +1192,7 @@ struct QuestDiscoveryState
 
     void reset()
     {
+        nearby_quest_givers.clear();
         quest_turnins.clear();
         quest_offers.clear();
         quest_starting_items.clear();

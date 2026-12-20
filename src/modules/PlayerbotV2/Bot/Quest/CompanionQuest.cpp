@@ -58,11 +58,14 @@ float Dist2d(float ax, float ay, float bx, float by)
     return std::sqrt(dx * dx + dy * dy);
 }
 
-// Position of a nearby giver / ender (creature in nearby_friends, GO in nearby_objects).
+// Position of a nearby giver / ender (eligible creature, with a friendly
+// non-giver fallback for legacy TALKTO targets; GO in nearby_objects).
 bool FindGiverPos(BotSnapshot const& snap, ObjectGuid guid, float& x, float& y)
 {
-    for (auto const& u : snap.combat.nearby_friends)
+    for (auto const& u : snap.quest_discovery.nearby_quest_givers)
         if (u.guid == guid) { x = u.x; y = u.y; return true; }
+    for (auto const& u : snap.combat.nearby_friends)
+        if (!(u.npc_flags & uint32(UNIT_NPC_FLAG_QUESTGIVER)) && u.guid == guid) { x = u.x; y = u.y; return true; }
     for (auto const& o : snap.world_objects.nearby_objects)
         if (o.guid == guid) { x = o.x; y = o.y; return true; }
     return false;
@@ -257,7 +260,7 @@ void BuildState(Player* bot, BotAI* ai, BotSnapshot& snap)
                 cq.accept.push_back(a);
             }
         };
-        for (auto const& u : snap.combat.nearby_friends)
+        for (auto const& u : snap.quest_discovery.nearby_quest_givers)
         {
             if (!(u.npc_flags & uint32(UNIT_NPC_FLAG_QUESTGIVER))) continue;
             consider(u.guid, u.x, u.y, sObjectMgr->GetCreatureQuestRelations(u.entry));
@@ -319,7 +322,7 @@ void BuildState(Player* bot, BotAI* ai, BotSnapshot& snap)
             if (cq.turn_in.size() >= kMaxPerList) break;
             if (bot->GetQuestStatus(q.quest_id) != QUEST_STATUS_INCOMPLETE || !owner->GetQuestRewardStatus(q.quest_id))
                 continue;
-            for (auto const& u : snap.combat.nearby_friends)
+            for (auto const& u : snap.quest_discovery.nearby_quest_givers)
             {
                 if (!(u.npc_flags & uint32(UNIT_NPC_FLAG_QUESTGIVER))) continue;
                 if (Dist2d(bx, by, u.x, u.y) > kBotReachYd || Dist2d(cq.owner_x, cq.owner_y, u.x, u.y) > kOwnerAtGiverYd) continue;

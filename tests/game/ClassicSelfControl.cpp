@@ -21,6 +21,7 @@
 #include "tc_catch2.h"
 
 #include "../../src/modules/PlayerbotV2/Bot/SelfControl.h"
+#include "../../src/modules/PlayerbotV2/Bot/QuestPickerPolicy.h"
 #include "../../src/modules/PlayerbotV2/Session/SelfBotController.h"
 #include "../../src/modules/PlayerbotV2/Bot/ClassTables.h"
 
@@ -483,6 +484,27 @@ TEST_CASE("SelfControl: idle rules and their features", "[SelfControl]")
     CHECK(IdleRuleSelfFeatures("idle:flee_hazard") == Mask(Avoidance));
     CHECK(IdleRuleSelfFeatures("idle:surface_to_breathe") == 0u);
     CHECK(IdleRuleSelfFeatures("idle:flee_damaging_liquid") == 0u);
+}
+
+TEST_CASE("Quest picker: turn-in hysteresis survives distance jitter", "[QuestPicker]")
+{
+    using Playerbot::QuestPickerPolicy::PreferSameMapTurnIn;
+
+    CHECK_FALSE(PreferSameMapTurnIn(false, 300.0f, true, 100.0f, false));
+    CHECK(PreferSameMapTurnIn(true, 300.0f, false, 0.0f, false));
+    // Without an incumbent, the normal 250-yard turn-in bias applies.
+    CHECK(PreferSameMapTurnIn(true, 340.0f, true, 100.0f, false));
+    CHECK_FALSE(PreferSameMapTurnIn(true, 360.0f, true, 100.0f, false));
+    // An incumbent turn-in stays while the work objective is close enough to
+    // keep crossing the normal threshold, but yields when it is clearly nearer.
+    CHECK_FALSE(PreferSameMapTurnIn(true, 500.0f, true, 200.0f, false));
+    CHECK(PreferSameMapTurnIn(true, 500.0f, true, 200.0f, true));
+    CHECK(PreferSameMapTurnIn(true, 600.0f, true, 300.0f, true));
+    CHECK_FALSE(PreferSameMapTurnIn(true, 600.0f, true, 199.0f, true));
+    // A fresh turn-in decision after work has been held still uses the plain
+    // bias, so a reward is not postponed indefinitely once work is committed.
+    CHECK(PreferSameMapTurnIn(true, 500.0f, true, 250.0f, false));
+    CHECK_FALSE(PreferSameMapTurnIn(true, 510.0f, true, 250.0f, false));
 }
 
 TEST_CASE("SelfControl: every idle rule prefix still names a rule in the source", "[SelfControl]")
