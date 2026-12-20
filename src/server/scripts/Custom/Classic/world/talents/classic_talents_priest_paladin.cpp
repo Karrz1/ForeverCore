@@ -1531,9 +1531,15 @@ class classic_spell_pal_oath_of_light_heal : public SpellScript
 };
 
 // Holy Strike (679, 678, 1866, 680, 2495, 5569, 10332, 10333): "An instant strike that causes $m2% weapon damage plus an additional $s1 as
-// Holy damage." Effect 0 (normalized weapon damage) holds the flat $s1, effect 1 the weapon percent. The core adds the flat part to the weapon
-// roll before the percent, so only half of $s1 was dealt and spell power (effect 0 bonus coefficient) was ignored. The missing part of $s1
-// and the spell power share are added back to the final weapon effect; the spell is Holy school in the client data.
+// Holy damage." Effect 0 (normalized weapon damage) holds the flat $s1, effect 1 the weapon percent; the spell is Holy school in the client
+// data. On live the strike deals the percent of one sum: the normalized weapon damage, the flat roll and 0.429 (effect 0 bonus coefficient)
+// of the paladin's Holy spell power (wowsims/forever, MIT, sim/paladin/holy_strike.go, docs/evidence EV-0101 and EV-0273). The core already
+// adds the flat roll to the weapon damage before the percent; the spell power share is added here through the same percent. This script used
+// to add back the half of the flat roll the percent takes and the whole spell power share, so the strike hit too hard (issue #623).
+// The target's Holy damage taken (Judgement of the Crusader, Amplify / Dampen Magic) adds at the same 0.429 after the done multipliers, as
+// for the paladin's other Holy damage (Unit::SpellDamageBonusDone), Sacred Arbiter's 20% included (wowsims holy_strike.go: "taken at the
+// full coefficient after the done multipliers"); the core's melee taken bonus reads the attacker's melee school, so it never added the
+// Judgement to the strike (issue #623).
 //
 // Shieldsworn (1328544, Forever talent): "Holy Strike now strikes with your shield, triggering your active Holy Shield and Shield
 // Specialization talents without consuming their charges or triggering their cooldowns, and allowing you to Block spells for
@@ -1552,17 +1558,31 @@ class classic_spell_pal_holy_strike : public SpellScript
         return spellId == 20925 || spellId == 20927 || spellId == 20928;
     }
 
-    void HandleCalcDamage(SpellEffectInfo const& spellEffectInfo, Unit* /*victim*/, int32& /*damage*/, int32& flatMod, float& /*pctMod*/)
+    void HandleCalcDamage(SpellEffectInfo const& spellEffectInfo, Unit* victim, int32& /*damage*/, int32& flatMod, float& pctMod)
     {
         if (spellEffectInfo.EffectIndex != EFFECT_1)
             return;
 
         Unit* caster = GetCaster();
-        SpellEffectInfo const& holyEffect = GetEffectInfo(EFFECT_0);
-        int32 const holy = holyEffect.CalcValue(caster);
-        int32 const weaponPct = spellEffectInfo.CalcValue(caster);
-        flatMod += holy - CalculatePct(holy, weaponPct);
-        flatMod += int32(caster->SpellBaseDamageBonusDone(SPELL_SCHOOL_MASK_HOLY) * holyEffect.BonusCoefficient);
+        float const coefficient = GetEffectInfo(EFFECT_0).BonusCoefficient;
+        float const weaponPct = float(spellEffectInfo.CalcValue(caster));
+
+        // the spell power share goes through the weapon percent with the weapon damage and the flat roll
+        float bonus = CalculatePct(float(std::max(0, caster->SpellBaseDamageBonusDone(SPELL_SCHOOL_MASK_HOLY))) * coefficient, weaponPct);
+
+        // the target's Holy damage taken, at the coefficient and not scaled by the done multipliers applied to flatMod after this hook: pctMod
+        // (Vengeance, Two-Handed Weapon Specialization) and the percent spell modifiers on the strike's damage (Sacred Arbiter's 20%)
+        float spellModPct = 1.0f;
+        if (Player* modOwner = caster->GetSpellModOwner())
+        {
+            int32 spellModFlat = 0;
+            modOwner->GetSpellModValues(GetSpellInfo(), SpellModOp::HealingAndDamage, GetSpell(), 1.0, &spellModFlat, &spellModPct);
+        }
+        if (victim && pctMod > 0.0f && spellModPct > 0.0f)
+            bonus += float(victim->GetTotalAuraModifierByMiscMask(SPELL_AURA_MOD_DAMAGE_TAKEN, SPELL_SCHOOL_MASK_HOLY)) * coefficient
+                / (pctMod * spellModPct);
+
+        flatMod += int32(std::round(bonus));
     }
 
     void HandleShieldsworn(SpellEffIndex /*effIndex*/)
