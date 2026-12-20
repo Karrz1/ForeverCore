@@ -1755,9 +1755,11 @@ static int32 GetClassicTalentRank(Player const* player, uint32 spellId)
     return 0;
 }
 
-// 20210 - Illumination: "After getting a critical effect from your Flash of Light, Holy Light, or Holy Shock heal spell, gives you a 20% chance
-// per rank to gain mana equal to the base cost of the spell." The client aura procs the dummy-only spell 18350, so nothing returned mana. VMaNGOS
-// casts the energize 20272 on the paladin with the mana cost of the spell as the amount; the chance is 20% x the talent rank (read from the node).
+// 20210 - Illumination: "After getting a critical effect from your Flash of Light, Holy Light, Light's Vigil, or Holy Shock heal spell you have a
+// $m1% chance to gain Mana equal to $m3% of the base cost of the spell." The client aura procs the dummy-only spell 18350, so nothing returned
+// mana. VMaNGOS casts the energize 20272 on the paladin with the mana cost of the spell as the amount; the chance is effect 0 (20% a rank,
+// from the node when the rank curve is missing) and the share effect 2: 70% since the WoW Forever hotfix of 15 Dec 2026 ("Percentage of base
+// mana cost refunded by this talent increased to 70% (was 50%)", rank curve 129557); the whole cost was refunded before.
 // The cost of the heal is read from the cast; the Holy Shock heals are triggered with no cost of their own and give nothing here.
 class classic_spell_pal_illumination : public AuraScript
 {
@@ -1772,15 +1774,25 @@ class classic_spell_pal_illumination : public AuraScript
     {
         Spell const* spell = eventInfo.GetProcSpell();
         Player const* paladin = GetTarget()->ToPlayer();
-        return spell && paladin && spell->GetPowerTypeCostAmount(POWER_MANA).value_or(0) > 0
-            && roll_chance(20 * std::max(1, GetClassicTalentRank(paladin, GetId())));
+        if (!spell || !paladin || spell->GetPowerTypeCostAmount(POWER_MANA).value_or(0) <= 0)
+            return false;
+
+        AuraEffect const* chance = GetEffect(EFFECT_0);
+        return roll_chance(chance && chance->GetAmountAsInt() > 0 ? chance->GetAmountAsInt()
+            : 20 * std::max(1, GetClassicTalentRank(paladin, GetId())));
     }
 
     void HandleProc(AuraEffect const* /*aurEff*/, ProcEventInfo& eventInfo)
     {
         PreventDefaultAction();
+        AuraEffect const* share = GetEffect(EFFECT_2);
+        int32 const refund = CalculatePct(*eventInfo.GetProcSpell()->GetPowerTypeCostAmount(POWER_MANA),
+            share && share->GetAmountAsInt() > 0 ? share->GetAmountAsInt() : 70);
+        if (refund <= 0)
+            return;
+
         CastSpellExtraArgs args(TRIGGERED_FULL_MASK);
-        args.AddSpellBP0(*eventInfo.GetProcSpell()->GetPowerTypeCostAmount(POWER_MANA));
+        args.AddSpellBP0(refund);
         GetTarget()->CastSpell(GetTarget(), SPELL_PALADIN_ILLUMINATION_ENERGIZE, args);
     }
 
