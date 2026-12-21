@@ -3533,6 +3533,25 @@ Result API::move_to(float x, float y, float z, bool run, bool direct, bool drop,
         }
     }
 
+    if (p_->GetMapId() == 0 && !p_->IsInCombat() && !p_->IsFlying() &&
+        (pt & PATHFIND_NORMAL) && !(pt & PATHFIND_NOT_USING_PATH) && path.PathTraversesOffMesh())
+    {
+        auto const& landing = path.GetFirstOffMeshLanding();
+        float const toTown = std::hypot(landing.x + 1065.8f, landing.y + 554.7f);
+        float const toPier = std::hypot(landing.x + 1068.0f, landing.y + 554.7f);
+        if (std::min(toTown, toPier) < 0.75f && landing.z > 5.f && landing.z < 7.f &&
+            p_->GetExactDist2d(landing.x, landing.y) < 45.f)
+        {
+            // Let the native motion generator traverse the authored link in one path.
+            // Splitting the route into waypoints loses the link between the two floors.
+            p_->SetWalk(!run);
+            p_->GetMotionMaster()->MovePoint(0, landing.x, landing.y, landing.z, /*generatePath*/ true);
+            TC_LOG_DEBUG("playerbot.v2", "[pier_link] {} Southshore landing ({:.2f},{:.2f},{:.2f})",
+                p_->GetName(), landing.x, landing.y, landing.z);
+            return Result::Ok;
+        }
+    }
+
     // Road-aware centerline routing. If the operator-authored handcrafted road
     // network offers a beneficial route to the destination, follow its centerline
     // as a waypoint spline instead of beelining. WaypointMovementGenerator still
