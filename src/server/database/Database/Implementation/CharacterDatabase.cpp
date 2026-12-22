@@ -870,6 +870,7 @@ void CharacterDatabaseConnection::DoPrepareStatements()
     PrepareStatement(CHAR_SEL_CHARACTER_CLASSIC_LEGACY_RESET, "SELECT cost, time FROM character_classic_legacy_reset WHERE guid = ?", CONNECTION_ASYNC);
     PrepareStatement(CHAR_REP_CHARACTER_CLASSIC_LEGACY_RESET, "REPLACE INTO character_classic_legacy_reset (guid, cost, time) VALUES (?, ?, ?)", CONNECTION_ASYNC);
     PrepareStatement(CHAR_DEL_CHARACTER_CLASSIC_LEGACY_RESET, "DELETE FROM character_classic_legacy_reset WHERE guid = ?", CONNECTION_ASYNC);
+    PrepareStatement(CHAR_UPD_GROUP_LOOT, "UPDATE `groups` SET lootMethod = ?, lootThreshold = ?, masterLooterGuid = ? WHERE guid = ?", CONNECTION_ASYNC);
 }
 
 CharacterDatabaseConnection::CharacterDatabaseConnection(MySQLConnectionInfo& connInfo, ConnectionFlags connectionFlags) : MySQLConnection(connInfo, connectionFlags)

@@ -175,6 +175,23 @@ bool Group::Create(Player* leader)
     m_looterGuid = leaderGuid;
     m_masterLooterGuid.Clear();
 
+    // The leader's own last loot setting (characters.character_loot_pref, written by HandleSetLootMethodOpcode): a new party
+    // keeps the method and threshold he picked instead of the realm default (Round Robin was otherwise back to Group Loot on
+    // every new party). A character with no row keeps the default above.
+    if (!isBGGroup() && !isBFGroup())
+        if (QueryResult result = CharacterDatabase.PQuery("SELECT loot_method, loot_threshold FROM character_loot_pref WHERE guid = {}",
+                                                           leaderGuid.GetCounter()))
+        {
+            Field* fields = result->Fetch();
+            uint8 const method = fields[0].GetUInt8();
+            if (method == FREE_FOR_ALL || method == ROUND_ROBIN || method == MASTER_LOOT || method == GROUP_LOOT ||
+                method == NEED_BEFORE_GREED || method == PERSONAL_LOOT)
+                m_lootMethod = LootMethod(method);
+            uint8 const threshold = fields[1].GetUInt8();
+            if (threshold >= ITEM_QUALITY_UNCOMMON && threshold <= ITEM_QUALITY_ARTIFACT)
+                m_lootThreshold = ItemQualities(threshold);
+        }
+
     m_dungeonDifficulty = DIFFICULTY_NORMAL;
     m_raidDifficulty = DIFFICULTY_NORMAL_RAID;
     m_legacyRaidDifficulty = DIFFICULTY_10_N;

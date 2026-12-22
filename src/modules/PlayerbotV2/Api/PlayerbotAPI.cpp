@@ -7799,6 +7799,37 @@ Result API::loot_corpse(ObjectGuid corpse, bool quest_items_only)
             return Result::Ok;
         }
         p_->SendLoot(*loot, false);
+        // The bot has this corpse's loot rights (its round-robin turn, or the round robin is released): it loots like the group's
+        // looter does. It takes the gold and the items below the loot threshold; the items above it are blocked and left to the
+        // rolls the open just started (Loot::OnLootOpened), and a quest item "one for the group" a player still needs stays for
+        // him. This is "loot all" under group loot, and Playerbot.Behavior.OwnerBagFreeLoot when the player's bags are full.
+        if (loot->roundRobinPlayer.IsEmpty() || loot->roundRobinPlayer == p_->GetGUID())
+        {
+            ObjectGuid const lootOwnerGuid = loot->GetOwnerGUID();
+            uint32 taken = 0, rollLeft = 0, questLeft = 0;
+            for (uint8 slot = 0; slot < loot->items.size(); ++slot)
+            {
+                NotNormalLootItem* ffaItem = nullptr;
+                LootItem* it = loot->LootItemInSlot(slot, p_, &ffaItem);
+                if (!it || it->is_looted || (ffaItem && ffaItem->is_looted))
+                    continue;
+                if (it->is_blocked) { ++rollLeft; continue; }
+                if (it->needs_quest && QuestLootIsAPlayers(p_, loot, *it)) { ++questLeft; continue; }
+                ItemPosCountVec dest;
+                if (p_->CanStoreNewItem(NULL_BAG, NULL_SLOT, dest, it->itemid, it->count) != EQUIP_ERR_OK)
+                    continue;
+                p_->StoreLootItem(lootOwnerGuid, slot, loot);
+                ++taken;
+            }
+            if (loot->gold > 0)
+            {
+                p_->ModifyMoney(loot->gold);
+                loot->gold = 0;
+            }
+            if (taken || rollLeft || questLeft)
+                TC_LOG_INFO("playerbot.v2", "[loot_group] bot={} corpse={} took {} item(s); left {} to the roll(s), {} to a player's quest",
+                            p_->GetGUID().GetCounter(), corpse.GetCounter(), taken, rollLeft, questLeft);
+        }
         // SendLoot opens the loot window (LootGUID, UNIT_FLAG_LOOTING = the kneeling loot pose) and a bot has no client to close
         // it: every bot in a group with party loot rules stayed in the loot pose through every fight and cast (playtest, Deadmines
         // 2026-10-10: "they're always looting"). Close it as a player closing the window does - the rolls the open started stay.
