@@ -23,6 +23,16 @@ namespace {
 constexpr int32 kAutoTrainMinGold = 10000;   // 1 gold in copper
 constexpr float kTrainerInteract = 5.0f;
 
+// The bot's learning state: level plus every skill value (professions included). A change since the last bulk-train pass means a
+// new class spell, rank or profession tier may be for sale now.
+static uint32 TrainStateStamp(BotSnapshotView const& s)
+{
+    uint32 h = 2166136261u ^ uint32(s.level());
+    for (auto const& sk : s.skills())
+        h = (h ^ (uint32(sk.skill_id) * 65537u + uint32(sk.value))) * 16777619u;
+    return h;
+}
+
 bool TrainerGate(BotSnapshotView const& s, BotAI& ai, GroupSnapshotView const&,uint32)
 {
     if (s.gold() < kAutoTrainMinGold) return false;
@@ -43,7 +53,14 @@ bool TrainerGate(BotSnapshotView const& s, BotAI& ai, GroupSnapshotView const&,u
     const uint32 now_ms = GameTime::GetGameTimeMS();
     if (ai.action_recently_tried(BotAI::ActionKind::TrainerLearn,
                                  trainer->guid.GetCounter(), now_ms))
-        return false;
+    {
+        // A level-up or a skill value change since the last pass is a milestone: waive the per-NPC backoff for it, at most one
+        // re-check a minute (skilling beside the trainer does not turn into an attempt every tick).
+        if (TrainStateStamp(s) == ai.trainer_state_stamp())
+            return false;
+        if (now_ms - ai.trainer_state_ms() < 60000u)
+            return false;
+    }
     return true;
 }
 
@@ -59,6 +76,8 @@ bool TrainerFire(BotSnapshotView const& s, BotAI& ai, GroupSnapshotView const&,B
     const uint32 now_ms = GameTime::GetGameTimeMS();
     ai.note_action_retry(BotAI::ActionKind::TrainerLearn,
                          trainer->guid.GetCounter(), now_ms);
+    ai.set_trainer_state_stamp(TrainStateStamp(s));
+    ai.set_trainer_state_ms(now_ms);
     ai.set_last_rule_fired("idle:trainer");
     return true;
 }

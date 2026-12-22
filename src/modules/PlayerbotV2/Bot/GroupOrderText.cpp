@@ -169,7 +169,10 @@ std::optional<std::string> ClassifyGroupOrder(std::string_view msg, bool owner_w
         // The Positions tab's words: "place <shape> [gap] [here|target] [who...]", answered once (BotCommandParser::ApplyPlaceOrder).
         order.rfind("place ", 0) == 0 ||
         // The panel's Raid reset button (BotCommandParser::ApplyRaidResetOrder), answered once.
-        order == "raid reset" || order == "reset raid";
+        order == "raid reset" || order == "reset raid" ||
+        // Companion professions: every bot in the party takes a bare "learn all" (its bag recipes) and "buy recipes" (the vendor
+        // beside it).
+        order == "learn all" || order == "learn recipes" || order == "buy recipes";
     if (!arg_order && !owner_word)
         if (std::optional<std::string> everyday = EverydayOrder(order))
             return everyday;

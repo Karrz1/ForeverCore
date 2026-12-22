@@ -574,6 +574,7 @@ struct IntentVisitor
             else if constexpr (std::is_same_v<T, RepairAllIntent>)            return api.repair_all(op.npc, op.from_guild_bank);
             else if constexpr (std::is_same_v<T, VendorBuyByCategoryIntent>)  return api.vendor_buy_by_category(op.npc, op.item_class, op.item_subclass, op.total_count);
             else if constexpr (std::is_same_v<T, VendorBuyByEntryIntent>)     return api.vendor_buy_by_entry(op.npc, op.item_entry, op.count);
+            else if constexpr (std::is_same_v<T, VendorBuyRecipesIntent>)     return api.vendor_buy_recipes(op.npc);
             else                                                              return Result::Other;
         }, vi.op);
     }

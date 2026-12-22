@@ -48,6 +48,7 @@
 #include "GameObjectData.h"
 #include "ObjectMgr.h"
 #include "Item.h"
+#include "ItemTemplate.h"            // recipe items: the use spell that teaches the recipe (learnability pre-check)
 #include "SpellInfo.h"
 #include "SpellMgr.h"
 #include "Fleet/GateDuels.h"
@@ -3264,6 +3265,102 @@ bool PartyFollowFire(BotSnapshotView const& s, BotAI& ai, GroupSnapshotView cons
 
 } // anonymous namespace
 
+
+// ---------- idle:buy_recipes ----------
+// Beside a vendor that sells profession recipes: buy the ones this bot can learn (API::vendor_buy_recipes checks the skill line, the
+// skill value against the recipe's minimum, whether it is known and the money). The vendor is asked again every few minutes only.
+bool BuyRecipesGate(BotSnapshotView const& s, BotAI& ai, GroupSnapshotView const&, uint32)
+{
+    if (!s.is_alive() || s.in_combat() || s.is_casting() || s.raw().movement.is_mounted) return false;
+    if (s.is_in_instance() || s.in_battleground()) return false;
+    auto const* npc = s.nearest_npc_with_flag(UNIT_NPC_FLAG_VENDOR);
+    if (!npc) return false;
+    float bx, by, bz; s.position(bx, by, bz);
+    if (std::hypot(npc->x - bx, npc->y - by) > 5.0f) return false;
+    return !ai.action_recently_tried(BotAI::ActionKind::ReagentBuy, npc->guid.GetCounter(), GameTime::GetGameTimeMS());
+}
+
+bool BuyRecipesFire(BotSnapshotView const& s, BotAI& ai, GroupSnapshotView const&, BotIntentEmitter& emit, uint32)
+{
+    auto const* npc = s.nearest_npc_with_flag(UNIT_NPC_FLAG_VENDOR);
+    if (!npc) return false;
+    emit.emit(VendorBuyRecipesIntent{ npc->guid });
+    ai.note_action_retry(BotAI::ActionKind::ReagentBuy, npc->guid.GetCounter(), GameTime::GetGameTimeMS());
+    ai.set_last_rule_fired("idle:buy_recipes");
+    return true;
+}
+
+// ---------- idle:learn_recipe_any ----------
+// A recipe item in the bags (looted, traded, bought): use it at once, wherever the bot stands. The item's use spell teaches the
+// recipe; a refused use (skill too low yet, not for this class) backs off five minutes per item.
+// The recipe a recipe item teaches (the SPELL_EFFECT_LEARN_SPELL of its on-use spell); 0 = none known. Cached per item entry.
+static uint32 RecipeTeachesFromItem(uint32 item_entry)
+{
+    static std::mutex mx;
+    static std::unordered_map<uint32, uint32> cache;
+    std::lock_guard lk(mx);
+    auto it = cache.find(item_entry);
+    if (it != cache.end()) return it->second;
+    uint32 recipe = 0;
+    if (ItemTemplate const* tmpl = sObjectMgr->GetItemTemplate(item_entry))
+        for (ItemEffectEntry const* eff : tmpl->Effects)
+        {
+            if (!eff || eff->TriggerType != ITEM_SPELLTRIGGER_ON_USE || !eff->SpellID) continue;
+            if (SpellInfo const* use = sSpellMgr->GetSpellInfo(eff->SpellID, DIFFICULTY_NONE))
+                for (SpellEffectInfo const& se : use->GetEffects())
+                    if (se.IsEffect(SPELL_EFFECT_LEARN_SPELL) && se.TriggerSpell) { recipe = uint32(se.TriggerSpell); break; }
+            if (!recipe) recipe = uint32(eff->SpellID);
+            break;
+        }
+    cache.emplace(item_entry, recipe);
+    return recipe;
+}
+
+// A recipe item this bot could actually learn: its profession trained, its skill value at the recipe's minimum, the recipe
+// unknown. No retry loop on a recipe the bot can never use: a recipe it can't learn or already learned is skipped, not spammed.
+// A recipe not indexed here is left to the one-try-an-hour retry.
+static bool RecipeItemLearnable(BotSnapshotView const& s, uint32 item_entry)
+{
+    uint32 const recipe = RecipeTeachesFromItem(item_entry);
+    if (!recipe) return true;
+    RecipeMeta const* meta = FindRecipeMeta(recipe);
+    if (!meta || !meta->skill_line_id) return true;
+    if (s.knows_spell(recipe)) return false;
+    if (!s.has_skill(meta->skill_line_id)) return false;
+    if (int32(s.skill_value(meta->skill_line_id)) < meta->min_skill_line_rank) return false;
+    return true;
+}
+
+bool LearnRecipeAnyGate(BotSnapshotView const& s, BotAI& ai, GroupSnapshotView const&, uint32)
+{
+    if (!s.is_alive() || s.in_combat() || s.is_casting() || s.is_moving() || s.is_mounted() || s.is_stunned() || s.is_rooted()) return false;
+    if (s.is_in_instance() || s.in_battleground()) return false;
+    uint32 const now = GameTime::GetGameTimeMS();
+    for (auto const& it : s.raw().inventory.bag_items)
+    {
+        if (it.guid.IsEmpty() || it.is_quest_item || it.item_class != 9) continue;   // ITEM_CLASS_RECIPE
+        if (!RecipeItemLearnable(s, it.entry)) continue;
+        if (!ai.action_recently_tried(BotAI::ActionKind::LearnRecipe, uint64(it.entry), now)) return true;
+    }
+    return false;
+}
+
+bool LearnRecipeAnyFire(BotSnapshotView const& s, BotAI& ai, GroupSnapshotView const&, BotIntentEmitter& emit, uint32)
+{
+    uint32 const now = GameTime::GetGameTimeMS();
+    for (auto const& it : s.raw().inventory.bag_items)
+    {
+        if (it.guid.IsEmpty() || it.is_quest_item || it.item_class != 9) continue;
+        if (!RecipeItemLearnable(s, it.entry)) continue;
+        if (ai.action_recently_tried(BotAI::ActionKind::LearnRecipe, uint64(it.entry), now)) continue;
+        emit.emit(UseItemByEntryIntent{ it.entry, ObjectGuid::Empty });
+        ai.note_action_retry(BotAI::ActionKind::LearnRecipe, uint64(it.entry), now);
+        ai.set_last_rule_fired("idle:learn_recipe_any");
+        return true;
+    }
+    return false;
+}
+
 void RegisterAmbientRules(IdleRuleRegistry& r)
 {
     {
@@ -3621,6 +3718,24 @@ void RegisterAmbientRules(IdleRuleRegistry& r)
         rule.priority = 136;
         rule.gate     = &CampfireGate;
         rule.fire     = &CampfireFire;
+        r.register_rule(std::move(rule));
+    }
+    {
+        IdleRule rule;
+        rule.name     = "idle:buy_recipes";
+        rule.priority = 152;
+        rule.gate     = &BuyRecipesGate;
+        rule.fire     = &BuyRecipesFire;
+        rule.min_interval_ms = 4000;
+        r.register_rule(std::move(rule));
+    }
+    {
+        IdleRule rule;
+        rule.name     = "idle:learn_recipe_any";
+        rule.priority = 151;
+        rule.gate     = &LearnRecipeAnyGate;
+        rule.fire     = &LearnRecipeAnyFire;
+        rule.min_interval_ms = 2000;
         r.register_rule(std::move(rule));
     }
 }

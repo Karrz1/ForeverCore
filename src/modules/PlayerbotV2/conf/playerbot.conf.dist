@@ -1444,6 +1444,11 @@ Playerbot.Behavior.PullDiscipline = 1
 Playerbot.Behavior.PartyBanter = 1
 Playerbot.Behavior.SocialEmotes = 1
 Playerbot.Behavior.PoliteWorldBots = 1
+#   ActionReports   1 = a companion (a bot grouped with a player) says in party chat what it just did on its own, a beat after it
+#                   happened: a recipe learned from an item or bought at a vendor, the spells a trainer taught it. Same gates as
+#                   the other chatter (Playerbot.Chatter.Enabled, a Normal or more talkative personality, a real player in the
+#                   group), with its own 2 s gap per bot so a burst reads as a few lines in a row. 0 = no action reports.
+Playerbot.Behavior.ActionReports = 1
 #   InvitePassingPlayers  1 = a world bot (no owner, level 25+, out of town) may send a group invite to a real player who
 #                     walks past within 30 yd. 0 (default) = world bots only invite other bots; a player who wants a bot in
 #                     his group invites it himself (or whispers "invite" to it).

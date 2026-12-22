@@ -579,6 +579,13 @@ public:
     uint8      last_train_level() const { return last_train_level_; }
     void       set_last_train_level(uint8 l) { last_train_level_ = l; }
 
+    // idle:trainer: the bot's learning state (level + every skill value) at its last bulk-train pass and the time of that pass. A
+    // level-up or a skill value change since then waives the per-NPC backoff in TrainerRules.cpp, so a milestone does not wait.
+    uint32     trainer_state_stamp() const { return trainer_state_stamp_; }
+    void       set_trainer_state_stamp(uint32 v) { trainer_state_stamp_ = v; }
+    uint32     trainer_state_ms() const { return trainer_state_ms_; }
+    void       set_trainer_state_ms(uint32 v) { trainer_state_ms_ = v; }
+
     // Owner-pinned AOE preference. When true, spec rotations should bias
     // toward AoE abilities (Multi-Shot, Whirlwind, Consecration) even on
     // single targets that COULD be hit single-target. Default false.
@@ -3126,13 +3133,10 @@ public:
                 // from re-firing if pet re-engaged later in a new fight.
                 return 10u * 1000u;
             case ActionKind::TrainerLearn:
-                // After one bulk-train at a trainer, suppress re-attempt
-                // at the same NPC guid for 15 min. Long enough to outlast
-                // a typical wander-away-and-back cycle and to avoid the
-                // adjacent-trainer ping-pong, short enough that a real
-                // level-up gain visiting the trainer again works after a
-                // reasonable play window.
-                return 15u * 60u * 1000u;
+                // After one bulk-train at a trainer, suppress re-attempt at the same NPC guid for 2 min (was 15: a bot standing
+                // by a profession trainer whose recipe it could learn had to idle out the whole wait). The per-guid key still
+                // stops the adjacent-trainer ping-pong, and a level-up or skill change already waives it.
+                return 2u * 60u * 1000u;
             case ActionKind::BgMount:
                 // Fast re-mount after combat dismounts; slow enough not to
                 // spam Locked mount casts on no-mount maps (WSG tunnel).
@@ -3930,6 +3934,8 @@ private:
     // trainer post-ding emits a fresh bulk-train. Prevents the auto-train
     // rule from re-emitting trainer_buy_all every tick the bot lingers.
     ObjectGuid     last_trained_trainer_;
+    uint32         trainer_state_stamp_ = 0;
+    uint32         trainer_state_ms_ = 0;
     uint8          last_train_level_ = 0;
     bool           aoe_preference_   = false;
     bool           aoe_denied_       = false;

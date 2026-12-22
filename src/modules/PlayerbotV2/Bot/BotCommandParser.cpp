@@ -1779,6 +1779,49 @@ bool OwnerWordOrder(Player* sender, Player* bot, std::string const& n)
         return true;
     }
 
+    // ---- buy recipes ---------------------------------------------------------------------------------------------------
+    // "buy recipes": the nearest vendor beside the bot; API::vendor_buy_recipes buys every recipe there it can learn (its skill
+    // line trained, its skill value reaching the recipe's minimum, the recipe unknown, the money) and announces each one.
+    if (n.rfind("buy ", 0) == 0)
+    {
+        bool asks_recipes = false;
+        std::string word;
+        for (size_t i = 4; i <= n.size(); ++i)
+        {
+            char const c = i < n.size() ? n[i] : ' ';
+            if (std::isalnum(static_cast<unsigned char>(c)))
+                word += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            else if (!word.empty())
+            {
+                if (word == "recipe" || word == "recipes") asks_recipes = true;
+                word.clear();
+            }
+        }
+        if (asks_recipes)
+        {
+            Creature* v = nullptr;
+            float best = 15.0f;
+            std::list<Creature*> found;
+            FindCreatureOptions opt;
+            opt.IgnorePhases = false;
+            bot->GetCreatureListWithOptionsInGrid(found, 40.0f, opt);
+            for (Creature* c : found)
+            {
+                if (!c || !c->IsAlive() || !c->HasNpcFlag(UNIT_NPC_FLAG_VENDOR) || c->IsHostileTo(bot)) continue;
+                float const d = bot->GetDistance(c);
+                if (d < best) { best = d; v = c; }
+            }
+            if (!v)
+            {
+                say(me + ": no vendor near enough to buy recipes from");
+                return true;
+            }
+            Push(bot, VendorBuyRecipesIntent{v->GetGUID()});
+            say(fmt::format("{}: buying the recipes {} can teach me", me, v->GetName()));
+            return true;
+        }
+    }
+
     // ---- sell grey / sell <item> / repair ---------------------------------------------------------------------------
     // "sell all", "sell *", "sell everything" and a bare "sell" are the same order (GitHub #41: a player tried all of them on his alt
     // and none answered; a bare "sell" went to the old /sell, which says nothing when the bot is out of the vendor's reach).
@@ -7851,6 +7894,19 @@ bool BotCommandParser::DispatchSingleImpl(Player* sender, Player* bot, std::stri
         std::string want = parsed.tail;   // lower case (Normalize)
         size_t const b = want.find_first_not_of(' ');
         want = b == std::string::npos ? std::string() : want.substr(b);
+        // An item in the bags by name (a recipe, a potion): use it as the item's own use spell would. "use" knew only game objects
+        // before: "use the recipe" did nothing.
+        if (!want.empty())
+        {
+            if (Item* carried = FindEnchantPiece(bot, want))
+            {
+                std::string const cn = carried->GetTemplate()->GetName(DEFAULT_LOCALE);
+                Push(bot, UseItemByEntryIntent{ carried->GetEntry(), ObjectGuid::Empty });
+                Push(bot, WhisperIntent{ sender->GetName(), "using " + cn });
+                TC_LOG_INFO("playerbot.v2", "[owner_order] {} -> {}: use item {} ({})", bot->GetName(), sender->GetName(), carried->GetEntry(), cn);
+                return true;
+            }
+        }
         if (want.empty() && !selection.IsEmpty() && selection.IsGameObject())
         {
             Push(bot, UseObjectIntent{selection});
@@ -10496,6 +10552,43 @@ done_dispel:
         if (shown == 0)
             Push(bot, WhisperIntent{sender->GetName(),
                 fmt::format("Findname: no bag items match '{}'.", needle)});
+        return true;
+    }
+    if (cmd == "learn")
+    {
+        // "learn <recipe item>": use a recipe item in the bot's bags so its use spell teaches the recipe (a recipe traded to a
+        // companion sat in its bag; "learn it" was not a verb at all).
+        std::string want = parsed.tail;
+        size_t const lb = want.find_first_not_of(' ');
+        want = lb == std::string::npos ? std::string() : want.substr(lb);
+        if (want == "all" || want == "all recipes" || want == "recipes" || want == "recipes all" || want == "every recipe")
+        {
+            // "learn all": the first recipe item in the bags now; idle:learn_recipe_any takes the rest one after another.
+            uint32 entry = 0;
+            bot->ForEachItem(ItemSearchLocation::Inventory, [&entry](Item* it) {
+                ItemTemplate const* t = it ? it->GetTemplate() : nullptr;
+                if (t && t->GetClass() == ITEM_CLASS_RECIPE) { entry = it->GetEntry(); return ItemSearchCallbackResult::Stop; }
+                return ItemSearchCallbackResult::Continue;
+            });
+            if (!entry)
+                Push(bot, WhisperIntent{ sender->GetName(), "no recipe items in my bags" });
+            else
+            {
+                Push(bot, UseItemByEntryIntent{ entry, ObjectGuid::Empty });
+                Push(bot, WhisperIntent{ sender->GetName(), "learning my recipes" });
+            }
+            return true;
+        }
+        Item* it = want.empty() ? nullptr : FindEnchantPiece(bot, want);
+        if (!it)
+            Push(bot, WhisperIntent{ sender->GetName(), "i have no such item in my bags" });
+        else
+        {
+            std::string const ln = it->GetTemplate()->GetName(DEFAULT_LOCALE);
+            Push(bot, UseItemByEntryIntent{ it->GetEntry(), ObjectGuid::Empty });
+            Push(bot, WhisperIntent{ sender->GetName(), "using " + ln + " to learn it" });
+            TC_LOG_INFO("playerbot.v2", "[owner_order] {} -> {}: learn item {} ({})", bot->GetName(), sender->GetName(), it->GetEntry(), ln);
+        }
         return true;
     }
     if (cmd == "useitem" && args.size() >= 1)

@@ -287,6 +287,8 @@ struct PerformEmoteIntent { uint32 emote_id; ObjectGuid target; };
 // moving / casting / controlled bot); false = the plain RP / NPC-dialogue facing turn.
 struct FaceTargetIntent { ObjectGuid target; bool combat = false; };
 struct VendorBuyByEntryIntent { ObjectGuid npc; uint32 item_entry; uint32 count; };
+// Vendor recipes this bot can learn: API::vendor_buy_recipes (idle:buy_recipes, "buy recipes").
+struct VendorBuyRecipesIntent { ObjectGuid npc; };
 struct TogglePvpIntent {};
 // Set the explicit PvP flag on or off (as the client's PvP button; API::set_pvp): the world PvP flag rule (Fleet/WorldPvp.h).
 struct SetPvpIntent { bool on = false; };
@@ -616,7 +618,7 @@ struct VendorIntent
 {
     std::variant<
         VendorBuyIntent, VendorSellIntent, VendorSellTrashIntent,
-        RepairAllIntent, VendorBuyByCategoryIntent, VendorBuyByEntryIntent, MakeBagRoomIntent
+        RepairAllIntent, VendorBuyByCategoryIntent, VendorBuyByEntryIntent, VendorBuyRecipesIntent, MakeBagRoomIntent
     > op;
 };
 // Hunter pet stable management — keeps `PetAttackIntent` / `PetCastSpellIntent`
@@ -823,6 +825,7 @@ auto WrapForIntentBody(T&& body)
                        std::is_same_v<U, RepairAllIntent>            ||
                        std::is_same_v<U, VendorBuyByCategoryIntent>  ||
                        std::is_same_v<U, VendorBuyByEntryIntent>     ||
+                       std::is_same_v<U, VendorBuyRecipesIntent>     ||
                        std::is_same_v<U, MakeBagRoomIntent>)
         return VendorIntent{std::forward<T>(body)};
     else if constexpr (std::is_same_v<U, SwapPetToSlotIntent>      ||
