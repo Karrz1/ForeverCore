@@ -833,12 +833,14 @@ struct KnownSpell { SpellItem item; uint32 id = 0; };
 // What a spell does for a player who asks, or nullptr when it is not something a reply may cast. Only plain damage on one target,
 // heals, buffs and resurrection; never anything that moves or summons people (teleports, portals, summons, hearthstone), takes
 // control of a mind, makes or opens things, kills outright, learns, tames, duels, mounts, or has a cooldown over 10 minutes.
-// The one exception is Basic Campfire (Cooking), kind "campfire", cast where the bot stands.
-constexpr uint32 kSpellBasicCampfire = 818;   // Cooking: "make a campfire"
+// The one exception is Basic Campfire (Cooking), kind "campfire": the camping spell is placed at a spot ahead (its range), the old
+// one is cast on the bot itself.
+constexpr uint32 kSpellBasicCampfire = 818;          // Cooking: "make a campfire"
+constexpr uint32 kSpellCampfireLive = 1307227u;      // Forever camping Basic Campfire (the one live players light)
 
 char const* SpellKind(SpellInfo const* info)
 {
-    if (info && info->Id == kSpellBasicCampfire)
+    if (info && (info->Id == kSpellBasicCampfire || info->Id == kSpellCampfireLive))
         return "campfire";
     if (!info || info->IsPassive() || info->HasAttribute(SPELL_ATTR0_DO_NOT_DISPLAY_SPELLBOOK_AURA_ICON_COMBAT_LOG) || info->IsProfession())
         return nullptr;
@@ -887,7 +889,9 @@ std::vector<KnownSpell> UsableSpells(Player* bot)
         if (info->IsRanked())
             if (SpellInfo const* next = info->GetNextRankSpell(); next && bot->HasSpell(next->Id))
                 continue;
-        std::string const name = info->SpellName ? std::string(info->SpellName->Str[loc]) : std::string();
+        std::string name = info->SpellName ? std::string(info->SpellName->Str[loc]) : std::string();
+        if (name.empty() && (info->Id == kSpellBasicCampfire || info->Id == kSpellCampfireLive))
+            name = "Basic Campfire";   // a campfire spell with no name row in the data still lists as the campfire it is
         std::string const key = SpellNameKey(name);
         if (key.empty() || !seen.insert(key).second)
             continue;
@@ -1488,7 +1492,22 @@ std::string RunAction(ConfigReader::BridgeConfig const& cfg, Player* bot, Player
             {
                 if (!bot->IsOutdoors())
                     return "can't make a fire indoors";
-                PushIntent(id, CastSpellIntent{ known->id, ObjectGuid::Empty });
+                // The camping Basic Campfire (1307227) builds the fire at a spot up to 3 yards away, the old Cooking Basic Campfire
+                // (818) is a self spell (range 0). A bot knowing both lists the name twice over: the spell list keeps one "Basic
+                // Campfire", and a ground cast of 818 at 2 yards was answered OUT_OF_RANGE, so no fire. Take 1307227 when the bot
+                // knows it; a spell with a range goes at a spot ahead, one without is cast on the bot itself.
+                uint32 const spell = bot->HasSpell(kSpellCampfireLive) ? kSpellCampfireLive : known->id;
+                SpellInfo const* si = sSpellMgr->GetSpellInfo(spell, DIFFICULTY_NONE);
+                float const maxr = si ? si->GetMaxRange(false, bot) : 0.f;
+                if (maxr > 0.5f)
+                {
+                    float const ang = bot->GetOrientation();
+                    float const d = std::min(2.0f, maxr * 0.7f);
+                    PushIntent(id, GroundTargetSpellIntent{ spell, bot->GetPositionX() + d * std::cos(ang),
+                        bot->GetPositionY() + d * std::sin(ang), bot->GetPositionZ() });
+                }
+                else
+                    PushIntent(id, CastSpellIntent{ spell, ObjectGuid::Empty });
                 detail = "making a campfire";
                 return {};
             }
