@@ -7748,6 +7748,19 @@ Result API::loot_corpse(ObjectGuid corpse, bool quest_items_only)
     if (loot->isLooted() && loot->items.empty() && loot->gold == 0)
         return Result::InvalidTarget;
 
+    // Playerbot.Behavior.TakeSkinLoot: the skinning loot is the skinner's own (a player cannot open another's LOOT_SKINNING
+    // loot), so a bot that skinned takes it whoever leads it, and whatever the group's loot rules are: the quest-only party rule
+    // below would only release it and the leather would be lost. A led bot with the option off releases it as before.
+    if (loot->loot_type == LOOT_SKINNING && Services::Config().behavior_take_skin_loot())
+    {
+        uint32 const skin_items = uint32(loot->items.size());
+        TakeAllLoot(p_, loot);
+        TC_LOG_INFO("playerbot.v2", "[loot_skin] {} corpse={} takes its skinning loot ({} item(s))", p_->GetName(), corpse.GetCounter(), skin_items);
+        if (WorldSession* sess = p_->GetSession())
+            sess->DoLootRelease(loot);
+        return Result::Ok;
+    }
+
     // A bot a player leads: only its own quest drops, stored directly (party loot rules would only open and release the window).
     if (quest_items_only)
     {

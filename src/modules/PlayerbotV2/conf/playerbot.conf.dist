@@ -1264,6 +1264,10 @@ Playerbot.Behavior.DungeonTactics = 1
 #                     question or their name: within 25 yd, 60 s per bot, 8 s global, 1-4 s delay, '[say_reply]' log.
 Playerbot.Behavior.BotWhisperable = 1
 Playerbot.Behavior.WorldBotSayReply = 1
+#   TakeSkinLoot      a player-led bot takes the skinning loot of its own skin: LOOT_SKINNING is bound to the skinner, no other
+#                     player can open it, so the leather is lost when the bot leaves it; the party quest-only loot rule would
+#                     release it. Off: the bot skins and leaves the loot as before. Default 1 (on).
+Playerbot.Behavior.TakeSkinLoot = 1
 #   InstanceGroupCap  ON by default.
 #                     Inside an instance `.bot add`, `.bot call` and the addon buttons stop once the owner has
 #                     as many companions out as the map holds, or the group (human included) is full (5 dungeon,

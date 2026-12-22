@@ -3310,6 +3310,13 @@ public:
         action_retry_until_ms_[action_retry_key(k, target_low)] =
             now_ms + action_retry_lockout_for(k);
     }
+    // Same record with an explicit lockout: the per-kind default (5 min) fits an action whose next try is elsewhere; the
+    // skinning cast on a queued corpse must retry inside its own 12 s corpse window, so it passes its own short one.
+    void note_action_retry_for(ActionKind k, uint64 target_low, uint32 now_ms, uint32 lockout_ms)
+    {
+        if (target_low == 0 && !action_kind_allows_zero_target(k)) return;
+        action_retry_until_ms_[action_retry_key(k, target_low)] = now_ms + lockout_ms;
+    }
     void clear_action_retry(ActionKind k, uint64 target_low)
     {
         action_retry_until_ms_.erase(action_retry_key(k, target_low));
