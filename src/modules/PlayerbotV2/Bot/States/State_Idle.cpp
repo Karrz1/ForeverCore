@@ -898,6 +898,12 @@ bool MaintainAutoEquipUpgrades(BotSnapshotView const& s, BotAI& ai,
              ai.station_prop_out(s.published_at_ms()))) continue;
         if (it.item_level == 0)    continue;
         if (it.quality == 0)       continue;
+        // Not a piece a bot may wear: HealUnrenderableGear (BotPopulationManager) takes exactly such a thing off the slot, so
+        // without this test the two rules would fight for ever: a shirt taken off the slot goes straight back on every pass
+        // and each put-on emits a party report. A player's own alt keeps whatever its player put on it and is left out here,
+        // as in HealUnrenderableGear.
+        if (!raw.players_own_character && !::Playerbot::V2::Gear::IsBotWearableItemId(it.entry))
+            continue;
         // Per-entry retry throttle (shared with idle:equip_upgrade). When the
         // executor REFUSES a swap (level req, proficiency, unique constraint,
         // ...) the item never leaves the bag — and because the watermark
@@ -14621,6 +14627,8 @@ bool DungeonDispatch(BotSnapshotView const& s, BotAI& ai,
                     // A tool in the hand for the moment (a station's hammer, a fishing pole while the bot fishes): the weapon waits.
                     if (dst == EQUIPMENT_SLOT_MAINHAND && ai.station_prop_out(now_ms)) continue;
                     if (bi.item_level == 0 || bi.quality == 0) continue;
+                    // Same rule as MaintainAutoEquipUpgrades: a piece HealUnrenderableGear took off never goes back on.
+                    if (!eq_raw.players_own_character && !::Playerbot::V2::Gear::IsBotWearableItemId(bi.entry)) continue;
                     if (ai.equip_recently_tried(bi.entry, now_ms)) continue;
                     // The raid swap pieces (resistance gear, the Onyxia Scale Cloak) stay on while they are wanted: this rule put
                     // the own cloak back on in Blackwing Lair within seconds of the swap (dev realm 2026-11-13).
