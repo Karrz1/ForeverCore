@@ -31,6 +31,7 @@
 #include "OutclassedGear.h"
 #include "Bot/BotAI.h"
 #include "Bot/BotRegistry.h"
+#include "Bot/BotTextMgr.h"   // BotChatter::OnAction: the party-chat action reports (Playerbot.Behavior.ActionReports)
 #include "Fleet/GuildOrders.h"
 #include "Player.h"
 #include "Corpse.h"
@@ -7388,10 +7389,19 @@ Result API::sell_trash(ObjectGuid npc)
         return ItemSearchCallbackResult::Continue;
     });
 
+    if (to_sell.empty())
+        return Result::InvalidTarget;
+    uint64 const money_before = p_->GetMoney();
     for (Item* it : to_sell)
         p_->SellItemToVendor(it, it->GetCount());
-
-    return to_sell.empty() ? Result::InvalidTarget : Result::Ok;
+    uint64 const money_after = p_->GetMoney();
+    {
+        std::string const items = fmt::format("{} junk item{}", to_sell.size(), to_sell.size() == 1 ? "" : "s");
+        std::string const money = BotTrade::FormatMoney(money_after > money_before ? money_after - money_before : 0);
+        BotChatter::OnAction(p_, "sell", fmt::format("you sold {} to a vendor for {}", items, money),
+                             fmt::format("sold {} for {}", items, money));
+    }
+    return Result::Ok;
 }
 
 // Frees bag slots with no vendor in reach, the way a player running with a group does it: the cheapest bag rot goes first (see
@@ -7429,6 +7439,13 @@ bool MakeBagRoom(Player* bot, uint32 min_free)
         ++cleared;
     }
     if (paid) bot->ModifyMoney(int64(paid), false);
+    if (cleared)
+    {
+        std::string const items = fmt::format("{} junk item{}", cleared, cleared == 1 ? "" : "s");
+        std::string const money = BotTrade::FormatMoney(paid);
+        BotChatter::OnAction(bot, "bag_clear", fmt::format("you cleared {} from your bags for {}", items, money),
+                             fmt::format("cleared {} from my bags for {}", items, money));
+    }
     TC_LOG_INFO("playerbot.v2", "[bag_room] bot={} free={} wanted={} cleared={} paid={}c rot_left={}", bot->GetGUID().GetCounter(), free_now,
         min_free, cleared, paid, rot.size() - cleared);
     if (cleared < want)
@@ -7536,6 +7553,7 @@ Result API::repair_all(ObjectGuid npc, bool from_guild_bank)
     }
 
     bool any = false;
+    uint64 spent = 0;
     for (auto const& [pos, cost] : repairables)
     {
         // Cheapest-first: once the bot can't afford the next item, every costlier
@@ -7543,7 +7561,13 @@ Result API::repair_all(ObjectGuid npc, bool from_guild_bank)
         if (!p_->HasEnoughMoney(cost))
             break;
         p_->DurabilityRepair(pos, /*takeCost*/ true, /*discountMod*/ 1.0f);
+        spent += cost;
         any = true;
+    }
+    if (any)
+    {
+        std::string const money = BotTrade::FormatMoney(spent);
+        BotChatter::OnAction(p_, "repair", fmt::format("you repaired your gear for {}", money), fmt::format("repaired my gear for {}", money));
     }
     // Locked == too poor to repair even the cheapest item; the rule treats this
     // as "tried" (5s lockout) and the bot keeps questing/earning until it can.
@@ -9405,16 +9429,26 @@ Result API::vendor_buy_by_category(ObjectGuid npc, uint8 item_class, uint8 item_
     // units are bought. Each call deducts gold + verifies bag space; we stop
     // on the first failure (out of money / bag full / vendor restock).
     VendorItem const* slot = items->GetItem(best_slot);
+    uint64 const money_before = p_->GetMoney();
     uint32 bought = 0;
     while (bought < total_count)
     {
         const uint32 chunk = std::min<uint32>(best_buy_count, total_count - bought);
         if (!p_->BuyItemFromVendorSlot(npc, best_slot, slot->item, chunk, NULL_BAG, NULL_SLOT))
         {
-            if (bought > 0) return Result::Ok;            // partial buy is fine
+            if (bought > 0) break;                        // partial buy is fine
             return Result::NotEnoughResource;
         }
         bought += chunk;
+    }
+    if (bought > 0)
+    {
+        ItemTemplate const* bought_tmpl = sObjectMgr->GetItemTemplate(slot->item);
+        uint64 const cost = p_->GetMoney() < money_before ? money_before - p_->GetMoney() : 0;
+        std::string const name = bought_tmpl ? bought_tmpl->GetName(sWorld->GetDefaultDbcLocale()) : std::to_string(slot->item);
+        std::string const money = BotTrade::FormatMoney(cost);
+        BotChatter::OnAction(p_, "buy", fmt::format("you bought {}x {} for {} at a vendor", bought, name, money),
+                             fmt::format("bought {}x {} for {}", bought, name, money));
     }
     return Result::Ok;
 }
@@ -9435,8 +9469,15 @@ Result API::vendor_buy_by_entry(ObjectGuid npc, uint32 item_entry, uint32 count)
     {
         VendorItem const* vi = items->GetItem(slot_i);
         if (!vi || vi->item != item_entry) continue;
+        uint64 const money_before = p_->GetMoney();
         if (!p_->BuyItemFromVendorSlot(npc, slot_i, item_entry, count, NULL_BAG, NULL_SLOT))
             return Result::ServerRefused;
+        ItemTemplate const* bought_tmpl = sObjectMgr->GetItemTemplate(item_entry);
+        uint64 const cost = p_->GetMoney() < money_before ? money_before - p_->GetMoney() : 0;
+        std::string const name = bought_tmpl ? bought_tmpl->GetName(sWorld->GetDefaultDbcLocale()) : std::to_string(item_entry);
+        std::string const money = BotTrade::FormatMoney(cost);
+        BotChatter::OnAction(p_, "buy", fmt::format("you bought {}x {} for {} at a vendor", count, name, money),
+                             fmt::format("bought {}x {} for {}", count, name, money));
         return Result::Ok;
     }
     return Result::OutOfRange;
@@ -9454,8 +9495,15 @@ Result API::vendor_buy_by_slot(ObjectGuid npc, uint32 vendor_slot, uint32 count)
     if (!slot || !slot->item) return Result::InvalidTarget;
     // BuyItemFromVendorSlot does the full checks (gold, conditions, faction,
     // inventory space, vendor restock); auto-store via NULL_BAG/NULL_SLOT.
+    uint64 const money_before = p_->GetMoney();
     if (!p_->BuyItemFromVendorSlot(npc, vendor_slot, slot->item, count, NULL_BAG, NULL_SLOT))
         return Result::ServerRefused;
+    ItemTemplate const* bought_tmpl = sObjectMgr->GetItemTemplate(slot->item);
+    uint64 const cost = p_->GetMoney() < money_before ? money_before - p_->GetMoney() : 0;
+    std::string const name = bought_tmpl ? bought_tmpl->GetName(sWorld->GetDefaultDbcLocale()) : std::to_string(slot->item);
+    std::string const money = BotTrade::FormatMoney(cost);
+    BotChatter::OnAction(p_, "buy", fmt::format("you bought {}x {} for {} at a vendor", count, name, money),
+                         fmt::format("bought {}x {} for {}", count, name, money));
     return Result::Ok;
 }
 
@@ -9800,6 +9848,7 @@ Result API::apply_talent_build(uint8 context)
 {
     if (!p_) return Result::Other;
     if (p_->IsInCombat()) return Result::Locked;
+    uint32 const ranks_before = CountActiveTraitRanks(p_);   // ActionReports: "spent a talent point" when the count grows
     if (::Playerbot::Classic::IsSingleSpecClass(p_->GetClass()))
         return apply_classic_talents();
 
@@ -9862,6 +9911,9 @@ Result API::apply_talent_build(uint8 context)
                 TC_LOG_INFO("playerbot.api",
                     "[API::talents] {} curated build (ctx {}) committed: {} ranks active",
                     p_->GetName(), uint32(context), ranks);
+                if (ranks > ranks_before)
+                    BotChatter::OnAction(p_, "talent", fmt::format("you spent a talent point ({} placed now)", ranks),
+                                         fmt::format("spent a talent point ({} placed)", ranks));
                 return ranks > 0 ? Result::Ok : Result::Locked;
             }
             new_cfg = WorldPackets::Traits::TraitConfig(*active);   // reset before starter fallback
@@ -9877,6 +9929,9 @@ Result API::apply_talent_build(uint8 context)
         TC_LOG_INFO("playerbot.api",
             "[API::talents] {} starter build (ctx {} fallback) committed: {} ranks active",
             p_->GetName(), uint32(context), ranks);
+        if (ranks > ranks_before)
+            BotChatter::OnAction(p_, "talent", fmt::format("you spent a talent point ({} placed now)", ranks),
+                                 fmt::format("spent a talent point ({} placed)", ranks));
         return ranks > 0 ? Result::Ok : Result::Locked;
     }
 }
@@ -10089,6 +10144,7 @@ Result API::apply_classic_talents()
 {
     if (!p_) return Result::Other;
     if (p_->IsInCombat()) return Result::Locked;
+    uint32 const ranks_before = CountActiveTraitRanks(p_);   // ActionReports: compare after the commit below
 
     UF::TraitConfig const* active = p_->GetTraitConfig(p_->m_activePlayerData->ActiveCombatTraitConfigID);
     if (!active) return Result::NotKnown;
@@ -10501,7 +10557,16 @@ Result API::apply_classic_talents()
                         heldRanks += fmt::format("{}{}={}/{}", heldRanks.empty() ? "" : ", ", n, e.Rank, node->MaxRanks);
 
     if (!already)
+    {
         p_->UpdateTraitConfig(std::move(cfg), 0, /*withCastTime*/ false);
+        uint32 const ranks_now = CountActiveTraitRanks(p_);
+        if (ranks_now > ranks_before)
+        {
+            uint32 const delta = ranks_now - ranks_before;
+            BotChatter::OnAction(p_, "talent", fmt::format("you spent {} talent point{} ({} placed now)", delta, delta == 1 ? "" : "s", ranks_now),
+                                 fmt::format("spent {} talent point{} ({} placed)", delta, delta == 1 ? "" : "s", ranks_now));
+        }
+    }
     if (!unresolved.empty() && p_->GetLevel() >= 60)
     {
         // once per class and process: the names the client data gives this class's talents, to correct the build's

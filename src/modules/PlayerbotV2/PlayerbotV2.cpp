@@ -3932,6 +3932,25 @@ void Module::OnLevelUp(Player* p, uint8 new_level)
     uint32 const riding = new_level >= 40 ? api.learn_riding_free() : 0;
     TC_LOG_INFO("playerbot.v2", "[levelup] {} reached L{} (class {} zone {}): +{} trainer spells, +{} class quest spells, +{} weapon skills, +{} riding",
         p->GetName(), uint32(new_level), uint32(p->GetClass()), p->GetZoneId(), spells, quest_spells, weapon_skills, riding);
+    // ActionReports: the party hears what the level opened (BotChatter::OnAction keeps world bots and silent personalities out).
+    {
+        std::string parts;
+        auto add = [&parts](uint32 n, char const* one, char const* many)
+        {
+            if (!n) return;
+            if (!parts.empty()) parts += ", ";
+            parts += fmt::format("{} {}", n, n == 1 ? one : many);
+        };
+        add(spells, "new spell", "new spells");
+        add(quest_spells, "class quest spell", "class quest spells");
+        add(weapon_skills, "weapon skill", "weapon skills");
+        add(riding, "riding skill", "riding skills");
+        BotChatter::OnAction(p, "level_up",
+            parts.empty() ? fmt::format("you reached level {}", uint32(new_level))
+                          : fmt::format("you reached level {} and learned {}", uint32(new_level), parts),
+            parts.empty() ? fmt::format("level {}!", uint32(new_level))
+                          : fmt::format("level {}: learned {}", uint32(new_level), parts));
+    }
 }
 
 namespace {

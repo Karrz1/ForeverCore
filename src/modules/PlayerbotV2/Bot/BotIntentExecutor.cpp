@@ -36,7 +36,10 @@
 #include "Guild.h"
 #include "GuildMgr.h"
 #include "Player.h"
+#include "Item.h"
+#include "ItemTemplate.h"
 #include "ObjectAccessor.h"
+#include "World.h"
 #include "GameTime.h"
 #include "Log.h"
 #include "Bot/DrainOrder.h"
@@ -513,7 +516,20 @@ struct IntentVisitor
     Result operator()(ApplyStarterTalentsIntent const&){ return api.apply_starter_talents(); }
     Result operator()(LootRollIntent const& i)         { return api.loot_roll(i.loot_object, i.loot_list_id, i.vote_type); }
     Result operator()(BindHomebindIntent const& i)     { return api.bind_homebind(i.innkeeper); }
-    Result operator()(EquipItemIntent const& i)        { return api.equip_item(i.from_bag, i.from_slot, i.to_slot); }
+    Result operator()(EquipItemIntent const& i)
+    {
+        // ActionReports: name the piece from the bag slot before the swap moves it ("equipped <item>"), then report the result.
+        std::string name;
+        if (Player* bp = api.player())
+            if (Item* it = bp->GetItemByPos(i.from_bag, i.from_slot))
+                if (ItemTemplate const* t = it->GetTemplate())
+                    name = t->GetName(sWorld->GetDefaultDbcLocale());
+        Result const r = api.equip_item(i.from_bag, i.from_slot, i.to_slot);
+        if (r == Result::Ok && !name.empty())
+            if (Player* bp = api.player())
+                BotChatter::OnAction(bp, "equip", "you equipped " + name, "equipped " + name);
+        return r;
+    }
     Result operator()(GiveItemIntent const& i)         { return api.give_item(i.item_entry, i.count); }
     Result operator()(LearnSpellIntent const& i)       { return api.learn_spell(i.spell_id); }
 

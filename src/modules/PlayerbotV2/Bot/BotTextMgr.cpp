@@ -672,6 +672,27 @@ void OnQuestStatusChange(Player* bot, uint32 quest_id)
         default:                      detail = "you handed in the quest " + title; break;
     }
     BroadcastToParty(bot, text_key, ph, "quest", detail);
+
+    // ActionReports.Quests: every quest the bot takes, finishes, fails or hands in is told in party chat with no chance roll
+    // (the ike3 line above stays the rare flavour one). `every` skips the 2 s per-bot gap: a turn-in of three quests at one
+    // NPC must name all three. A quest with no objectives is COMPLETE the moment it is taken: still "took quest".
+    if (sConfigMgr->GetBoolDefault("Playerbot.Behavior.ActionReports.Quests", true, false))
+    {
+        char const* said = status == QUEST_STATUS_REWARDED ? "handed in quest"
+                         : status == QUEST_STATUS_FAILED   ? "quest failed"
+                         : (status == QUEST_STATUS_COMPLETE && previous != QUEST_STATUS_NONE) ? "quest ready"
+                         : "took quest";
+        std::string quest_detail;
+        if (status == QUEST_STATUS_INCOMPLETE || (status == QUEST_STATUS_COMPLETE && previous == QUEST_STATUS_NONE))
+            quest_detail = "you took the quest " + title;
+        else if (status == QUEST_STATUS_COMPLETE)
+            quest_detail = "you finished everything the quest " + title + " asks; it can be handed in";
+        else if (status == QUEST_STATUS_FAILED)
+            quest_detail = "you failed the quest " + title + " (the time ran out)";
+        else
+            quest_detail = "you handed in the quest " + title;
+        OnAction(bot, "quest", quest_detail, fmt::format("{}: {}", said, title), /*every*/ true);
+    }
 }
 
 void OnCreatureKilled(Player* bot, Creature* killed)
@@ -737,6 +758,42 @@ void SayGoodbye(Player* bot, Player* owner)
     if (text.empty())
         return;
     PushChat(bot->GetGUID().GetCounter(), ChatIntent{ WhisperIntent{ owner->GetName(), std::move(text) } }, 0);
+}
+
+namespace {
+std::mutex                        g_action_mtx;
+std::unordered_map<BotId, uint32> g_bot_action_ms;   // per bot: last action report
+}
+
+// Action reports (Playerbot.Behavior.ActionReports): the companion tells its party what it just did by itself. Kept apart from
+// the ike3 broadcasts (their own gap, no chance roll) so a level-up burst (spells, talent, gear) reads as a few lines in a row
+// instead of losing all but one to the 20 s group cooldown. Only companions: a world bot has no real player in its group.
+void OnAction(Player* bot, std::string const& what, std::string const& detail, std::string text, bool every)
+{
+    if (!bot || text.empty() || !bot->GetSession() || !bot->GetSession()->IsBot())
+        return;
+    if (!Services::Registry().has(bot->GetGUID().GetCounter()))
+        return;
+    if (!sConfigMgr->GetBoolDefault("Playerbot.Behavior.ActionReports", true, false))
+        return;
+    if (!BotTextMgr::instance().Enabled() || !ChattyAi(bot, Verbosity::Normal) || !GroupHasRealPlayer(bot))
+        return;
+    BotId const id = bot->GetGUID().GetCounter();
+    uint32 const now_ms = GameTime::GetGameTimeMS();
+    {
+        std::lock_guard lk(g_action_mtx);
+        if (g_bot_action_ms.size() > 4096)
+            g_bot_action_ms.clear();
+        uint32& last = g_bot_action_ms[id];
+        if (!every && last != 0 && now_ms - last < 2000u)
+            return;
+        last = now_ms;
+    }
+    // The bot bridge's moments on: the program turns the event into its own line (the fixed text is the example, and the
+    // answer when the program is down or MomentsPerMinute is spent).
+    if (!what.empty() && BotBridge::QueueMoment(id, what, detail, text))
+        return;
+    PushChat(id, ChatIntent{ PartyChatIntent{ std::move(text) } }, urand(700, 1600));
 }
 
 // ---------------------------------------------------------------------------
