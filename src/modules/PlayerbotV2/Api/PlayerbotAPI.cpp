@@ -9141,8 +9141,12 @@ bool FishingWaterAngle(Player const* p, uint32 spell_id, float& angle)
     if (!si || !map)
         return false;
     float const px = p->GetPositionX(), py = p->GetPositionY(), pz = p->GetPositionZ();
-    if (map->GetLiquidStatus(p->GetPhaseShift(), px, py, pz, {}, nullptr, p->GetCollisionHeight()) != LIQUID_MAP_NO_WATER)
-        return false;   // already in the water: fish from the bank
+    // Only swimming blocks the cast (the bobber needs water in front; a caster wading at the shore, LIQUID_MAP_WATER_WALK, casts
+    // fine). A companion whose formation slot lands at the water's edge stands in ankle-deep water; blocking on any liquid
+    // left it reporting no_water indefinitely.
+    if (map->GetLiquidStatus(p->GetPhaseShift(), px, py, pz, {}, nullptr, p->GetCollisionHeight())
+        & (LIQUID_MAP_IN_WATER | LIQUID_MAP_UNDER_WATER))
+        return false;   // swimming: fish from the bank
     auto [min_d, max_d] = si->GetMinMaxRange(true);
     if (max_d <= 0.f)
         return false;
