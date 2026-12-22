@@ -1340,6 +1340,11 @@ Playerbot.Behavior.Ike3Commands = 1
 #                     "sell grey", "repair", "summon" (with its combat / instance refusals), "passive" / "aggressive" /
 #                     "defensive". Off: none of these new words is parsed (the older verbs keep working).
 Playerbot.Behavior.OwnerCommands = 1
+#   Companion.Cooking a companion cooks beside its player when the player is cooking at a fire (idle:cook_with_party), and takes
+#                     the "cook" order ("cook", "cook what you have"): it walks to a spot 2.5 yd beside a cooking fire (clear of
+#                     the flames), casts the cooking recipes whose reagents are in its bags and says the dishes in party chat
+#                     (idle:cook_order). Off: companions neither cook beside the player nor take the cook order.
+Playerbot.Companion.Cooking = 1
 #   FlyWithOwner      a player who takes a flight takes the bots of his group that stand by him (45 y) along: they board the same
 #                     route a moment later and land with him. The ones that could not board (farther off, dead, fighting) are brought
 #                     to him when he lands. Off: the bots follow him on the ground as before.

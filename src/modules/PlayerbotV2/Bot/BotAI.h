@@ -4361,6 +4361,20 @@ public:
         uint32 spot_ms = 0; float spot_from_x = 0.f, spot_from_y = 0.f;   // when and where that search ran (once a minute, or 40 y on)
         ObjectGuid pv_guid; uint32 pole_ms = 0; bool has_pole = false; uint32 pv_entry = 0, pv_item = 0, pv_price = 0; float pvx = 0.f, pvy = 0.f, pvz = 0.f;   // FishingState pole_*
     };
+    // Party cooking (idle:cook_with_party) and the cook order (idle:cook_order): the builder's record of a real party member
+    // right beside this bot casting a Cooking recipe (15 s hysteresis); the order request and its progress; whether this
+    // session's "nothing to cook" line was said yet.
+    struct CookScan
+    {
+        uint32 party_seen_ms = 0;
+        bool   party_logged = false;
+        bool   said_nothing = false;
+        uint32 order_ms = 0;                 // a "cook" order arrived (BotCommandParser) within the last 2 minutes
+        bool   order_started = false;        // the order has cast at least one recipe
+        uint32 walk_ms = 0;                  // last move to the fire emitted while out of its reach (0 = none)
+        std::vector<std::pair<uint32, uint32>> order_base;   // consumable bag counts when the order began (the cooked list)
+    };
+    CookScan& cook_scan() { return cook_scan_; }
     FishScan& fish_scan() { return fish_scan_; }
     struct FishSession
     {
@@ -4407,6 +4421,7 @@ private:
     std::vector<BotSnapshot::UpgradeListing> cached_upgrade_listings_;
     std::array<uint32, 19> ah_upgrade_bought_ms_{};   // EQUIPMENT_SLOT_END
     FishScan         fish_scan_{};
+    CookScan         cook_scan_{};
     FishSession      fish_session_{};
     bool   spellbook_diag_logged_   = false;
     uint8  spellbook_diag_level_    = 0;

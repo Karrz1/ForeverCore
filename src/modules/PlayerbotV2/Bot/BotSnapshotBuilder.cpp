@@ -10473,6 +10473,46 @@ std::shared_ptr<BotSnapshot const> BotSnapshotBuilder::Build(Player* p, BotAI* b
         }
     }
 
+    // ---- Party cooking (idle:cook_with_party) ----
+    // A real party member right beside this bot casting a Cooking recipe: the companion cooks too while he does, the cooking
+    // mirror of party fishing. 15 s hysteresis so the gap between two dishes does not end the session.
+    bool party_cooking = false;
+    if (bot_ai && Services::Config().companion_cooking() && p->IsAlive() && !p->IsInCombat() && !p->InBattleground() && p->GetMap()
+        && !p->GetMap()->Instanceable() && p->GetGroup())
+    {
+        BotAI::CookScan& cs = bot_ai->cook_scan();
+        uint32 const cook_now = GameTime::GetGameTimeMS();
+        for (GroupReference const& ref : p->GetGroup()->GetMembers())
+        {
+            Player* m = ref.GetSource();
+            if (!m || m == p || !m->IsInWorld() || !m->IsAlive() || m->GetMap() != p->GetMap())
+                continue;
+            if (Services::Registry().has(m->GetGUID().GetCounter()))   // the bots of the party: this waits on a real player
+                continue;
+            if (m->GetDistance(p) > 35.0f)
+                continue;
+            bool cooking = false;
+            for (CurrentSpellTypes st : { CURRENT_GENERIC_SPELL, CURRENT_CHANNELED_SPELL })
+                if (!cooking)
+                    if (Spell* sp = m->GetCurrentSpell(st))
+                        if (sp->m_spellInfo)
+                        {
+                            RecipeMeta const* rm = ::Playerbot::FindRecipeMeta(sp->m_spellInfo->Id);
+                            if (rm && rm->skill_line_id == 185)   // Cooking
+                                cooking = true;
+                        }
+            if (cooking) { cs.party_seen_ms = cook_now ? cook_now : 1u; break; }
+        }
+        party_cooking = cs.party_seen_ms != 0 && cook_now - cs.party_seen_ms < 15000u;
+        if (party_cooking != cs.party_logged)
+        {
+            cs.party_logged = party_cooking;
+            cs.said_nothing = false;
+            TC_LOG_INFO("playerbot.v2", "[cooking_party] {}: party cooking {}", p->GetName(), party_cooking ? "seen" : "lost");
+        }
+    }
+    snap->cooking.party = party_cooking;
+
     // ---- Mail ----
     // Snapshot the bot's mail vector. Player::GetMails() includes both
     // delivered and pending-deliver mails; we publish all and let the bot logic

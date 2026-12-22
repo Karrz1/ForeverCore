@@ -1637,6 +1637,119 @@ static bool OrderSellItem(Player* sender, Player* bot, std::string const& arg)
     return true;
 }
 
+// ---- cook order -------------------------------------------------------------------------------------------------
+// "cook", "cook what you have", "cook it": the companion cooks every cooking recipe whose reagents are in its bags;
+// idle:cook_order does the casts and says the dishes in party chat. When the fire it needs is out of spell-focus reach, the bot
+// walks to the nearest one first and stops 2.5 yd off the flames (clear of a flame trap).
+static bool CookOrder(Player* sender, Player* bot)
+{
+    BotId const cid = bot->GetGUID().GetCounter();
+    auto csnap = Services::Snapshots().latest(cid);
+    BotAI* cai = Services::Registry().ai(cid);
+    if (!csnap || !cai)
+    {
+        Push(bot, WhisperIntent{sender->GetName(), "Cook: nothing to cook with here."});
+        return true;
+    }
+    BotSnapshotView cv{*csnap};
+    if (!cv.has_skill(185))
+    {
+        Push(bot, WhisperIntent{sender->GetName(), "I don't know Cooking."});
+        return true;
+    }
+    bool any = false;
+    uint32 focus = 0;
+    for (uint32 spell_id : csnap->spellbook.known_recipes)
+    {
+        Playerbot::RecipeMeta const* meta = Playerbot::FindRecipeMeta(spell_id);
+        if (!meta || meta->skill_line_id != 185) continue;
+        if (!cv.is_ready(spell_id) || !cv.has_reagents(spell_id)) continue;
+        any = true;
+        if (SpellInfo const* si = sSpellMgr->GetSpellInfo(spell_id, DIFFICULTY_NONE))
+            focus = si->RequiresSpellFocus;
+        break;
+    }
+    if (!any)
+    {
+        Push(bot, WhisperIntent{sender->GetName(), "nothing to cook, my bags have no ingredients for any recipe"});
+        return true;
+    }
+    // A fire spell the bot never got (Cooking learned without the trainer's cast): teach it, so it can also make its own fire.
+    for (uint32 const campfire : { 1307227u, 818u })
+        if (sSpellMgr->GetSpellInfo(campfire, DIFFICULTY_NONE) && !bot->HasSpell(campfire))
+            Push(bot, LearnSpellIntent{campfire});
+    bool walking = false;
+    if (focus && !bot->HasAuraTypeWithMiscvalue(SPELL_AURA_PROVIDE_SPELL_FOCUS, focus))
+    {
+        GameObject* fgo = nullptr;
+        Trinity::GameObjectFocusCheck check(bot, focus);
+        Trinity::GameObjectSearcher<Trinity::GameObjectFocusCheck> searcher(bot, fgo, check);
+        Cell::VisitGridObjects(bot, searcher, 40.0f);
+        if (!fgo)
+        {
+            // Out of reach: the nearest fire of that focus within 60 yd, and a spot 2.5 yd off it that is not in a flame trap.
+            std::list<GameObject*> gos;
+            Trinity::GameObjectInRangeCheck rcheck(bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(), 60.0f);
+            Trinity::GameObjectListSearcher<Trinity::GameObjectInRangeCheck> lsearcher(bot, gos, rcheck);
+            Cell::VisitGridObjects(bot, lsearcher, 60.0f);
+            GameObject* fire = nullptr;
+            float best_d = 61.0f;
+            for (GameObject* go : gos)
+            {
+                if (!go || !go->isSpawned() || go->GetGoType() != GAMEOBJECT_TYPE_SPELL_FOCUS) continue;
+                GameObjectTemplate const* info = go->GetGOInfo();
+                if (!info || uint32(info->GetSpellFocusType()) != focus) continue;
+                float const d = bot->GetDistance(go);
+                if (d < best_d) { best_d = d; fire = go; }
+            }
+            if (!fire)
+            {
+                Push(bot, WhisperIntent{sender->GetName(), "I need a cooking fire for that"});
+                return true;
+            }
+            std::list<GameObject*> traps;
+            Trinity::GameObjectInRangeCheck tcheck(fire->GetPositionX(), fire->GetPositionY(), fire->GetPositionZ(), 12.0f);
+            Trinity::GameObjectListSearcher<Trinity::GameObjectInRangeCheck> tsearcher(bot, traps, tcheck);
+            Cell::VisitGridObjects(bot, tsearcher, 12.0f);
+            float const fx = fire->GetPositionX(), fy = fire->GetPositionY(), fz = fire->GetPositionZ();
+            float base = std::atan2(bot->GetPositionY() - fy, bot->GetPositionX() - fx);
+            if (std::hypot(bot->GetPositionX() - fx, bot->GetPositionY() - fy) < 0.5f) base = 0.0f;
+            float sx = fx, sy = fy, sz = fz;
+            for (int k = 0; k < 12; ++k)
+            {
+                float const a = base + float(k) * (float(M_PI) / 6.0f);
+                float const px = fx + 2.5f * std::cos(a), py = fy + 2.5f * std::sin(a);
+                bool bad = false;
+                for (GameObject const* t : traps)
+                {
+                    if (!t || t->GetGoType() != GAMEOBJECT_TYPE_TRAP) continue;
+                    GameObjectTemplate const* ti = t->GetGOInfo();
+                    if (!ti || !ti->trap.spell || !ti->trap.radius) continue;
+                    SpellInfo const* tsi = sSpellMgr->GetSpellInfo(ti->trap.spell, DIFFICULTY_NONE);
+                    if (!tsi || tsi->IsPositive()) continue;
+                    float const r = t->GetOwnerGUID().IsEmpty() ? float(ti->trap.radius) : ti->trap.radius / 2.0f;
+                    if (std::hypot(px - t->GetPositionX(), py - t->GetPositionY()) < r + 1.0f) { bad = true; break; }
+                }
+                if (bad) continue;
+                float const z = fire->GetMapHeight(px, py, fz + 2.0f);
+                sx = px; sy = py; sz = (z > INVALID_HEIGHT && std::fabs(z - fz) < 2.5f) ? z : fz;
+                break;
+            }
+            Push(bot, MoveToIntent{sx, sy, sz, true});
+            Push(bot, WhisperIntent{sender->GetName(), fmt::format("walking to the fire ({:.0f} yards), then cooking what I have", best_d)});
+            walking = true;
+        }
+    }
+    if (!walking)
+        Push(bot, WhisperIntent{sender->GetName(), "cooking what I have"});
+    BotAI::CookScan& cs = cai->cook_scan();
+    cs.order_ms = GameTime::GetGameTimeMS();
+    cs.order_started = false;
+    cs.order_base.clear();
+    cs.walk_ms = 0;
+    return true;
+}
+
 // Returns true when `n` (the normalized order) was one of the owner words and has been dealt with.
 bool OwnerWordOrder(Player* sender, Player* bot, std::string const& n)
 {
@@ -1649,6 +1762,33 @@ bool OwnerWordOrder(Player* sender, Player* bot, std::string const& n)
         size_t const b = r.find_first_not_of(' ');
         return b == std::string::npos ? std::string() : r.substr(b);
     };
+
+    // The cook order in plain words: a message holding the word cook ("gave you some raw material, cook it", "cook the
+    // meat", "please cook it") is the cook order.
+    {
+        bool cook_word = false;
+        std::string word;
+        for (size_t i = 0; i <= n.size(); ++i)
+        {
+            char const c = i < n.size() ? n[i] : ' ';
+            if (std::isalnum(static_cast<unsigned char>(c)))
+            {
+                word += char(std::tolower(static_cast<unsigned char>(c)));
+                continue;
+            }
+            if (word == "cook" || word == "cooks")
+            {
+                cook_word = true;
+                break;
+            }
+            word.clear();
+        }
+        if (cook_word)
+        {
+            TC_LOG_INFO("playerbot.v2", "[owner_order] {} <- {}: \"{}\" (cook)", me, sender->GetName(), n);
+            return CookOrder(sender, bot);
+        }
+    }
 
     // ---- quests (QuestOrders, the questing worker) ------------------------------------------------------------------
 #ifdef PBV2_HAVE_QUEST_ORDERS
@@ -9966,6 +10106,9 @@ done_dispel:
                 v.has_reagents(spell_id) ? "ok" : "MISSING")});
         return true;
     }
+    if (cmd == "cook")
+        return CookOrder(sender, bot);
+
     if (cmd == "craft" && !parsed.tail.empty() && parsed.tail.find_first_not_of("0123456789 ") != std::string::npos)
     {
         // craft <item link or name> [x5] | craft list: the bot makes it from its own reagents and mails it to the sender

@@ -174,6 +174,7 @@ public:
     { return s_->auction.upgrade_listings; }
     // Fishing where the bot stands (idle:fishing).
     FishingState const& fishing() const { return s_->fishing; }
+    CookingState const& cooking() const { return s_->cooking; }
     ObjectGuid quest_share_sender() const { return s_->social_events.quest_share_sender; }
     uint32 shared_quest_id()       const { return s_->social_events.shared_quest_id; }
     uint16 food_drink_count()      const { return s_->consumables.food_drink_count; }
