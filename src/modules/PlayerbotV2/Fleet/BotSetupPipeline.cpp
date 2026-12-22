@@ -36,6 +36,7 @@
 #include "ReputationMgr.h"
 #include "DB2Stores.h"
 #include "SpellMgr.h"         // First Aid spell check (Classic)
+#include "SpellInfo.h"        // SpellInfo::HasEffect for the trainer-style profession grant
 #include <algorithm>
 #include <unordered_map>
 #include <vector>
@@ -677,11 +678,20 @@ bool BotSetupPipeline::DoLearnProfessions(Player* bot)
         }
     }
 
+    // Taught the way a trainer teaches (Trainer::TeachSpell): an apprentice spell that teaches another spell
+    // (SPELL_EFFECT_LEARN_SPELL, Apprentice Cooking -> Basic Campfire) is cast on the bot so the taught spells land too;
+    // anything else goes into the spellbook. LearnSpell alone skipped them: bots had Cooking and no campfire.
     auto grant_skill = [&](uint16 skill_id, uint32 spell_id)
     {
         if (skill_id == 0) return;
         if (spell_id != 0 && !bot->HasSpell(spell_id))
-            bot->LearnSpell(spell_id, /*dependent=*/false);
+        {
+            SpellInfo const* gsi = sSpellMgr->GetSpellInfo(spell_id, DIFFICULTY_NONE);
+            if (gsi && gsi->HasEffect(SPELL_EFFECT_LEARN_SPELL))
+                bot->CastSpell(bot, spell_id, true);
+            else
+                bot->LearnSpell(spell_id, /*dependent=*/false);
+        }
         // Only-raise. On a pipeline re-run, a bot that has organically
         // skilled this profession past our seed value (e.g. crafted up to
         // 200 while we only seed 5*level) must NOT be down-leveled. Never
