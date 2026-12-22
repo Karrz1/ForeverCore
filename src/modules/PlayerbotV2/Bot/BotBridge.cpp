@@ -1324,6 +1324,30 @@ std::string RunAction(ConfigReader::BridgeConfig const& cfg, Player* bot, Player
                     return "that ref is unknown, gone or older than 60 seconds";
                 if (kind == kRefHostile)
                     return "that ref is a hostile (use attack)";
+                // Playerbot.Behavior.ChatOpenChest: "go to that chest" is "open it": a chest game object is walked to, used once
+                // (the click and its loot, API::use_game_object) and the bot then stays, instead of standing beside it shut.
+                if (kind == kRefObject && Services::Config().behavior_chat_open_chest())
+                    if (GameObject* chest = wo->ToGameObject(); chest && chest->GetGoType() == GAMEOBJECT_TYPE_CHEST)
+                    {
+                        g_leash.erase(id);
+                        ai->enter_manual(BotAI::OwnerCommand::Stay, ObjectGuid::Empty, now_ms, BotAI::kHoldPositionTtlMs);
+                        ai->set_owner_follow_order(false);
+                        ai->end_fallback();
+                        ai->end_pull_back();
+                        ai->end_owner_use();
+                        if (speaker)
+                            ai->set_last_owner_name(speaker->GetName());
+                        BotAI::OwnerUseOrder o;
+                        o.map = bot->GetMapId();
+                        o.go = chest->GetGUID();
+                        o.x = chest->GetPositionX(); o.y = chest->GetPositionY(); o.z = chest->GetPositionZ();
+                        o.set_ms = now_ms ? now_ms : 1u;
+                        ai->start_owner_use(o);
+                        detail = "walking to open " + wo->GetName();
+                        TC_LOG_INFO("playerbot.v2", "[bridge] {} opens chest {} (entry {}) for {}", bot->GetName(), chest->GetName(), chest->GetEntry(),
+                                    speaker ? speaker->GetName() : "?");
+                        return {};
+                    }
                 wo->GetPosition(x, y, z);
                 detail = "walking to " + wo->GetName();
             }

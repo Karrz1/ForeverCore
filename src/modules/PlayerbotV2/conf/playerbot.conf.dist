@@ -1466,6 +1466,17 @@ Playerbot.Behavior.QuestAccept = 1
 Playerbot.Behavior.QuestShare = 1
 Playerbot.Behavior.QuestTurnIn = 1
 Playerbot.Behavior.QuestLoot = 1
+#   HumanGatherFirst  the player a companion follows has the gathering skill of the node (Herbalism / Mining), or Skinning
+#                     for a corpse: the node or corpse is his, and the bot gathers or skins it for him only once his bags reach
+#                     OwnerBagFreeLoot (-1: never). Off: the bot gathers and skins beside him at once.
+#   ChatOpenChest     a chat "go to ..." naming a chest game object walks to it and opens it (click, take its loot, stay)
+#                     instead of stopping beside it closed. Off: go to only walks.
+#   OwnerBagFreeLoot  the player leading a bot has this many free bag slots or fewer: the led bot loots the corpses for him
+#                     like the group's looter does (opens the corpse so the rolls start and he keeps his Need / Greed
+#                     windows, takes the gold and the items under the loot threshold; rolled items stay with the roll). -1 = off.
+Playerbot.Behavior.HumanGatherFirst = 1
+Playerbot.Behavior.ChatOpenChest = 1
+Playerbot.Behavior.OwnerBagFreeLoot = -1
 
 #-----------------------------------------------------------------------------
 # Housing

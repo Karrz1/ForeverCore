@@ -402,6 +402,17 @@ public:
     bool behavior_dungeon_loot()        const { return bhv_dungeon_loot_; }
     bool behavior_warrior_stance_dance() const { return bhv_warrior_stance_dance_; }
     bool behavior_bot_whisperable()     const { return bhv_bot_whisperable_; }
+    // Playerbot.Behavior.OwnerBagFreeLoot: the player who leads the bot is out of bag room (free slots at or under this number).
+    // The led bot then loots the corpses for him as the group's looter does: it opens the corpse (the rolls start, he keeps his
+    // Need/Greed windows), takes the gold and the items under the loot threshold; rolled items stay with the roll. -1: off.
+    int32  behavior_owner_bag_free_loot() const { return bhv_owner_bag_free_loot_; }
+    // Playerbot.Behavior.HumanGatherFirst: the player who leads the bot has the same gathering skill (Skinning; Herbalism /
+    // Mining for a node). He has the first go: the bot leaves the corpse or node to him, and gathers for him only once his bags
+    // reach OwnerBagFreeLoot (-1: never).
+    bool behavior_human_gather_first()  const { return bhv_human_gather_first_; }
+    // Playerbot.Behavior.ChatOpenChest: a chat "go to ..." naming a chest game object walks to it and opens it (click, take its
+    // loot, stay) instead of stopping beside it closed. Off: go to only walks.
+    bool behavior_chat_open_chest()     const { return bhv_chat_open_chest_; }
     bool chatter_conversation()         const { return chatter_conversation_; }
     // Playerbot.ChatModel.*: bots answer whispers and party chat through a local Ollama server (off by default).
     struct ChatModelConfig
@@ -778,6 +789,9 @@ private:
     bool   bhv_dungeon_loot_         = true;
     bool   bhv_warrior_stance_dance_ = true;
     bool   bhv_bot_whisperable_      = true;
+    int32  bhv_owner_bag_free_loot_  = -1;
+    bool   bhv_human_gather_first_   = true;
+    bool   bhv_chat_open_chest_      = true;
     bool   chatter_conversation_     = true;
     ChatModelConfig chat_model_;
     BridgeConfig bridge_;

@@ -18,6 +18,7 @@
 #include "Bot/States/MaintainHelpers.h"   // States::DungeonLootDrain
 #include "Bot/ClassicUpkeep.h"
 #include "Services.h"
+#include "Util/ConfigReader.h"   // full type for Services::Config() (Behavior knobs)
 #include "Bot/BotRegistry.h"
 #include "ObjectAccessor.h"
 #include "Player.h"
@@ -146,10 +147,25 @@ bool LootDrainFire(BotSnapshotView const& s, BotAI& ai, GroupSnapshotView const&
     // changed its rolls before, so the bot said it would loot everything and still walked past every corpse (OmegaXis, Discord
     // 2026-12-07: "why don't bots loot anything that isn't a quest item").
     const bool led = s.is_led_by_player();
-    const bool quest_only = led && !ai.loot_all();
+    // Playerbot.Behavior.OwnerBagFreeLoot: the player who leads the bot is out of bag room, so the led bot loots the corpses
+    // for him like the group's looter does (API::loot_corpse: the gold and the items under the threshold; the rolls still roll).
+    int32 owner_bag_free = -1;
+    bool owner_bag_loot = false;
+    Player* ownerP = led ? ObjectAccessor::FindConnectedPlayer(s.controller_guid()) : nullptr;
+    if (ownerP && ownerP->IsInWorld() && ownerP->IsAlive() && ownerP->GetMapId() == s.map_id())
+    {
+        owner_bag_free = int32(ownerP->GetFreeInventorySlotCount());
+        int32 const bag_threshold = Services::Config().behavior_owner_bag_free_loot();
+        owner_bag_loot = bag_threshold >= 0 && owner_bag_free <= bag_threshold;
+    }
+    const bool quest_only = led && !ai.loot_all() && !owner_bag_loot;
     // A bot its player told "gather on" also skins what the group kills once the player has looted the corpse (Alex Black Cat,
     // Discord 2026-11-19: alts with Skinning never skinned). Only the skin: the corpse's loot stays the player's.
-    const bool skin_for_player = quest_only && ai.gather_ordered() && p->HasSkill(SKILL_SKINNING_LOCAL);
+    // Playerbot.Behavior.HumanGatherFirst: when that player has Skinning too the corpse is his; the bot leaves the skinning to
+    // him. (Bag-full takeover is the quest_only false above: the bot then skins as part of looting for him.)
+    const bool owner_skins = ownerP && ownerP->IsInWorld() && ownerP->HasSkill(SKILL_SKINNING_LOCAL);
+    const bool skin_for_player = quest_only && ai.gather_ordered() && p->HasSkill(SKILL_SKINNING_LOCAL)
+        && !(Services::Config().behavior_human_gather_first() && owner_skins);
     // Guard for the Phase-2 rotate: remembers the first corpse rotated to
     // the back this tick so the drain loop can't spin on a single corpse.
     ObjectGuid rotate_sentinel;
@@ -352,7 +368,10 @@ bool LootDrainFire(BotSnapshotView const& s, BotAI& ai, GroupSnapshotView const&
                         // queued if it is still skinnable so the skin step
                         // gets a turn next tick once this loot is released.
                         emit.emit(LootIntent{c->GetGUID(), quest_only});
-                        if (led && !quest_only)
+                        if (led && owner_bag_loot && !ai.loot_all())
+                            TC_LOG_INFO("playerbot.v2", "[loot_bagfull] {} loots corpse {} (entry {}) for its player: his bags have {} free slot(s)", s.name(),
+                                        c->GetGUID().GetCounter(), c->GetEntry(), owner_bag_free);
+                        else if (led && !quest_only)
                             TC_LOG_INFO("playerbot.v2", "[loot_all] {} loots corpse {} (entry {}) for itself: its player said loot all", s.name(),
                                         c->GetGUID().GetCounter(), c->GetEntry());
                         // Keep the corpse queued if it's a skinnable TYPE

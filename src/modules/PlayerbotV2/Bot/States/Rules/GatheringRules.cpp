@@ -10,6 +10,7 @@
 #include "Bot/BotIntent.h"
 #include "ObjectGuid.h"
 #include "ObjectMgr.h"
+#include "ObjectAccessor.h"
 #include "Util/ChestLock.h"
 #include "Bot/GuildOrder.h"
 #include "Bot/States/MaintainHelpers.h"   // States::ChunkedWalkToward
@@ -17,6 +18,8 @@
 #include "Bot/ShareMobs.h"
 #include "Bot/BotRegistry.h"
 #include "Services.h"
+#include "Util/ConfigReader.h"   // full type for Services::Config() (Behavior knobs)
+#include "Player.h"
 #include "Log.h"
 
 namespace Playerbot {
@@ -87,6 +90,18 @@ GroupMemberSummary const* PlayerAnchor(BotSnapshotView const& s, GroupSnapshotVi
     return nullptr;
 }
 
+// Playerbot.Behavior.HumanGatherFirst: the player a companion follows has the node's gathering skill (Herbalism / Mining): the
+// node is his. The bot gathers for him only once his bags reach Playerbot.Behavior.OwnerBagFreeLoot (-1: never).
+bool AnchorTakesNode(Player* anchor, BotSnapshot::NearbyObject const& o)
+{
+    if (!anchor || !Services::Config().behavior_human_gather_first())
+        return false;
+    int32 const threshold = Services::Config().behavior_owner_bag_free_loot();
+    if (threshold >= 0 && int32(anchor->GetFreeInventorySlotCount()) <= threshold)
+        return false;
+    return o.gather_skill != 0 && anchor->HasSkill(o.gather_skill);
+}
+
 // A companion told "gather on" (BotAI::gather_ordered) picks nodes only out of a fight - its own and its group's - and only
 // while its player is near, so the follow keeps it at his side.
 constexpr float kCompanionGatherReach = 25.0f;   // from the bot to the node
@@ -140,6 +155,10 @@ bool GatherGate(BotSnapshotView const& s, BotAI& ai, GroupSnapshotView const& g,
     if (!can_gather) return false;
     // A bot with a player picks nodes only when told to ("gather on"); IdleRuleRegistry::tick lets these rules through then.
     if (s.is_led_by_player() && !CompanionMayGather(s, ai, g)) return false;
+    Player* anchorPlayer = nullptr;
+    if (s.is_led_by_player())
+        if (GroupMemberSummary const* anchor = PlayerAnchor(s, g))
+            anchorPlayer = ObjectAccessor::FindConnectedPlayer(anchor->guid);
     if (s.in_combat()) return false;
     if (CastingOnNode(s)) return true;   // GatherFire holds the bot still for its gathering cast
     if (s.is_casting()) return false;
@@ -167,13 +186,17 @@ bool GatherGate(BotSnapshotView const& s, BotAI& ai, GroupSnapshotView const& g,
     // Cheap precheck: any node to pick nearby, or the loot of one the bot just opened?
     if (OpenGatherLoot(s)) return true;
     for (auto const& obj : s.raw().world_objects.nearby_objects)
-        if (Gatherable(s, obj)) return true;
+        if (Gatherable(s, obj) && !AnchorTakesNode(anchorPlayer, obj)) return true;
     return false;
 }
 
-bool GatherFire(BotSnapshotView const& s, BotAI& ai, GroupSnapshotView const&,BotIntentEmitter& emit, uint32 now_ms)
+bool GatherFire(BotSnapshotView const& s, BotAI& ai, GroupSnapshotView const& g, BotIntentEmitter& emit, uint32 now_ms)
 {
     float bx, by, bz; s.position(bx, by, bz);
+    Player* anchorPlayer = nullptr;
+    if (s.is_led_by_player())
+        if (GroupMemberSummary const* anchor = PlayerAnchor(s, g))
+            anchorPlayer = ObjectAccessor::FindConnectedPlayer(anchor->guid);
     constexpr float kInteract = 5.0f;
     constexpr float kInt2 = kInteract * kInteract;
     // Casting on a node: claim the tick so no lower rule moves the bot (a companion's follow honours the lease).
@@ -200,6 +223,7 @@ bool GatherFire(BotSnapshotView const& s, BotAI& ai, GroupSnapshotView const&,Bo
     for (auto const& obj : s.raw().world_objects.nearby_objects)
     {
         if (!Gatherable(s, obj)) continue;
+        if (AnchorTakesNode(anchorPlayer, obj)) continue;
         const float dx = obj.x - bx, dy = obj.y - by, dz = obj.z - bz;
         if (dx*dx + dy*dy + dz*dz > kInt2) continue;
         const uint64 node_low = obj.guid.GetCounter();
@@ -264,6 +288,7 @@ bool GatherDetourFire(BotSnapshotView const& s, BotAI& ai, GroupSnapshotView con
     bool const companion = s.is_led_by_player();
     GroupMemberSummary const* anchor = companion ? PlayerAnchor(s, g) : nullptr;
     if (companion && !anchor) return false;
+    Player* anchorPlayer = anchor ? ObjectAccessor::FindConnectedPlayer(anchor->guid) : nullptr;
     const float kDetour = companion ? kCompanionGatherReach : 12.0f;
     const float kDet2 = kDetour * kDetour;
     NearbyObject const* best = nullptr;
@@ -271,6 +296,7 @@ bool GatherDetourFire(BotSnapshotView const& s, BotAI& ai, GroupSnapshotView con
     for (auto const& obj : s.raw().world_objects.nearby_objects)
     {
         if (!Gatherable(s, obj)) continue;
+        if (AnchorTakesNode(anchorPlayer, obj)) continue;
         const float dx = obj.x - bx, dy = obj.y - by, dz = obj.z - bz;
         const float dsq = dx*dx + dy*dy + dz*dz;
         if (dsq <= kInt2 || dsq > best_dsq) continue;

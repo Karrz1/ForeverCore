@@ -430,6 +430,19 @@ void WorldSession::HandleSetLootMethodOpcode(WorldPackets::Party::SetLootMethod&
     group->SetLootMethod(static_cast<LootMethod>(packet.LootMethod));
     group->SetMasterLooterGuid(packet.LootMethod == MASTER_LOOT ? packet.LootMasterGUID : ObjectGuid::Empty);
     group->SetLootThreshold(static_cast<ItemQualities>(packet.LootThreshold));
+    // Remember the leader's choice for his next party (Group::Create reads characters.character_loot_pref).
+    CharacterDatabase.PExecute("REPLACE INTO character_loot_pref (guid, loot_method, loot_threshold) VALUES ({}, {}, {})",
+                               GetPlayer()->GetGUID().GetCounter(), uint32(packet.LootMethod), uint32(packet.LootThreshold));
+    // And the group's own row: CHAR_INS_GROUP wrote it when the group was made and nothing updated it since, so a restart loaded
+    // the party back on Group Loot.
+    {
+        CharacterDatabasePreparedStatement* stmt = CharacterDatabase.GetPreparedStatement(CHAR_UPD_GROUP_LOOT);
+        stmt->setUInt8(0, uint8(packet.LootMethod));
+        stmt->setUInt8(1, uint8(packet.LootThreshold));
+        stmt->setUInt64(2, (packet.LootMethod == MASTER_LOOT ? packet.LootMasterGUID : ObjectGuid::Empty).GetCounter());
+        stmt->setUInt32(3, group->GetDbStoreId());
+        CharacterDatabase.Execute(stmt);
+    }
     group->SendUpdate();
 }
 

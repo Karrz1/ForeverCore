@@ -261,6 +261,9 @@ void ConfigReader::apply_from_loaded_config()
     bhv_dungeon_loot_         = c.GetBoolDefault("Playerbot.Behavior.DungeonLoot", true, true);
     bhv_warrior_stance_dance_ = c.GetBoolDefault("Playerbot.Behavior.WarriorStanceDance", true, true);
     bhv_bot_whisperable_      = c.GetBoolDefault("Playerbot.Behavior.BotWhisperable", true, true);
+    bhv_human_gather_first_   = c.GetBoolDefault("Playerbot.Behavior.HumanGatherFirst", true, true);
+    bhv_chat_open_chest_      = c.GetBoolDefault("Playerbot.Behavior.ChatOpenChest", true, true);
+    bhv_owner_bag_free_loot_  = c.GetIntDefault("Playerbot.Behavior.OwnerBagFreeLoot", -1, true);
     chatter_conversation_     = c.GetBoolDefault("Playerbot.Chatter.Conversation", true, true);
     {
         ChatModelConfig& m = chat_model_;
