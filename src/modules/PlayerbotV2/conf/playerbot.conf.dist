@@ -1444,6 +1444,19 @@ Playerbot.Behavior.PullDiscipline = 1
 Playerbot.Behavior.PartyBanter = 1
 Playerbot.Behavior.SocialEmotes = 1
 Playerbot.Behavior.PoliteWorldBots = 1
+#   ActionReports    a companion (bot grouped with a real player) says in party chat what it just did on its own, a beat after it
+#                    happened: what a level taught it (new spells, class quest spells, weapon skills, riding), the talent point
+#                    it spent, what it sold, bought or repaired at a vendor, the gear it equipped, the junk it cleared from its
+#                    bags. Gathering is never reported (it would flood the chat). Same gates as the other chatter
+#                    (Playerbot.Chatter.Enabled, a Normal or more talkative personality, a real player in the group), with
+#                    its own 2 s gap per bot so a level-up burst reads as a few lines in a row. 0 = no action reports.
+Playerbot.Behavior.ActionReports = 1
+#   ActionReports.Quests  1 = every quest a companion takes, readies (all objectives done, ready to hand in), fails or hands
+#                        in is said in party chat, a beat after it happened: "took quest: Lost Necklace", "quest ready: ...",
+#                        "handed in quest: ...". No chance roll and no 2 s gap: a turn-in of three quests at one NPC names all
+#                        three. Needs ActionReports = 1. 0 = only the old rare ike3 flavour line (Playerbot.Chatter text table,
+#                        or the bridge moment while the bridge writes the chatter).
+Playerbot.Behavior.ActionReports.Quests = 1
 #   InvitePassingPlayers  1 = a world bot (no owner, level 25+, out of town) may send a group invite to a real player who
 #                     walks past within 30 yd. 0 (default) = world bots only invite other bots; a player who wants a bot in
 #                     his group invites it himself (or whispers "invite" to it).
