@@ -10394,9 +10394,48 @@ std::shared_ptr<BotSnapshot const> BotSnapshotBuilder::Build(Player* p, BotAI* b
     // ---- Fishing (idle:fishing) ----
     // A free world bot that knows Fishing: is there water in front of where it stands, does its skill reach the zone's, and its bobber.
     // The water probe reads the map in up to 144 points, so it runs at most every kFishScanMs and again only once the bot has moved.
-    if (bot_ai && Services::Config().world_fishing() && p->IsAlive() && !p->IsInCombat() && !p->GetGroup() && !p->InBattleground()
-        && p->GetMap() && !p->GetMap()->Instanceable() && Services::Owners().GetOwner(snap->bot_id).account_id == 0)
+    // A companion bot in a party whose real player fishes gets the same state with `party` set: it fishes beside the player while he
+    // fishes (idle:fishing) and stops the moment he does.
+    bool party_fishing = false;
+    if (bot_ai && Services::Config().world_fishing() && Services::Config().companion_fishing() && p->IsAlive() && !p->IsInCombat()
+        && !p->InBattleground() && p->GetMap() && !p->GetMap()->Instanceable() && p->GetGroup()
+        && Services::Owners().GetOwner(snap->bot_id).account_id != 0)
     {
+        BotAI::FishScan& scan = bot_ai->fish_scan();
+        uint32 const seen_now = GameTime::GetGameTimeMS();
+        for (GroupReference const& ref : p->GetGroup()->GetMembers())
+        {
+            Player* m = ref.GetSource();
+            if (!m || m == p || !m->IsInWorld() || !m->IsAlive() || m->GetMap() != p->GetMap())
+                continue;
+            if (Services::Registry().has(m->GetGUID().GetCounter()))   // the bots of the party: this waits on a real player
+                continue;
+            if (m->GetDistance(p) > 35.0f)   // right beside him: a player fishing across the zone does not hold the bot here
+                continue;
+            uint32 const cast = ::Playerbot::KnownFishingCast(m);
+            if (!cast)
+                continue;
+            bool fishing = m->GetGameObject(cast) != nullptr;   // his bobber in the water
+            for (CurrentSpellTypes st : { CURRENT_GENERIC_SPELL, CURRENT_CHANNELED_SPELL })
+                if (!fishing)
+                    if (Spell* sp = m->GetCurrentSpell(st))
+                        if (sp->m_spellInfo && ::Playerbot::IsFishingCast(sp->m_spellInfo->Id))
+                            fishing = true;
+            if (fishing) { scan.party_seen_ms = seen_now ? seen_now : 1u; break; }
+        }
+        // 15 s after the last time he was seen fishing: the gap between a catch and the next cast does not end the session.
+        party_fishing = scan.party_seen_ms != 0 && seen_now - scan.party_seen_ms < 15000u;
+        if (party_fishing != scan.party_logged)
+        {
+            scan.party_logged = party_fishing;
+            TC_LOG_INFO("playerbot.v2", "[fishing_party] {}: party fishing {}", p->GetName(), party_fishing ? "seen" : "lost");
+        }
+    }
+    if (bot_ai && Services::Config().world_fishing() && p->IsAlive() && !p->IsInCombat() && !p->InBattleground()
+        && p->GetMap() && !p->GetMap()->Instanceable()
+        && (party_fishing || (!p->GetGroup() && Services::Owners().GetOwner(snap->bot_id).account_id == 0)))
+    {
+        bool const may_fish = party_fishing || LikesFishing(snap->bot_id, Services::Config().world_fishing_share());
         BotAI::FishScan& fs = bot_ai->fish_scan();
         const uint32 fish_now = GameTime::GetGameTimeMS();
         const float moved = std::hypot(p->GetPositionX() - fs.x, p->GetPositionY() - fs.y);
@@ -10410,7 +10449,7 @@ std::shared_ptr<BotSnapshot const> BotSnapshotBuilder::Build(Player* p, BotAI* b
         }
         // The shore of the nearest known fishing water, for a bot that likes fishing and has no water in front of it: the search reads
         // the map, so it runs once a minute or after 40 y, not on every step of the walk there.
-        if (!fs.cast || fs.water || !LikesFishing(snap->bot_id, Services::Config().world_fishing_share()))
+        if (!fs.cast || fs.water || !may_fish)
             fs.spot = false;
         else if (fs.spot_ms == 0 || fish_now - fs.spot_ms >= 60000u
             || std::hypot(p->GetPositionX() - fs.spot_from_x, p->GetPositionY() - fs.spot_from_y) > 40.0f)
@@ -10422,7 +10461,7 @@ std::shared_ptr<BotSnapshot const> BotSnapshotBuilder::Build(Player* p, BotAI* b
         }
         // A pole: in the bags or the hand, or the nearest vendor that sells one. Every 20 s (the walk to the vendor needs no
         // finer answer, and idle:fishing_buy_pole waits out a buy before it tries again).
-        if (fs.cast && LikesFishing(snap->bot_id, Services::Config().world_fishing_share())
+        if (fs.cast && may_fish
             && (fs.pole_ms == 0 || fish_now - fs.pole_ms >= 20000u))
         {
             fs.pole_ms = fish_now ? fish_now : 1u;
@@ -10445,6 +10484,7 @@ std::shared_ptr<BotSnapshot const> BotSnapshotBuilder::Build(Player* p, BotAI* b
                 fs.pvx = vendor->GetPositionX(); fs.pvy = vendor->GetPositionY(); fs.pvz = vendor->GetPositionZ();
             }
         snap->fishing.cast_spell = fs.cast;
+        snap->fishing.party = party_fishing;
         snap->fishing.water = fs.water;
         snap->fishing.water_angle = fs.angle;
         snap->fishing.spot = fs.spot;

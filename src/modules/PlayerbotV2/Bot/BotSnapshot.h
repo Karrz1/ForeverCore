@@ -2832,6 +2832,7 @@ struct CraftOrderState
 struct FishingState
 {
     uint32     cast_spell   = 0;       // the Fishing cast the bot knows (0 = it can't fish)
+    bool       party        = false;   // a real player of its party fishes: the companion fishes with him (idle:fishing)
     bool       zone_ok      = false;   // its Fishing skill reaches the zone's (Classic: no catch below it)
     bool       water        = false;   // fishable water in front of it from where it stands, within the cast's range
     float      water_angle  = 0.f;     // the facing toward that water

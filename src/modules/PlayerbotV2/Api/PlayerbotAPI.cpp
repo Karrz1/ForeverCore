@@ -9364,6 +9364,14 @@ Result API::accept_shared_quest()
     return Result::Ok;
 }
 
+// Player::BuyItemFromVendorSlot returns whether the caller should refresh the vendor window (crItem->maxcount != 0), NOT
+// whether the sale went through: an unlimited-stock item (maxcount == 0: every reagent, water, food...) returns false
+// AFTER a successful purchase. Judge by the result instead: gold left the purse or the item count in the bags went up.
+static bool VendorBuyLanded(Player* p, uint64 money_before, uint32 item_entry, uint32 count_before)
+{
+    return p->GetMoney() < money_before || p->GetItemCount(item_entry, false) > count_before;
+}
+
 Result API::vendor_buy_by_category(ObjectGuid npc, uint8 item_class, uint8 item_subclass,
                                     uint8 total_count)
 {
@@ -9409,7 +9417,10 @@ Result API::vendor_buy_by_category(ObjectGuid npc, uint8 item_class, uint8 item_
     while (bought < total_count)
     {
         const uint32 chunk = std::min<uint32>(best_buy_count, total_count - bought);
-        if (!p_->BuyItemFromVendorSlot(npc, best_slot, slot->item, chunk, NULL_BAG, NULL_SLOT))
+        uint64 const money_was = p_->GetMoney();
+        uint32 const had_was = p_->GetItemCount(slot->item, false);
+        p_->BuyItemFromVendorSlot(npc, best_slot, slot->item, chunk, NULL_BAG, NULL_SLOT);
+        if (!VendorBuyLanded(p_, money_was, slot->item, had_was))
         {
             if (bought > 0) return Result::Ok;            // partial buy is fine
             return Result::NotEnoughResource;
@@ -9428,15 +9439,26 @@ Result API::vendor_buy_by_entry(ObjectGuid npc, uint32 item_entry, uint32 count)
     if (!p_) return Result::Other;
     if (count == 0) return Result::Ok;
     Creature* vendor = p_->GetNPCIfCanInteractWith(npc, UNIT_NPC_FLAG_VENDOR, UNIT_NPC_FLAG_2_NONE);
-    if (!vendor) return Result::InvalidTarget;
+    if (!vendor)
+    {
+        TC_LOG_INFO("playerbot.v2", "[vendor_buy] {}: vendor {} is not in reach to buy {}", p_->GetName(), npc.ToString(), item_entry);
+        return Result::InvalidTarget;
+    }
     VendorItemData const* items = vendor->GetVendorItems();
     if (!items || items->Empty()) return Result::InvalidTarget;
     for (uint32 slot_i = 0; slot_i < items->GetItemCount(); ++slot_i)
     {
         VendorItem const* vi = items->GetItem(slot_i);
         if (!vi || vi->item != item_entry) continue;
-        if (!p_->BuyItemFromVendorSlot(npc, slot_i, item_entry, count, NULL_BAG, NULL_SLOT))
+        uint64 const money_before = p_->GetMoney();
+        uint32 const had_before = p_->GetItemCount(item_entry, false);
+        p_->BuyItemFromVendorSlot(npc, slot_i, item_entry, count, NULL_BAG, NULL_SLOT);
+        if (!VendorBuyLanded(p_, money_before, item_entry, had_before))
+        {
+            TC_LOG_INFO("playerbot.v2", "[vendor_buy] {}: the core refused {} x {} from {} (money {}c, free bag slots {})", p_->GetName(),
+                        count, item_entry, vendor->GetName(), p_->GetMoney(), p_->GetFreeInventorySlotCount());
             return Result::ServerRefused;
+        }
         return Result::Ok;
     }
     return Result::OutOfRange;
@@ -9454,7 +9476,10 @@ Result API::vendor_buy_by_slot(ObjectGuid npc, uint32 vendor_slot, uint32 count)
     if (!slot || !slot->item) return Result::InvalidTarget;
     // BuyItemFromVendorSlot does the full checks (gold, conditions, faction,
     // inventory space, vendor restock); auto-store via NULL_BAG/NULL_SLOT.
-    if (!p_->BuyItemFromVendorSlot(npc, vendor_slot, slot->item, count, NULL_BAG, NULL_SLOT))
+    uint64 const money_before = p_->GetMoney();
+    uint32 const had_before = p_->GetItemCount(slot->item, false);
+    p_->BuyItemFromVendorSlot(npc, vendor_slot, slot->item, count, NULL_BAG, NULL_SLOT);
+    if (!VendorBuyLanded(p_, money_before, slot->item, had_before))
         return Result::ServerRefused;
     return Result::Ok;
 }
