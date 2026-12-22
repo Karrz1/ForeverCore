@@ -16,8 +16,10 @@
  */
 
 // The sky's clock a client is given (SMSG_LOGIN_SET_TIME_SPEED): the client lights the world from it and runs it on by itself.
-//  * Forever.DayCycle.Speed (worldserver.conf): the whole realm's sky runs 1x (the realm's own clock, as before), 2x or more.
-//    The shown time is worked out from the realm's local time alone, so every player sees the same sky, also after a restart.
+//  * Forever.DayCycle.Speed (worldserver.conf): the whole realm's sky runs 1x (the realm's UTC clock, as before), 2x or more.
+//    The shown time is worked out from UTC alone, never from the host's time zone: the tz database inside the server can hold
+//    outdated rules for a zone (Africa/Casablanca read +01 while Morocco has been UTC+0 all year) and put the whole sky an
+//    hour off, while the operating system clock showed UTC. Every player sees the same sky, also after a restart.
 //  * .time day / .time night: one character keeps noon or midnight, wherever it goes; .time auto: the realm's sky again.
 // Only the sky: events, resets, spawns and scripts keep the realm's own time. The pure part is here, so it can be unit tested;
 // Player::SendDayCycle sends it.
@@ -64,8 +66,8 @@ namespace DayCycle
     constexpr uint32 MinSpeed = 1;
     constexpr uint32 MaxSpeed = 24;   // a whole day and night in an hour
 
-    // Hour and minute the sky shows for a realm-local time (seconds since 1970 as read on the realm's wall clock) at a
-    // speed: the time of day runs speed times as fast, counted from 1970, so at 1 it is the realm's own time of day.
+    // Hour and minute the sky shows for a UTC time (seconds since 1970, GameTime::GetGameTime) at a speed: the time of day
+    // runs speed times as fast, counted from 1970, so at 1 it is UTC's time of day.
     struct SkyClock
     {
         int8 Hour = 0;
@@ -73,7 +75,7 @@ namespace DayCycle
         float Speed = NormalSpeed;   // 0: the sky stands still (.time day / night)
     };
 
-    constexpr SkyClock ShownClock(int64 localSeconds, uint32 speed, SkyMode mode)
+    constexpr SkyClock ShownClock(int64 utcSeconds, uint32 speed, SkyMode mode)
     {
         if (mode == SkyMode::Day)
             return { 12, 0, 0.0f };
@@ -84,7 +86,7 @@ namespace DayCycle
             speed = MinSpeed;
         if (speed > MaxSpeed)
             speed = MaxSpeed;
-        int64 const ofDay = ((localSeconds % 86400) + 86400) % 86400;
+        int64 const ofDay = ((utcSeconds % 86400) + 86400) % 86400;
         int64 const shown = (ofDay * int64(speed)) % 86400;
         return { int8(shown / 3600), int8(shown % 3600 / 60), NormalSpeed * float(speed) };
     }
@@ -94,14 +96,14 @@ namespace DayCycle
     // and so would the calendar and the holidays it shows. So the clock is sent again whenever this number changes, with the
     // realm's own date. It changes each time the shown clock passes midnight, the realm's own midnight included (also at
     // speed 1, where that is the only change), and nowhere else.
-    constexpr int64 ShownDay(int64 localSeconds, uint32 speed)
+    constexpr int64 ShownDay(int64 utcSeconds, uint32 speed)
     {
         if (speed < MinSpeed)
             speed = MinSpeed;
         if (speed > MaxSpeed)
             speed = MaxSpeed;
-        int64 const ofDay = ((localSeconds % 86400) + 86400) % 86400;
-        int64 const day = (localSeconds - ofDay) / 86400;
+        int64 const ofDay = ((utcSeconds % 86400) + 86400) % 86400;
+        int64 const day = (utcSeconds - ofDay) / 86400;
         return day * int64(MaxSpeed) + ofDay * int64(speed) / 86400;
     }
 }

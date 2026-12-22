@@ -33,6 +33,7 @@
 #include "Creature.h"
 #include "DB2Stores.h"
 #include "GameObject.h"
+#include "DayCycle.h"
 #include "GameTime.h"
 #include "GridNotifiers.h"
 #include "GridNotifiersImpl.h"
@@ -812,17 +813,12 @@ char const* WeatherWord(WeatherState w)
     }
 }
 
-// Morning / afternoon / evening / night on the server's clock (the game's day follows it).
+// Morning / afternoon / evening / night on the realm's sky clock (Forever.DayCycle.Speed, the clock the game's day runs on),
+// so a bot's greeting follows the sky the player sees, not the host's time zone or the real hour.
 char const* TimeOfDayWord()
 {
-    std::time_t const t = GameTime::GetGameTime();
-    std::tm local{};
-#ifdef _WIN32
-    localtime_s(&local, &t);
-#else
-    localtime_r(&t, &local);
-#endif
-    int const h = local.tm_hour;
+    uint32 const speed = sWorld->getIntConfig(CONFIG_FOREVER_DAY_CYCLE_SPEED);
+    int const h = DayCycle::ShownClock(int64(GameTime::GetGameTime()), speed, DayCycle::SkyMode::Auto).Hour;
     return h < 5 ? "night" : h < 12 ? "morning" : h < 18 ? "afternoon" : h < 22 ? "evening" : "night";
 }
 

@@ -27327,15 +27327,17 @@ void Player::SendInitialPacketsBeforeAddToMap()
     SetMovedUnit(this);
 }
 
-// SMSG_LOGIN_SET_TIME_SPEED: sent at login and at every map change (SendInitialPacketsBeforeAddToMap), and by .time. The
-// realm's date and clock go as they are (ServerTime, and the date of GameTime: the calendar and holidays); only the hour
-// and minute of GameTime and the speed are the sky's.
+// SMSG_LOGIN_SET_TIME_SPEED: sent at login and at every map change (SendInitialPacketsBeforeAddToMap), and by .time.
+// The realm's date goes as it is (the date of both fields: the calendar and holidays). The hour and minute of BOTH
+// GameTime (the clock the client shows) and ServerTime (the realm time the client keeps its world lighting and its
+// moon/sun icon on) carry the sky, and the speed is the sky's: the light follows the sped sky clock, not the real
+// realm clock (with a sped sky the light was night while the shown sky clock read a daytime hour).
 void Player::SendDayCycle() const
 {
     WowTime const& now = *GameTime::GetWowTime();
-    // the realm's wall clock to the second (WowTime holds whole minutes, a minute that a fast sky would multiply)
-    int64 const localSeconds = int64(GameTime::GetLocalGameTime());
-    DayCycle::SkyClock const sky = DayCycle::ShownClock(localSeconds, sWorld->getIntConfig(CONFIG_FOREVER_DAY_CYCLE_SPEED), GetSkyMode());
+    // the UTC clock to the second (WowTime holds whole minutes, a minute that a fast sky would multiply); DayCycle.h counts from UTC
+    int64 const utcSeconds = int64(GameTime::GetGameTime());
+    DayCycle::SkyClock const sky = DayCycle::ShownClock(utcSeconds, sWorld->getIntConfig(CONFIG_FOREVER_DAY_CYCLE_SPEED), GetSkyMode());
 
     WorldPackets::Misc::LoginSetTimeSpeed loginSetTimeSpeed;
     loginSetTimeSpeed.NewSpeed = sky.Speed;
@@ -27343,6 +27345,8 @@ void Player::SendDayCycle() const
     loginSetTimeSpeed.GameTime.SetHour(sky.Hour);
     loginSetTimeSpeed.GameTime.SetMinute(sky.Minute);
     loginSetTimeSpeed.ServerTime = now;
+    loginSetTimeSpeed.ServerTime.SetHour(sky.Hour);
+    loginSetTimeSpeed.ServerTime.SetMinute(sky.Minute);
     loginSetTimeSpeed.GameTimeHolidayOffset = 0; /// @todo
     loginSetTimeSpeed.ServerTimeHolidayOffset = 0; /// @todo
     SendDirectMessage(loginSetTimeSpeed.Write());
