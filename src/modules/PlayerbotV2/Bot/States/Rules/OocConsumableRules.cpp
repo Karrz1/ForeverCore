@@ -621,6 +621,8 @@ bool EquipUpgradeFire(BotSnapshotView const& s, BotAI& ai,
         if (it.equip_slot == 0xFF) continue;
         if (it.item_level == 0) continue;
         if (it.quality == 0) continue;
+        // Same rule as MaintainAutoEquipUpgrades: a piece HealUnrenderableGear takes off the slot is never put back on.
+        if (!s.raw().players_own_character && !::Playerbot::V2::Gear::IsBotWearableItemId(it.entry)) continue;
         if (ai.equip_recently_tried(it.entry, equip_now_ms)) continue;
         // The slot filter of the other auto-equip rules (Gear::AutoEquipSlot): a shield tank takes a one-hander in the main hand
         // only and a shield in the off hand, never a fishing pole. The server's slot for a one-hander is the hand with the lower
