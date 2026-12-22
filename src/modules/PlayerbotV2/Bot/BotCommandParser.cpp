@@ -9966,6 +9966,11 @@ done_dispel:
                 v.has_reagents(spell_id) ? "ok" : "MISSING")});
         return true;
     }
+    if (cmd == "make" && !parsed.tail.empty())
+    {
+        // make <item> [x5] | make for me <item>: the same as craft (Fleet/PlayerCraftOrders: "for me" hands it over, plain keeps it).
+        return ::Playerbot::V2::PlayerCraftOrders::Order(sender, bot, "craft " + parsed.tail);
+    }
     if (cmd == "craft" && !parsed.tail.empty() && parsed.tail.find_first_not_of("0123456789 ") != std::string::npos)
     {
         // craft <item link or name> [x5] | craft list: the bot makes it from its own reagents and mails it to the sender
