@@ -904,6 +904,7 @@ class TC_GAME_API World
         time_t mail_timer_expires;
         time_t blackmarket_timer;
         int64 m_dayCycleShownDay;           // DayCycle::ShownDay last sent to the players; -1 before the first check
+        int64 m_dayCycleShownHour;          // the sky's shown hour last sent (day pass + hour): the client's sun/moon badge redraws on a new clock
 
         SessionMap m_sessions;
         std::unordered_multimap<ObjectGuid, WorldSession*> m_sessionsByBnetGuid;

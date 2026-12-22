@@ -201,6 +201,7 @@ World::World()
     mail_timer_expires = 0;
     blackmarket_timer = 0;
     m_dayCycleShownDay = -1;
+    m_dayCycleShownHour = -1;
 
     m_isClosed = false;
 
@@ -3138,16 +3139,30 @@ void World::_UpdateGameTime()
 // realm's until the next login. Sending the clock again then puts the realm's date back; the hour sent is the one the client
 // shows already, so the sky does not jump. At speed 1 this is the realm's own midnight. Characters on .time day / night get
 // it too: their clock stands still, and without it their date would stay the day they logged in.
+// The clock is sent again when the shown hour turns as well: the client's sun/moon badge on the minimap is redrawn only when
+// a new clock arrives. It sat on the sun past dusk and turned to the moon at midnight, so with the hourly
+// send it follows dawn and dusk (at speed 1 this adds one 20 byte packet per player an hour; at 12x one every 5 minutes).
 void World::UpdateDayCycle()
 {
-    int64 const shownDay = DayCycle::ShownDay(int64(GameTime::GetLocalGameTime()), getIntConfig(CONFIG_FOREVER_DAY_CYCLE_SPEED));
-    if (shownDay == m_dayCycleShownDay)
+    // Counted from UTC (DayCycle.h): never from the host's time zone, whose tz database once put the realm's sky an hour off.
+    int64 const utcSeconds = int64(GameTime::GetGameTime());
+    uint32 const speed = getIntConfig(CONFIG_FOREVER_DAY_CYCLE_SPEED);
+    int64 const shownDay = DayCycle::ShownDay(utcSeconds, speed);
+    DayCycle::SkyClock const sky = DayCycle::ShownClock(utcSeconds, speed, DayCycle::SkyMode::Auto);
+    int64 const shownHour = shownDay * 24 + sky.Hour;
+    if (shownDay == m_dayCycleShownDay && shownHour == m_dayCycleShownHour)
         return;
 
     bool const first = m_dayCycleShownDay < 0;
     m_dayCycleShownDay = shownDay;
+    m_dayCycleShownHour = shownHour;
     if (first)
+    {
+        // One line at boot for the log: the UTC clock and the sky clock it gives.
+        TC_LOG_INFO("server.loading", "[daycycle] sky clock counted from UTC: speed={} utc={:02}:{:02} shown={:02}:{:02}", speed,
+                    int((utcSeconds % 86400) / 3600), int(utcSeconds % 3600 / 60), int(sky.Hour), int(sky.Minute));
         return;   // every player got the clock at login
+    }
 
     for (auto const& [accountId, session] : m_sessions)
         if (Player* player = session ? session->GetPlayer() : nullptr)
