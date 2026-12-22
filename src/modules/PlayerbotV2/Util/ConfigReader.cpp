@@ -263,6 +263,9 @@ void ConfigReader::apply_from_loaded_config()
     bhv_bot_whisperable_      = c.GetBoolDefault("Playerbot.Behavior.BotWhisperable", true, true);
     bhv_take_skin_loot_       = c.GetBoolDefault("Playerbot.Behavior.TakeSkinLoot", true, true);
     bhv_bot_round_robin_      = c.GetBoolDefault("Playerbot.Behavior.BotRoundRobin", false, true);
+    bhv_human_gather_first_   = c.GetBoolDefault("Playerbot.Behavior.HumanGatherFirst", true, true);
+    bhv_chat_open_chest_      = c.GetBoolDefault("Playerbot.Behavior.ChatOpenChest", true, true);
+    bhv_owner_bag_free_loot_  = c.GetIntDefault("Playerbot.Behavior.OwnerBagFreeLoot", -1, true);
     chatter_conversation_     = c.GetBoolDefault("Playerbot.Chatter.Conversation", true, true);
     {
         ChatModelConfig& m = chat_model_;
