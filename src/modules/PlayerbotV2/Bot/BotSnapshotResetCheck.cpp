@@ -121,6 +121,7 @@ void FillEverything(BotSnapshot& s)
     s.gossip.gossip_npc = s.guid;
     s.gossip.gossip_options.push_back({});
 
+    s.quest_discovery.nearby_quest_givers.push_back({});
     s.quest_discovery.quest_turnins.push_back({});
     s.quest_discovery.quest_offers.push_back({});
     s.quest_discovery.quest_starting_items.push_back({});
@@ -279,6 +280,7 @@ bool VerifyResetClearsAll()
     PB_RESET_CHECK(s.gossip.gossip_npc == ObjectGuid::Empty, "gossip.gossip_npc");
     PB_RESET_CHECK(s.gossip.gossip_options.empty(), "gossip.gossip_options");
 
+    PB_RESET_CHECK(s.quest_discovery.nearby_quest_givers.empty(), "quest_discovery.nearby_quest_givers");
     PB_RESET_CHECK(s.quest_discovery.quest_turnins.empty(), "quest_discovery.quest_turnins");
     PB_RESET_CHECK(s.quest_discovery.quest_offers.empty(), "quest_discovery.quest_offers");
     PB_RESET_CHECK(s.quest_discovery.quest_starting_items.empty(), "quest_discovery.quest_starting_items");
