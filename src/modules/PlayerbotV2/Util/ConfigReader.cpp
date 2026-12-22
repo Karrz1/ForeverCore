@@ -262,6 +262,7 @@ void ConfigReader::apply_from_loaded_config()
     bhv_warrior_stance_dance_ = c.GetBoolDefault("Playerbot.Behavior.WarriorStanceDance", true, true);
     bhv_bot_whisperable_      = c.GetBoolDefault("Playerbot.Behavior.BotWhisperable", true, true);
     bhv_take_skin_loot_       = c.GetBoolDefault("Playerbot.Behavior.TakeSkinLoot", true, true);
+    bhv_bot_round_robin_      = c.GetBoolDefault("Playerbot.Behavior.BotRoundRobin", false, true);
     chatter_conversation_     = c.GetBoolDefault("Playerbot.Chatter.Conversation", true, true);
     {
         ChatModelConfig& m = chat_model_;

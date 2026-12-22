@@ -405,6 +405,11 @@ public:
     // Playerbot.Behavior.TakeSkinLoot: a player-led bot takes the skinning loot of its own skin (LOOT_SKINNING is bound to the
     // skinner; no other player can open it, so the loot is lost when the bot leaves it). Off: the bot skins and leaves it, as before.
     bool behavior_take_skin_loot()      const { return bhv_take_skin_loot_; }
+    // Playerbot.Behavior.BotRoundRobin: the group's round robin gives a bot member its turn even while a player of the group is in
+    // range (the core rule skips bots then). On its turn the corpse is the bot's to loot like any member's: it opens it (the
+    // rolls start for the items over the loot threshold, the player keeps his Need/Greed windows), takes the gold and the items
+    // under the threshold, votes its rolls and closes.
+    bool behavior_bot_round_robin()     const { return bhv_bot_round_robin_; }
     bool chatter_conversation()         const { return chatter_conversation_; }
     // Playerbot.ChatModel.*: bots answer whispers and party chat through a local Ollama server (off by default).
     struct ChatModelConfig
@@ -782,6 +787,7 @@ private:
     bool   bhv_warrior_stance_dance_ = true;
     bool   bhv_bot_whisperable_      = true;
     bool   bhv_take_skin_loot_       = true;
+    bool   bhv_bot_round_robin_      = false;
     bool   chatter_conversation_     = true;
     ChatModelConfig chat_model_;
     BridgeConfig bridge_;
