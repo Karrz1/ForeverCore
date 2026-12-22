@@ -18,6 +18,7 @@
 #include "Bot/States/MaintainHelpers.h"   // States::DungeonLootDrain
 #include "Bot/ClassicUpkeep.h"
 #include "Services.h"
+#include "Util/ConfigReader.h"   // full type for Services::Config() (Behavior knobs)
 #include "Bot/BotRegistry.h"
 #include "ObjectAccessor.h"
 #include "Player.h"
@@ -90,6 +91,14 @@ bool SkinnableForBot(Player* p, Creature* c)
         && !c->HasUnitFlag3(UNIT_FLAG3_ALREADY_SKINNED);
 }
 
+// The group's round-robin looter of this corpse is this bot: the corpse's loot is the bot's turn (gold and the items under the
+// loot threshold; the items over it are rolled). Playerbot.Behavior.BotRoundRobin must be on for the core to give bots turns.
+bool BotHoldsRoundRobin(Player* p, Creature* c)
+{
+    Loot const* loot = c->GetLootForPlayer(p);
+    return loot && !loot->isLooted() && loot->roundRobinPlayer == p->GetGUID();
+}
+
 bool LootDrainGate(BotSnapshotView const& s, BotAI& ai, GroupSnapshotView const& g, uint32 now_ms)
 {
     // A bot a player leads or owns loots only its own quest drops (LootDrainFire): the player takes the rest, so no bot runs off to a
@@ -160,8 +169,11 @@ bool LootDrainFire(BotSnapshotView const& s, BotAI& ai, GroupSnapshotView const&
             {
                 Creature* c = ObjectAccessor::GetCreature(*p, q.front());
                 if (!c || !c->IsInWorld()) { q.pop_front(); continue; }
+                // Playerbot.Behavior.BotRoundRobin: the group's round robin gave this corpse to the bot (its turn) — the corpse
+                // is the bot's to loot like any member's, so the guard below must not hand it back to the player.
+                const bool rr_turn = quest_only && Services::Config().behavior_bot_round_robin() && BotHoldsRoundRobin(p, c);
                 // Led by a player: a corpse with nothing of the bot's quest on it is the player's, never walked to.
-                if (quest_only && !HasPendingQuestLoot(p, c) && !(skin_for_player && SkinnableForBot(p, c)))
+                if (quest_only && !HasPendingQuestLoot(p, c) && !(skin_for_player && SkinnableForBot(p, c)) && !rr_turn)
                 {
                     // The group's loot rules gave this corpse to the bot (round-robin looter): until it opens and closes it the player
                     // cannot take its gold or grey items, and an unlooted corpse cannot be skinned (Mansen, Discord 8 Dec: "bots no
@@ -234,6 +246,11 @@ bool LootDrainFire(BotSnapshotView const& s, BotAI& ai, GroupSnapshotView const&
                             (p->HasSkill(SKILL_SKINNING_LOCAL) && c->GetCreatureDifficulty()
                                 && c->GetCreatureDifficulty()->SkinLootID != 0) ? 1 : 0,
                             s.bag_free_slots());
+                        // Playerbot.Behavior.BotRoundRobin: the bot gives up on its own round-robin turn before it could take it:
+                        // release the turn so the loot left on the corpse (the white items) is free for the player again
+                        // (API quest path: DoLootRelease clears roundRobinPlayer).
+                        if (rr_turn)
+                            emit.emit(LootIntent{c->GetGUID(), true});
                         ai.clear_loot_corpse_seen(corpse_low0);
                         q.pop_front();
                         continue;
@@ -345,14 +362,21 @@ bool LootDrainFire(BotSnapshotView const& s, BotAI& ai, GroupSnapshotView const&
                             }
                     }
 
+                    if (rr_turn)
+                        has_pending_loot = true;   // the bot's round-robin turn: API::loot_corpse opens the corpse as the looter
+
                     if (has_pending_loot)
                     {
                         // Phase 1 (corpse loot) or Phase 3 (skinning loot).
                         // Either way drain via LootIntent. Keep the corpse
                         // queued if it is still skinnable so the skin step
                         // gets a turn next tick once this loot is released.
-                        emit.emit(LootIntent{c->GetGUID(), quest_only});
-                        if (led && !quest_only)
+                        // rr_turn passes quest_only=false: the looter's path takes the gold and the under-threshold items.
+                        emit.emit(LootIntent{c->GetGUID(), quest_only && !rr_turn});
+                        if (rr_turn)
+                            TC_LOG_INFO("playerbot.v2", "[loot_rr] {} corpse={} entry={} loots its round-robin turn", s.name(),
+                                        c->GetGUID().GetCounter(), c->GetEntry());
+                        else if (led && !quest_only)
                             TC_LOG_INFO("playerbot.v2", "[loot_all] {} loots corpse {} (entry {}) for itself: its player said loot all", s.name(),
                                         c->GetGUID().GetCounter(), c->GetEntry());
                         // Keep the corpse queued if it's a skinnable TYPE
@@ -447,6 +471,8 @@ bool LootDrainFire(BotSnapshotView const& s, BotAI& ai, GroupSnapshotView const&
                     // follow_recall flips, [loot_walk_give_up] dist=426y..8023y).
                     if (dist > kLootWalkMaxYd)
                     {
+                        if (rr_turn)
+                            emit.emit(LootIntent{c->GetGUID(), true});   // release the turn: the handover path (out of loot range)
                         ai.clear_loot_corpse_walk(corpse_walk_low);
                         q.pop_front();
                         continue;
@@ -456,6 +482,8 @@ bool LootDrainFire(BotSnapshotView const& s, BotAI& ai, GroupSnapshotView const&
                         TC_LOG_INFO("playerbot.v2",
                             "[loot_walk_give_up] {} corpse={} entry={} dist={:.0f}y unreachable",
                             s.name(), corpse_walk_low, c->GetEntry(), dist);
+                        if (rr_turn)
+                            emit.emit(LootIntent{c->GetGUID(), true});       // release the turn: the handover path (out of loot range)
                         ai.clear_loot_corpse_walk(corpse_walk_low);
                         q.pop_front();
                         continue;

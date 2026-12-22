@@ -59,12 +59,13 @@ namespace BotGroupRules
     // Round robin: the next member after `current` (from the first one when `current` is not a member) in range of the corpse.
     // Bots take a turn only while no player of the group is in range: a bot playing with a player loots just its quest drops, so
     // a corpse on a bot's turn stayed locked to the player. keepCurrent: the current looter keeps the turn while it may still take
-    // it. Returns candidates.size() when nobody may.
-    inline std::size_t NextRoundRobinLooter(std::vector<LooterCandidate> const& candidates, std::size_t current, bool keepCurrent)
+    // it. botsShare (Playerbot.Behavior.BotRoundRobin): a bot member in range keeps its turn like any member; the bot module then
+    // loots the corpse on its turn. Returns candidates.size() when nobody may.
+    inline std::size_t NextRoundRobinLooter(std::vector<LooterCandidate> const& candidates, std::size_t current, bool keepCurrent, bool botsShare = false)
     {
         std::size_t const count = candidates.size();
         bool const playerInRange = std::ranges::any_of(candidates, [](LooterCandidate const& c) { return c.inRange && !c.bot; });
-        auto mayLoot = [&](std::size_t i) { return candidates[i].inRange && (!candidates[i].bot || !playerInRange); };
+        auto mayLoot = [&](std::size_t i) { return candidates[i].inRange && (botsShare || !candidates[i].bot || !playerInRange); };
 
         if (current < count && keepCurrent && mayLoot(current))
             return current;
