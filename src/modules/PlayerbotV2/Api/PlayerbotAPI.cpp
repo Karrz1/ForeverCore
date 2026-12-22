@@ -31,6 +31,8 @@
 #include "OutclassedGear.h"
 #include "Bot/BotAI.h"
 #include "Bot/BotRegistry.h"
+#include "Bot/BotTextMgr.h"          // BotChatter::OnAction: the party-chat action reports (Playerbot.Behavior.ActionReports)
+#include "Bot/RecipeDifficulty.h"    // FindRecipeMeta: vendor recipes the bot can learn (vendor_buy_recipes)
 #include "Fleet/GuildOrders.h"
 #include "Player.h"
 #include "Corpse.h"
@@ -7625,7 +7627,24 @@ static Result UseItemImpl(Player* p, Item* item, ObjectGuid target)
     if (!useSpellId)
         return Result::Other;
 
+    // A recipe item: remember the recipe its use spell teaches, and when the use lands tell the party what was learned.
+    uint32 recipe_taught = 0;
+    bool recipe_known_before = true;
+    if (item->GetTemplate()->GetClass() == ITEM_CLASS_RECIPE)
+        if (SpellInfo const* use = sSpellMgr->GetSpellInfo(useSpellId, DIFFICULTY_NONE))
+            for (SpellEffectInfo const& se : use->GetEffects())
+                if (se.IsEffect(SPELL_EFFECT_LEARN_SPELL) && se.TriggerSpell) { recipe_taught = uint32(se.TriggerSpell); break; }
+    if (recipe_taught)
+        recipe_known_before = p->HasSpell(recipe_taught);
     p->CastItemUseSpell(item, useSpellId, targets, ObjectGuid::Empty, /*misc*/ {});
+    if (recipe_taught && !recipe_known_before && p->HasSpell(recipe_taught))
+    {
+        SpellInfo const* ri = sSpellMgr->GetSpellInfo(recipe_taught, DIFFICULTY_NONE);
+        std::string const nm = ri && ri->SpellName ? std::string((*ri->SpellName)[sWorld->GetDefaultDbcLocale()])
+                                                   : fmt::format("recipe {}", recipe_taught);
+        BotChatter::OnAction(p, "recipe", fmt::format("you learned the recipe {} from the item", nm),
+                             fmt::format("learned the recipe {}", nm));
+    }
     return Result::Ok;
 }
 
@@ -9324,9 +9343,16 @@ Result API::give_item(uint32 entry, uint16 count)
 Result API::learn_spell(uint32 spell_id)
 {
     if (!p_) return Result::Other;
-    if (!spell_id || !sSpellMgr->GetSpellInfo(spell_id, DIFFICULTY_NONE)) return Result::InvalidTarget;
+    SpellInfo const* si = spell_id ? sSpellMgr->GetSpellInfo(spell_id, DIFFICULTY_NONE) : nullptr;
+    if (!si) return Result::InvalidTarget;
     if (p_->HasSpell(spell_id)) return Result::Ok;
-    p_->LearnSpell(spell_id, /*dependent=*/false);
+    // Taught as a trainer teaches (Trainer::TeachSpell): a spell that teaches another spell (SPELL_EFFECT_LEARN_SPELL, e.g.
+    // Apprentice Cooking -> Basic Campfire) is cast on the bot so the taught spell lands too; anything else goes into the
+    // spellbook. LearnSpell alone left bots with Cooking and no campfire spell.
+    if (si->HasEffect(SPELL_EFFECT_LEARN_SPELL))
+        p_->CastSpell(p_, spell_id, true);
+    else
+        p_->LearnSpell(spell_id, /*dependent=*/false);
     return p_->HasSpell(spell_id) ? Result::Ok : Result::ServerRefused;
 }
 
@@ -9440,6 +9466,63 @@ Result API::vendor_buy_by_entry(ObjectGuid npc, uint32 item_entry, uint32 count)
         return Result::Ok;
     }
     return Result::OutOfRange;
+}
+
+// Vendor recipes: at a vendor that sells profession recipes, buy the ones this bot can learn — its skill line
+// trained, its skill value reaching the recipe's minimum, the recipe not known yet, the money in its purse. One per recipe; the
+// recipe item is then used from the bags (idle:learn_recipe_any) and teaches it.
+Result API::vendor_buy_recipes(ObjectGuid npc)
+{
+    if (!p_) return Result::Other;
+    Creature* vendor = p_->GetNPCIfCanInteractWith(npc, UNIT_NPC_FLAG_VENDOR, UNIT_NPC_FLAG_2_NONE);
+    if (!vendor) return Result::InvalidTarget;
+    VendorItemData const* goods = vendor->GetVendorItems();
+    if (!goods || goods->Empty()) return Result::InvalidTarget;
+    uint32 bought = 0;
+    for (uint32 slot = 0; slot < goods->GetItemCount(); ++slot)
+    {
+        VendorItem const* vi = goods->GetItem(slot);
+        if (!vi || !vi->item || vi->ExtendedCost || vi->PlayerConditionId) continue;
+        ItemTemplate const* tmpl = sObjectMgr->GetItemTemplate(vi->item);
+        if (!tmpl || tmpl->GetClass() != ITEM_CLASS_RECIPE) continue;
+        uint32 recipe = 0;
+        for (ItemEffectEntry const* eff : tmpl->Effects)
+        {
+            if (!eff || eff->TriggerType != ITEM_SPELLTRIGGER_ON_USE || !eff->SpellID) continue;
+            if (SpellInfo const* use = sSpellMgr->GetSpellInfo(eff->SpellID, DIFFICULTY_NONE))
+                for (SpellEffectInfo const& se : use->GetEffects())
+                    if (se.IsEffect(SPELL_EFFECT_LEARN_SPELL) && se.TriggerSpell) { recipe = uint32(se.TriggerSpell); break; }
+            if (!recipe) recipe = uint32(eff->SpellID);
+            break;
+        }
+        if (!recipe) continue;
+        ::Playerbot::RecipeMeta const* meta = ::Playerbot::FindRecipeMeta(recipe);
+        if (!meta || !meta->skill_line_id || !p_->HasSkill(meta->skill_line_id)) continue;
+        if (int32(p_->GetSkillValue(meta->skill_line_id)) < meta->min_skill_line_rank) continue;
+        if (p_->HasSpell(recipe)) continue;
+        uint32 const price = tmpl->GetBuyPrice();
+        if (!price || p_->GetMoney() < price) continue;
+        // BuyItemFromVendorSlot returns whether the caller should refresh the vendor window (crItem->maxcount != 0), not
+        // whether the sale went through: an unlimited-stock item returns false after a successful purchase. Judge by the
+        // result instead: gold left the purse or the item count in the bags went up.
+        uint64 const recipe_money = p_->GetMoney();
+        uint32 const recipe_had = p_->GetItemCount(vi->item, false);
+        p_->BuyItemFromVendorSlot(npc, slot, vi->item, 1, NULL_BAG, NULL_SLOT);
+        if (!(p_->GetMoney() < recipe_money || p_->GetItemCount(vi->item, false) > recipe_had))
+        {
+            TC_LOG_INFO("playerbot.v2", "[vendor_buy] {}: could not buy recipe {} ({}) from {} (money {}c, free slots {})", p_->GetName(),
+                        vi->item, recipe, vendor->GetName(), p_->GetMoney(), p_->GetFreeInventorySlotCount());
+            continue;
+        }
+        std::string const nm = tmpl->GetName(sWorld->GetDefaultDbcLocale());
+        BotChatter::OnAction(p_, "recipe", fmt::format("you bought the recipe {} for {} at {}", nm, BotTrade::FormatMoney(price), vendor->GetName()),
+                             fmt::format("bought the recipe {}", nm));
+        TC_LOG_INFO("playerbot.v2", "[vendor_buy] {}: bought recipe {} ({}, teaches {} for skill line {}) from {} for {}c", p_->GetName(), nm,
+                    vi->item, recipe, meta->skill_line_id, vendor->GetName(), price);
+        ++bought;
+        if (bought >= 8) break;
+    }
+    return bought ? Result::Ok : Result::ServerRefused;
 }
 
 Result API::vendor_buy_by_slot(ObjectGuid npc, uint32 vendor_slot, uint32 count)
@@ -12195,6 +12278,13 @@ Result API::trainer_buy_all_available(ObjectGuid trainer_npc,
     // spell only and the loop continues with the next.
     auto const& spells = trainer->GetSpells();
     bool any_learned = false;
+    std::vector<std::string> learned_names;   // party chat: what this trainer taught
+    LocaleConstant const loc = sWorld->GetDefaultDbcLocale();
+    auto nameOf = [loc](uint32 spell_id) -> std::string
+    {
+        SpellInfo const* si = sSpellMgr->GetSpellInfo(spell_id, DIFFICULTY_NONE);
+        return si && si->SpellName ? std::string((*si->SpellName)[loc]) : std::string();
+    };
     for (auto const& s : spells)
     {
         if (p_->HasSpell(s.SpellId))
@@ -12202,13 +12292,33 @@ Result API::trainer_buy_all_available(ObjectGuid trainer_npc,
             if (out_already) ++*out_already;
             continue;
         }
+        // A pet trainer spell teaches the bot's pet (Pet::GetTrainerTaughtPetSpell): judge the learn on the pet too.
+        uint32 const pet_spell = Pet::GetTrainerTaughtPetSpell(s.SpellId);
+        Pet* pet = pet_spell ? p_->GetPet() : nullptr;
+        bool const pet_knew = pet && pet->KnowsSpellOrHigherRank(pet_spell);
         trainer->TeachSpell(npc, p_, s.SpellId);
-        if (p_->HasSpell(s.SpellId))
+        bool const pet_learned = pet && pet_spell && !pet_knew && pet->KnowsSpellOrHigherRank(pet_spell);
+        if (p_->HasSpell(s.SpellId) || pet_learned)
         {
             any_learned = true;
             if (out_learned) ++*out_learned;
+            if (std::string nm = nameOf(pet_learned ? pet_spell : s.SpellId); !nm.empty())
+                learned_names.push_back(std::move(nm));
         }
         else if (out_skipped) ++*out_skipped;
+    }
+    // The trainer line in party chat: the spell names (profession ranks like "Journeyman Cook" are spell names too).
+    if (!learned_names.empty())
+    {
+        std::string list;
+        for (std::size_t i = 0; i < learned_names.size(); ++i)
+        {
+            if (i) list += (i + 1 == learned_names.size() ? " and " : ", ");
+            list += learned_names[i];
+        }
+        std::string const text = learned_names.size() == 1 ? fmt::format("learned {}", list)
+                                                            : fmt::format("learned {} new spells: {}", learned_names.size(), list);
+        BotChatter::OnAction(p_, "train", fmt::format("you trained at {}: {}", npc->GetName(), text), text);
     }
     // "Nothing learned + nothing already known + nothing offered" is
     // unusual Ã¢Â€Â” surface as Ok (trainer simply has no spells for the bot).

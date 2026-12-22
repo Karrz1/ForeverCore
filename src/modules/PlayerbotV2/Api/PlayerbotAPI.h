@@ -757,6 +757,9 @@ public:
     // Returns OutOfRange when the vendor doesn't sell that item; otherwise
     // same Result envelope as vendor_buy_by_slot.
     Result vendor_buy_by_entry(ObjectGuid npc, uint32 item_entry, uint32 count = 1);
+    // Buys every profession recipe the vendor sells that this bot can learn (skill line trained, skill value reaches the recipe's
+    // minimum, recipe unknown yet, affordable). World bots idling at a vendor (idle:buy_recipes) and the "buy recipes" order.
+    Result vendor_buy_recipes(ObjectGuid npc);
     // Equip an item from `from_bag/from_slot` into the equipment slot
     // `to_slot` (0=Head, 1=Neck, ..., 17=Ranged etc — see EquipmentSlots).
     // The item already at the destination is swapped back into the source.

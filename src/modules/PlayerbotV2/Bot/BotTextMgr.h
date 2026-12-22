@@ -189,6 +189,12 @@ void OnQuestStatusChange(Player* bot, uint32 quest_id);
 void OnCreatureKilled(Player* bot, Creature* killed);
 // The bot killed an enemy player (ike3 broadcast_killed_player).
 void OnPlayerKilled(Player* bot, Player* killed);
+// Action reports (Playerbot.Behavior.ActionReports): a companion (bot grouped with a real player) says in party chat what it
+// just did on its own, a beat after it happened. `what` is the bridge moment kind, `detail` the same event told to the model
+// in the third person, `text` the party line (the fallback when the bridge words the moment). Same gates as the ike3
+// broadcasts (chatter on, Normal or more talkative personality, a real player in the group) and a 2 s gap per bot; `every`
+// skips the gap. World/map thread; pushes at most one ChatIntent.
+void OnAction(Player* bot, std::string const& what, std::string const& detail, std::string text, bool every = false);
 // `.bot dismiss`: the companion whispers its owner goodbye. The line is pushed undeferred and is
 // flushed by Module::OnPlayerLogout (FlushPendingChat) before the bot leaves the world.
 void SayGoodbye(Player* bot, Player* owner);
