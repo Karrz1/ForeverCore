@@ -133,6 +133,10 @@ CastPick PickClassBuff(BotSnapshotView const& s, GroupSnapshotView const& g, Pic
 // A world bot's buff for a passing real player (Playerbot.World.Kindness): Fortitude (priest), Intellect (mage, a mana user only)
 // or Mark of the Wild (druid), the spell the bot would cast on its own group. `held` = the Strangers::BuffBit the player has.
 // `bit_out` = the buff picked. Nothing in combat, mounted or in a druid form.
+struct StrangerBuffCand { uint32 spell = 0; uint8 bit = 0; bool mana_only = false; };
+// Every buff this bot can give a passing player, in its order of preference (a paladin: Might bit 8, Wisdom bit 16, Kings bit 32 —
+// one blessing per paladin on a target, so a second paladin passing adds the blessing the player lacks). Returns how many.
+uint32 StrangerBuffCandidates(BotSnapshotView const& s, StrangerBuffCand* out, uint32 max);
 uint32 PickStrangerBuff(BotSnapshotView const& s, uint8 held, bool target_has_mana, uint8& bit_out);
 // A cast PickClassBuff returned with a kind 6 key (caster-centred buff): tracks whether it reached anyone, and backs the buff off when not.
 void NoteAreaBuffCast(ObjectGuid caster, uint64 key, uint32 needy, uint32 now_ms);
