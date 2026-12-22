@@ -40,6 +40,7 @@
 #include "Bot/TownErrand.h"
 #include "Bot/TownErrandConfig.h"
 #include "Bot/ClassicUpkeep.h"
+#include "Bot/SpellFamily.h"    // Ranks: a paladin blessing the player already has is only replaced by a higher rank
 #include "Bot/RecipeDifficulty.h"
 #include "Combat/Apl/ApClassicHeal.h"   // idle:kind_heal: the class heal and its rank
 #include "ClassicSpec.h"                // Classic::IsSingleSpecClass
@@ -2991,17 +2992,62 @@ uint32 KindRezSpell(uint8 cls)
     }
 }
 
+static int BlessRankIndex(std::vector<uint32> const& ranks, uint32 spell)
+{
+    for (size_t i = 0; i < ranks.size(); ++i)
+        if (ranks[i] == spell)
+            return int(i) + 1;
+    return 0;
+}
+
+// A paladin blessing's target: the first blessing the player lacks, and for a blessing he already has only a HIGHER rank of it
+// than his (the bot's best rank replaces a weaker one; an equal or higher rank of his is never overwritten, another blessing is
+// offered instead). Ranks compare through SpellFamily::Ranks, lowest first; a blessing whose rank cannot be compared (a Greater
+// Blessing, an unknown id) is left alone.
+static V2::Strangers::Stranger const* PickBlessTarget(std::vector<V2::Strangers::Stranger> const& list, BotSnapshotView const& s,
+    float bx, float by, uint8 bit, uint32 bot_spell)
+{
+    std::vector<uint32> const ranks = SpellFamily::Ranks(bot_spell);
+    int const bot_rank = BlessRankIndex(ranks, bot_spell);
+    V2::Strangers::Stranger const* best = nullptr;
+    float best_d = kKindBuffRange + 1.f;
+    for (V2::Strangers::Stranger const& p : list)
+    {
+        if (!p.alive || p.ghost || p.attacker) continue;
+        if (!V2::Strangers::Reachable(p, s.map_id(), s.is_alliance(), s.group_guid().GetCounter(), bx, by, kKindBuffRange)) continue;
+        if (p.buffs & bit)
+        {
+            uint32 const cur = bit == V2::Strangers::kMight ? p.might_spell
+                             : bit == V2::Strangers::kWisdom ? p.wisdom_spell : p.kings_spell;
+            int const cur_rank = cur && bot_rank ? BlessRankIndex(ranks, cur) : 0;
+            if (!cur_rank || bot_rank <= cur_rank)
+                continue;   // has it at the same or a higher rank (or ours cannot be compared): leave his blessing alone
+        }
+        float const d = std::hypot(p.x - bx, p.y - by);
+        if (d < best_d) { best_d = d; best = &p; }
+    }
+    return best;
+}
+
 V2::Strangers::Stranger const* KindBuffTarget(BotSnapshotView const& s, std::vector<V2::Strangers::Stranger> const& list, uint32& spell)
 {
     float bx, by, bz; s.position(bx, by, bz);
-    // The buff the bot has to give, for a player who holds none of the bots' buffs (the pick then skips the ones he holds).
-    uint8 bit = 0;
-    spell = Classic::PickStrangerBuff(s, 0, true, bit);
-    if (!spell) return nullptr;
-    V2::Strangers::Stranger const* t = V2::Strangers::PickBuffTarget(list, s.map_id(), s.is_alliance(), s.group_guid().GetCounter(), bx, by, kKindBuffRange, bit);
-    if (!t) return nullptr;
-    spell = Classic::PickStrangerBuff(s, t->buffs, t->has_mana, bit);
-    return spell ? t : nullptr;
+    // The buffs this bot can give, in its order of preference; the first one a nearby player lacks is given (a paladin passing a
+    // player who already has Might adds Wisdom, else Kings).
+    Classic::StrangerBuffCand cands[4];
+    uint32 const n = Classic::StrangerBuffCandidates(s, cands, 4);
+    for (uint32 i = 0; i < n; ++i)
+    {
+        V2::Strangers::Stranger const* t = nullptr;
+        if (cands[i].bit == V2::Strangers::kMight || cands[i].bit == V2::Strangers::kWisdom || cands[i].bit == V2::Strangers::kKings)
+            t = PickBlessTarget(list, s, bx, by, cands[i].bit, cands[i].spell);
+        else
+            t = V2::Strangers::PickBuffTarget(list, s.map_id(), s.is_alliance(), s.group_guid().GetCounter(), bx, by, kKindBuffRange, cands[i].bit);
+        if (!t || (cands[i].mana_only && !t->has_mana)) continue;
+        spell = cands[i].spell;
+        return t;
+    }
+    return nullptr;
 }
 
 bool KindBuffGate(BotSnapshotView const& s, BotAI&, GroupSnapshotView const&, uint32)
