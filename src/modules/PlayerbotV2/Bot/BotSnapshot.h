@@ -2853,6 +2853,14 @@ struct FishingState
     void reset() { *this = FishingState{}; }
 };
 
+// Party cooking (idle:cook_with_party): a real player of this bot's party is cooking (casting a Cooking recipe) right beside it —
+// the companion cooks its own recipe too while he does.
+struct CookingState
+{
+    bool party = false;
+    void reset() { *this = CookingState{}; }
+};
+
 // The bots that like fishing: Playerbot.World.FishingShare percent of them, always the same ones (by their id).
 inline bool LikesFishing(uint64 bot_id, uint32 share)
 {
@@ -3276,6 +3284,7 @@ struct BotSnapshot
 
     // Fishing (idle:fishing). Appended at the END (POD-append rule).
     FishingState fishing{};
+    CookingState cooking{};
 
     // ---- Recycle-pool reset (SNAPSHOT_PERF_BACKLOG.md Tier 3.1) ----
     // Returns this object to the exact state of a freshly default-constructed
@@ -3377,6 +3386,7 @@ struct BotSnapshot
         archetype.reset();
         craft_orders.reset();
         fishing.reset();
+        cooking.reset();
     }
 };
 

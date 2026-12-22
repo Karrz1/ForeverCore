@@ -819,6 +819,8 @@ bool SafeOrder(std::string const& raw, std::string& norm, std::string& why)
         // and ike3's tactics.
         "pull", "pull back", "pullback", "fall back", "fallback", "back", "rally here", "spread", "spread out", "spaced out", "stack",
         "tight", "close", "max dps", "save mana", "normal",
+        // The cook order ("cook" and "cook ..." below): a reply may give it to the bot.
+        "cook",
     };
     for (std::string_view w : kExact)
         if (norm == w)
@@ -827,8 +829,8 @@ bool SafeOrder(std::string const& raw, std::string& norm, std::string& why)
     // ("craft water 20": PlayerCraftOrders, the same as his whisper).
     // "formation circle", "spacing tight", "distance 10" set how the group stands (BotCommandParser OrderFormation / OrderDistance).
     // "tactics lucifron: adds first, no aoe" keeps the player's plan for a raid boss (Raid/BossTactics.h).
-    static constexpr std::string_view kWithArgs[] = { "use ", "drop quest ", "equip ", "craft ", "formation ", "spacing ", "distance ",
-                                                      "follow distance ", "tactics " };
+    static constexpr std::string_view kWithArgs[] = { "use ", "drop quest ", "equip ", "craft ", "cook ", "formation ", "spacing ",
+                                                      "distance ", "follow distance ", "tactics " };
     for (std::string_view w : kWithArgs)
         if (norm.size() > w.size() && norm.compare(0, w.size(), w) == 0)
             return true;
