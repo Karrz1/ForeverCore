@@ -18,6 +18,7 @@
 #include "Bot/States/MaintainHelpers.h"   // States::DungeonLootDrain
 #include "Bot/ClassicUpkeep.h"
 #include "Services.h"
+#include "Util/ConfigReader.h"   // full type for Services::Config() (Behavior knobs)
 #include "Bot/BotRegistry.h"
 #include "ObjectAccessor.h"
 #include "Player.h"
@@ -90,6 +91,35 @@ bool SkinnableForBot(Player* p, Creature* c)
         && !c->HasUnitFlag3(UNIT_FLAG3_ALREADY_SKINNED);
 }
 
+// The bot's own skinning loot is still on this corpse: a skin creates a LOOT_SKINNING Loot in the skinner's personal loot
+// (SpellEffects.cpp EffectSkinning m_personalLoot[skinner]), which no other player may open. Once the skin lands the corpse is
+// ALREADY_SKINNED, so SkinnableForBot is false; this is what keeps the corpse queued for Phase 3 until the take lands.
+bool HasPendingSkinLoot(Player* p, Creature* c)
+{
+    Loot* loot = c->GetLootForPlayer(p);
+    if (!loot || loot->loot_type != LOOT_SKINNING || loot->isLooted())
+        return false;
+    for (uint8 ls = 0; ls < loot->items.size(); ++ls)
+    {
+        NotNormalLootItem* ffaItem = nullptr;
+        LootItem* li = loot->LootItemInSlot(ls, p, &ffaItem);
+        if (!li || li->is_blocked) continue;
+        const bool taken = ffaItem ? ffaItem->is_looted : li->is_looted;
+        if (!taken) return true;
+    }
+    return false;
+}
+
+// The corpse's normal loot is gone (or the skinning loot already replaced it): a bot skinner's cast passes Spell.cpp's
+// precheck only then (SPELL_FAILED_TARGET_NOT_LOOTED otherwise). UNIT_FLAG_SKINNABLE is set at death (Unit.cpp), so without
+// this test the bot casts at the corpse the tick it dies, answers NOT_LOOTED, and burns its retry lockout on it.
+bool CorpseLootClearedForBot(Player* p, Creature* c)
+{
+    Loot* loot = c->GetLootForPlayer(p);
+    if (!loot) return false;
+    return loot->loot_type == LOOT_SKINNING || loot->isLooted();
+}
+
 bool LootDrainGate(BotSnapshotView const& s, BotAI& ai, GroupSnapshotView const& g, uint32 now_ms)
 {
     // A bot a player leads or owns loots only its own quest drops (LootDrainFire): the player takes the rest, so no bot runs off to a
@@ -160,8 +190,11 @@ bool LootDrainFire(BotSnapshotView const& s, BotAI& ai, GroupSnapshotView const&
             {
                 Creature* c = ObjectAccessor::GetCreature(*p, q.front());
                 if (!c || !c->IsInWorld()) { q.pop_front(); continue; }
-                // Led by a player: a corpse with nothing of the bot's quest on it is the player's, never walked to.
-                if (quest_only && !HasPendingQuestLoot(p, c) && !(skin_for_player && SkinnableForBot(p, c)))
+                // Led by a player: a corpse with nothing of the bot's quest on it is the player's, never walked to. A corpse
+                // this bot skinned keeps its LOOT_SKINNING loot for Phase 3: the guard must not pop it the moment
+                // ALREADY_SKINNED clears SkinnableForBot (the leather was lost there: [loot_table] free_for_all 2318, no take).
+                const bool skin_loot_waits = Services::Config().behavior_take_skin_loot() && HasPendingSkinLoot(p, c);
+                if (quest_only && !HasPendingQuestLoot(p, c) && !(skin_for_player && SkinnableForBot(p, c)) && !skin_loot_waits)
                 {
                     // The group's loot rules gave this corpse to the bot (round-robin looter): until it opens and closes it the player
                     // cannot take its gold or grey items, and an unlooted corpse cannot be skinned (Mansen, Discord 8 Dec: "bots no
@@ -216,6 +249,13 @@ bool LootDrainFire(BotSnapshotView const& s, BotAI& ai, GroupSnapshotView const&
                     // corpse and move to the next queued one. (12s comfortably
                     // covers a legit loot->release->skin->skin-loot sequence.)
                     const uint64 corpse_low0 = c->GetGUID().GetCounter();
+                    // A skin_for_player corpse is the human's loot first: a bot skinner answers TARGET_NOT_LOOTED until the
+                    // human's corpse loot is gone, so that wait is NOT counted against the 12 s loot deadline. The skin's
+                    // own 12 s start when the loot is cleared; a corpse that decays leaves the queue at the top of this loop.
+                    if (skin_for_player && p->HasSkill(SKILL_SKINNING_LOCAL) && c->GetCreatureDifficulty()
+                        && c->GetCreatureDifficulty()->SkinLootID != 0 && !c->HasUnitFlag3(UNIT_FLAG3_ALREADY_SKINNED)
+                        && !CorpseLootClearedForBot(p, c))
+                        ai.clear_loot_corpse_seen(corpse_low0);
                     if (ai.loot_corpse_overdue(corpse_low0, now_ms2))
                     {
                         // SIGNAL, not silent: a corpse we couldn't drain within
@@ -324,7 +364,11 @@ bool LootDrainFire(BotSnapshotView const& s, BotAI& ai, GroupSnapshotView const&
                                 NotNormalLootItem* ffaItem = nullptr;
                                 LootItem* li = loot->LootItemInSlot(ls, p, &ffaItem);
                                 if (!li || li->is_blocked) continue;
-                                if (quest_only && !IsPendingQuestLoot(p, loot, ls)) continue;
+                                // Playerbot.Behavior.TakeSkinLoot: LOOT_SKINNING is the skinner's own (a player cannot open it):
+                                // a bot that skinned takes it under the party loot rules too, not only its quest drops.
+                                if (quest_only && !IsPendingQuestLoot(p, loot, ls)
+                                    && !(Services::Config().behavior_take_skin_loot() && loot->loot_type == LOOT_SKINNING))
+                                    continue;
                                 const bool taken = ffaItem ? ffaItem->is_looted
                                                            : li->is_looted;
                                 if (taken) continue;
@@ -364,7 +408,7 @@ bool LootDrainFire(BotSnapshotView const& s, BotAI& ai, GroupSnapshotView const&
                             q.pop_front();
                         ai.set_last_rule_fired("idle:loot_corpse");
                     }
-                    else if (is_skinnable)
+                    else if (is_skinnable && CorpseLootClearedForBot(p, c))
                     {
                         // Phase 2: corpse fully looted and still skinnable.
                         // Cast the rank-appropriate skinning spell; a fresh
@@ -389,9 +433,11 @@ bool LootDrainFire(BotSnapshotView const& s, BotAI& ai, GroupSnapshotView const&
                             // 25,634 can_skin=1 checks produced ~0 skins live.
                             // On a dropped cast, hold the corpse queued and retry
                             // next tick once the spell dedup clears.
+                            // Short backoff (3 s): the generic Gather lockout is 5 min for a node that refused, and a skin
+                            // cast that fails (MOVING, a race with the human's loot) must retry inside the 12 s corpse window.
                             if (emit.cast(ResolveSkinningSpell(p), c->GetGUID()))
-                                ai.note_action_retry(
-                                    BotAI::ActionKind::Gather, corpse_low, now_ms2);
+                                ai.note_action_retry_for(
+                                    BotAI::ActionKind::Gather, corpse_low, now_ms2, 3u * 1000u);
                             ai.set_last_rule_fired("idle:skin_corpse");
                         }
                         else
@@ -415,10 +461,10 @@ bool LootDrainFire(BotSnapshotView const& s, BotAI& ai, GroupSnapshotView const&
                             continue;
                         }
                     }
-                    else if (skin_for_player && can_skin && !c->HasUnitFlag(UNIT_FLAG_SKINNABLE) && !c->HasUnitFlag3(UNIT_FLAG3_ALREADY_SKINNED))
+                    else if (skin_for_player && can_skin && !c->HasUnitFlag3(UNIT_FLAG3_ALREADY_SKINNED))
                     {
-                        // The player has not looted this corpse yet, and it becomes skinnable only then: it waits at the back of the
-                        // queue (the per-corpse deadline above still ends the wait).
+                        // The human has not finished looting this corpse yet (or its skinnable flag is not up yet): it waits at
+                        // the back of the queue. The 12 s loot deadline is held cleared above while the human's loot is on it.
                         if (rotate_sentinel == c->GetGUID())
                             return;
                         if (rotate_sentinel.IsEmpty())

@@ -402,6 +402,9 @@ public:
     bool behavior_dungeon_loot()        const { return bhv_dungeon_loot_; }
     bool behavior_warrior_stance_dance() const { return bhv_warrior_stance_dance_; }
     bool behavior_bot_whisperable()     const { return bhv_bot_whisperable_; }
+    // Playerbot.Behavior.TakeSkinLoot: a player-led bot takes the skinning loot of its own skin (LOOT_SKINNING is bound to the
+    // skinner; no other player can open it, so the loot is lost when the bot leaves it). Off: the bot skins and leaves it, as before.
+    bool behavior_take_skin_loot()      const { return bhv_take_skin_loot_; }
     bool chatter_conversation()         const { return chatter_conversation_; }
     // Playerbot.ChatModel.*: bots answer whispers and party chat through a local Ollama server (off by default).
     struct ChatModelConfig
@@ -778,6 +781,7 @@ private:
     bool   bhv_dungeon_loot_         = true;
     bool   bhv_warrior_stance_dance_ = true;
     bool   bhv_bot_whisperable_      = true;
+    bool   bhv_take_skin_loot_       = true;
     bool   chatter_conversation_     = true;
     ChatModelConfig chat_model_;
     BridgeConfig bridge_;
