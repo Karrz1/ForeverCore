@@ -750,7 +750,9 @@ static V2::WorkAreas::Area WorkAreaOf(Player* p)
 }
 
 // The real players in the open world, for the world bots' small kindnesses (Fleet/StrangerBoard.h): where they are, whether they
-// are dead or losing a fight, which of the bots' buffs they have.
+// are dead or losing a fight, which of the bots' buffs they have. The companion bots of a real player's party go into the same
+// list: a passing priest's Fortitude, a heal, a hand against a mob or a resurrection goes to the companion at his side as it
+// does to the player.
 void WorldBotSpawner::PublishStrangers()
 {
     if (!Services::Config().kindness_enable())
@@ -760,14 +762,12 @@ void WorldBotSpawner::PublishStrangers()
     }
     auto& lifecycle = Services::Lifecycle();
     std::vector<V2::Strangers::Stranger> list;
-    for (auto const& kv : ::World::instance()->GetAllSessions())
+    std::unordered_set<uint64> seen;
+    auto add = [&](Player* p)
     {
-        WorldSession* session = kv.second;
-        if (!session) continue;
-        Player* p = session->GetPlayer();
-        if (!p || !p->IsInWorld() || p->IsBeingTeleported() || lifecycle.is_bot(p->GetGUID().GetCounter())) continue;
+        if (!seen.insert(p->GetGUID().GetCounter()).second) return;
         Map const* m = p->GetMap();
-        if (!m || m->Instanceable() || p->InBattleground()) continue;
+        if (!m || m->Instanceable() || p->InBattleground()) return;
         V2::Strangers::Stranger st;
         st.guid = p->GetGUID().GetCounter();
         st.group = p->GetGroup() ? p->GetGroup()->GetGUID().GetCounter() : 0;
@@ -795,6 +795,9 @@ void WorldBotSpawner::PublishStrangers()
             if (::Playerbot::SpellFamily::Same(spell, 1243) || ::Playerbot::SpellFamily::Same(spell, 21562)) st.buffs |= V2::Strangers::kFortitude;
             else if (::Playerbot::SpellFamily::Same(spell, 1459) || ::Playerbot::SpellFamily::Same(spell, 23028)) st.buffs |= V2::Strangers::kIntellect;
             else if (::Playerbot::SpellFamily::Same(spell, 1126) || ::Playerbot::SpellFamily::Same(spell, 21849)) st.buffs |= V2::Strangers::kMark;
+            else if (::Playerbot::SpellFamily::Same(spell, 19740)) { st.buffs |= V2::Strangers::kMight; st.might_spell = spell; }
+            else if (::Playerbot::SpellFamily::Same(spell, 19742)) { st.buffs |= V2::Strangers::kWisdom; st.wisdom_spell = spell; }
+            else if (::Playerbot::SpellFamily::Same(spell, 20217)) { st.buffs |= V2::Strangers::kKings; st.kings_spell = spell; }
         }
         for (Unit* a : p->getAttackers())
             if (a && a->IsAlive() && a->IsCharmedOwnedByPlayerOrPlayer())
@@ -808,6 +811,23 @@ void WorldBotSpawner::PublishStrangers()
                 break;
             }
         list.push_back(st);
+    };
+    for (auto const& kv : ::World::instance()->GetAllSessions())
+    {
+        WorldSession* session = kv.second;
+        if (!session) continue;
+        Player* p = session->GetPlayer();
+        if (!p || !p->IsInWorld() || p->IsBeingTeleported() || lifecycle.is_bot(p->GetGUID().GetCounter())) continue;
+        add(p);
+        Group* grp = p->GetGroup();
+        if (!grp) continue;
+        for (GroupReference const& ref : grp->GetMembers())
+        {
+            Player* member = ref.GetSource();
+            if (!member || member == p || !member->IsInWorld() || member->IsBeingTeleported()) continue;
+            if (!lifecycle.is_bot(member->GetGUID().GetCounter())) continue;   // only the bots of the party: a second person has a session of his own
+            add(member);
+        }
     }
     V2::Strangers::Board::Get().Publish(std::move(list));
 }

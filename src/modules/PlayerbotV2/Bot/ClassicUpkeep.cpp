@@ -3365,9 +3365,10 @@ std::span<uint32 const> AlwaysAuraEffects(AlwaysAura const& row)
 
 namespace Playerbot::Classic {
 
-uint32 PickStrangerBuff(BotSnapshotView const& s, uint8 held, bool target_has_mana, uint8& bit_out)
+uint32 StrangerBuffCandidates(BotSnapshotView const& s, StrangerBuffCand* out, uint32 max)
 {
-    bit_out = 0;
+    if (!out || max == 0)
+        return 0;
     if (!IsVanillaRealm() || s.in_combat() || s.is_mounted() || SelfInDruidForm(s))
         return 0;
     struct Def { uint8 cls; uint32 base; uint8 bit; bool mana_only; };
@@ -3375,16 +3376,41 @@ uint32 PickStrangerBuff(BotSnapshotView const& s, uint8 held, bool target_has_ma
         { CLASS_PRIEST, 1243, 1, false },   // Power Word: Fortitude
         { CLASS_MAGE,   1459, 2, true  },   // Arcane Intellect
         { CLASS_DRUID,  1126, 4, false },   // Mark of the Wild
+        // Paladin blessings, one bit each: a passing paladin gives the first blessing the player lacks — Might, else Wisdom, else
+        // Kings. One blessing per paladin on a target, so a paladin passing a player who already has Might adds Wisdom (or Kings).
+        { CLASS_PALADIN, 19740, 8, false },  // Blessing of Might
+        { CLASS_PALADIN, 19742, 16, false }, // Blessing of Wisdom
+        { CLASS_PALADIN, 20217, 32, false }, // Blessing of Kings
     };
+    uint32 n = 0;
     for (Def const& d : kDefs)
     {
-        if (d.cls != s.cls() || (held & d.bit) || (d.mana_only && !target_has_mana) || !s.knows_spell(d.base))
+        if (n >= max)
+            break;
+        if (d.cls != s.cls() || !s.knows_spell(d.base))
             continue;
         uint32 const spell = EffectiveBuffSpell(s, d.base);
         if (!spell || !SpellAppliesAura(sSpellMgr->GetSpellInfo(spell, DIFFICULTY_NONE)) || !s.is_ready(spell))
             continue;
-        bit_out = d.bit;
-        return spell;
+        out[n].spell = spell;
+        out[n].bit = d.bit;
+        out[n].mana_only = d.mana_only;
+        ++n;
+    }
+    return n;
+}
+
+uint32 PickStrangerBuff(BotSnapshotView const& s, uint8 held, bool target_has_mana, uint8& bit_out)
+{
+    bit_out = 0;
+    StrangerBuffCand c[4];
+    uint32 const n = StrangerBuffCandidates(s, c, 4);
+    for (uint32 i = 0; i < n; ++i)
+    {
+        if ((held & c[i].bit) || (c[i].mana_only && !target_has_mana))
+            continue;
+        bit_out = c[i].bit;
+        return c[i].spell;
     }
     return 0;
 }

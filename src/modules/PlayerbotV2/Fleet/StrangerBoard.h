@@ -18,7 +18,7 @@
 namespace Playerbot::V2::Strangers
 {
 
-enum BuffBit : std::uint8_t { kFortitude = 1, kIntellect = 2, kMark = 4 };
+enum BuffBit : std::uint8_t { kFortitude = 1, kIntellect = 2, kMark = 4, kMight = 8, kWisdom = 16, kKings = 32 };   // paladin blessings, one bit each
 
 struct Stranger
 {
@@ -34,6 +34,9 @@ struct Stranger
     std::uint32_t hp = 0, max_hp = 0; // for sizing a heal to what he is missing
     bool has_mana = false;
     std::uint8_t buffs = 0;            // BuffBit he has (from anyone)
+    std::uint32_t might_spell = 0;     // the paladin blessing aura he carries, any rank (0 = none): rank compared by the giver
+    std::uint32_t wisdom_spell = 0;
+    std::uint32_t kings_spell = 0;
     std::uint64_t attacker = 0;        // guid counter of a creature fighting him, 0 = none (the bot finds it among its own enemies)
     std::uint8_t attacker_level = 0;
     std::uint8_t attacker_hp_pct = 0;
