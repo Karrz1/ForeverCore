@@ -1264,6 +1264,13 @@ Playerbot.Behavior.DungeonTactics = 1
 #                     question or their name: within 25 yd, 60 s per bot, 8 s global, 1-4 s delay, '[say_reply]' log.
 Playerbot.Behavior.BotWhisperable = 1
 Playerbot.Behavior.WorldBotSayReply = 1
+#   BotRoundRobin     a bot member of a group keeps its round-robin turn while a player of the group is in range (the core
+#                     rule otherwise skips bots when a player is in range). On its turn the bot loots the corpse as the
+#                     looter: it opens it (the rolls start for the items over the loot threshold, the player keeps his
+#                     Need/Greed windows), takes the gold and the items under the threshold, votes its rolls and closes;
+#                     giving up on the corpse (out of loot range or the walk deadline) releases the turn so the loot is
+#                     free for the player again ([loot_rr] log). Off: the core rule applies as before. Default 0 (off).
+Playerbot.Behavior.BotRoundRobin = 0
 #   InstanceGroupCap  ON by default.
 #                     Inside an instance `.bot add`, `.bot call` and the addon buttons stop once the owner has
 #                     as many companions out as the map holds, or the group (human included) is full (5 dungeon,

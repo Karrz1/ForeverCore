@@ -20,6 +20,7 @@
 #include "BattlegroundMgr.h"
 #include "BotGroupRules.h"
 #include "CharacterCache.h"
+#include "Config.h"
 #include "DatabaseEnv.h"
 #include "DB2Stores.h"
 #include "Formulas.h"
@@ -1210,7 +1211,10 @@ void Group::UpdateLooterGuid(WorldObject* pLootedObject, bool ifneed)
         memberGuids.push_back(slot.guid);
     }
 
-    std::size_t const next = BotGroupRules::NextRoundRobinLooter(candidates, current, ifneed);
+    // Playerbot.Behavior.BotRoundRobin: a bot member keeps its round-robin turn while a player of the group is in range; the bot
+    // module loots the corpse on that turn (gold and the items under the threshold, the rolls start for the rest).
+    std::size_t const next = BotGroupRules::NextRoundRobinLooter(candidates, current, ifneed,
+        sConfigMgr->GetBoolDefault("Playerbot.Behavior.BotRoundRobin", false));
     if (next < memberGuids.size())
     {
         if (oldLooterGUID != memberGuids[next])

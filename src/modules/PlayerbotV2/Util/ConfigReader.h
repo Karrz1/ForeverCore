@@ -402,6 +402,11 @@ public:
     bool behavior_dungeon_loot()        const { return bhv_dungeon_loot_; }
     bool behavior_warrior_stance_dance() const { return bhv_warrior_stance_dance_; }
     bool behavior_bot_whisperable()     const { return bhv_bot_whisperable_; }
+    // Playerbot.Behavior.BotRoundRobin: the group's round robin gives a bot member its turn even while a player of the group is in
+    // range (the core rule skips bots then). On its turn the corpse is the bot's to loot like any member's: it opens it (the
+    // rolls start for the items over the loot threshold, the player keeps his Need/Greed windows), takes the gold and the items
+    // under the threshold, votes its rolls and closes.
+    bool behavior_bot_round_robin()     const { return bhv_bot_round_robin_; }
     bool chatter_conversation()         const { return chatter_conversation_; }
     // Playerbot.ChatModel.*: bots answer whispers and party chat through a local Ollama server (off by default).
     struct ChatModelConfig
@@ -778,6 +783,7 @@ private:
     bool   bhv_dungeon_loot_         = true;
     bool   bhv_warrior_stance_dance_ = true;
     bool   bhv_bot_whisperable_      = true;
+    bool   bhv_bot_round_robin_      = false;
     bool   chatter_conversation_     = true;
     ChatModelConfig chat_model_;
     BridgeConfig bridge_;
