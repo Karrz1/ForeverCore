@@ -140,6 +140,7 @@ void ConfigReader::apply_from_loaded_config()
     world_open_ride_gap_ms_ = uint32(std::clamp<int32>(c.GetIntDefault("Playerbot.World.OpenRideGapSec", 300, true), 20, 3600)) * 1000u;
     world_fishing_ = c.GetBoolDefault("Playerbot.World.Fishing", false, true);
     world_fishing_share_ = uint32(std::clamp<int32>(c.GetIntDefault("Playerbot.World.FishingShare", 25, true), 0, 100));
+    companion_fishing_ = c.GetBoolDefault("Playerbot.Companion.Fishing", true, true);
     world_quest_parties_ = c.GetBoolDefault("Playerbot.World.QuestParties", false, true);
     economy_bot_auctions_enabled_ = c.GetBoolDefault("PlayerbotV2.Economy.BotAuctions", false, true);
     classic_class_supplies_ = c.GetBoolDefault("PlayerbotV2.Classic.ClassSupplies", true, true);

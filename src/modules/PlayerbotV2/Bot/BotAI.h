@@ -4357,6 +4357,8 @@ public:
     struct FishScan
     {
         uint32 at_ms = 0; float x = 0.f, y = 0.f; uint32 cast = 0; bool water = false; float angle = 0.f;
+        uint32 party_seen_ms = 0;   // the last time a real party member right beside this bot was seen fishing (15 s hysteresis)
+        bool   party_logged = false;   // [fishing_party]: the last build's party-fishing answer, to log the rising edge once
         bool spot = false; float sx = 0.f, sy = 0.f, sz = 0.f;   // the nearest known fishing water's shore (FishingState::spot)
         uint32 spot_ms = 0; float spot_from_x = 0.f, spot_from_y = 0.f;   // when and where that search ran (once a minute, or 40 y on)
         ObjectGuid pv_guid; uint32 pole_ms = 0; bool has_pole = false; uint32 pv_entry = 0, pv_item = 0, pv_price = 0; float pvx = 0.f, pvy = 0.f, pvz = 0.f;   // FishingState pole_*
@@ -4372,6 +4374,8 @@ public:
         uint32 casts = 0;
         uint32 walk_ms = 0;       // idle:fishing_walk set off for the water (0 = not walking there)
         uint32 why_ms = 0;        // [fishing_why]: this bot was last counted (once a minute per bot)
+        bool   party = false;     // the session runs with the party's real player beside it (no fixed end, only the 30 min cap)
+        uint32 party_cap_ms = 0;  // a party session never runs past this (30 min: then a fresh one needs the player still fishing)
         uint32 buy_walk_ms = 0;   // idle:fishing_buy_pole set off for the vendor (0 = not on the way)
         uint32 move_fail_ms = 0;  // the walk (to the water or the vendor) first found no way on; 0 = the last try moved
         uint32 buy_ms = 0;        // the last pole buy went out: no other for a minute (the snapshot sees the pole up to 20 s late)

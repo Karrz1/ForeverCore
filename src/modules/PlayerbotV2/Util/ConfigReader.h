@@ -141,6 +141,9 @@ public:
     // they stand at water (idle:fishing).
     bool   world_fishing() const { return world_fishing_; }
     uint32 world_fishing_share() const { return world_fishing_share_; }
+    // Playerbot.Companion.Fishing (on by default): a companion joins its player's fishing when he fishes (party fishing in
+    // BotSnapshotBuilder, idle:fishing; Playerbot.World.Fishing must be on too). Off: companions never fish beside him.
+    bool   companion_fishing() const { return companion_fishing_; }
     // Playerbot.World.QuestParties: a free world bot holding an open group quest invites a free bot near it, of its level, to a
     // pickup group for it (idle:quest_party_invite); the group's quest share hands the quest on.
     bool   world_quest_parties() const { return world_quest_parties_; }
@@ -686,6 +689,7 @@ private:
     uint32 world_open_ride_gap_ms_ = 300000;  // Playerbot.World.OpenRideGapSec
     bool   world_fishing_ = false;
     uint32 world_fishing_share_ = 25;
+    bool   companion_fishing_ = true;
     bool   world_quest_parties_ = false;
     bool   economy_bot_auctions_enabled_ = false;
     bool   classic_class_supplies_ = true;

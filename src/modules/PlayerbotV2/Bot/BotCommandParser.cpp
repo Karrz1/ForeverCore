@@ -1420,12 +1420,15 @@ struct VendorPick
 
 // "sell junk" with the vendor further than 5 yards: the bot walks there, and TickVendorRuns sells once it is in reach.
 // "sell <item>" too: `items` holds the stacks it named (empty: the junk of "sell junk").
-struct VendorRun { ObjectGuid vendor; std::string to; uint32 started_ms = 0; std::vector<ObjectGuid> items; };
+// "buy <thing>": `buy_entry` is what it buys on arrival (0 = a sell run).
+struct VendorRun { ObjectGuid vendor; std::string to; uint32 started_ms = 0; std::vector<ObjectGuid> items;
+                   uint32 buy_entry = 0; uint32 buy_count = 0; std::string buy_name; };
 std::unordered_map<BotId, VendorRun> g_vendor_runs;   // world thread
 
-void NoteVendorRun(BotId bot, ObjectGuid vendor, std::string to, std::vector<ObjectGuid> items = {})
+void NoteVendorRun(BotId bot, ObjectGuid vendor, std::string to, std::vector<ObjectGuid> items = {},
+                   uint32 buy_entry = 0, uint32 buy_count = 0, std::string buy_name = {})
 {
-    g_vendor_runs[bot] = VendorRun{ vendor, std::move(to), GameTime::GetGameTimeMS(), std::move(items) };
+    g_vendor_runs[bot] = VendorRun{ vendor, std::move(to), GameTime::GetGameTimeMS(), std::move(items), buy_entry, buy_count, std::move(buy_name) };
 }
 
 // Sells the named stacks that are still in the bot's bags (by their place now: VendorSellIntent sells by bag and slot).
@@ -1638,6 +1641,102 @@ static bool OrderSellItem(Player* sender, Player* bot, std::string const& arg)
 }
 
 // Returns true when `n` (the normalized order) was one of the owner words and has been dealt with.
+// ---------- "buy <thing>": a vendor's item spoken by name (bridge order "buy fishing pole") ------------------------------
+// The nearest vendor on the bot's map (within 300 y) that sells an item whose name holds every word asked for, in the
+// sender's client language or the English name; the cheapest such item of that vendor. Vendor goods that cost honor or
+// arena points are left out: those are not bought with gold. A vendor wanting more gold than the bot carries is skipped.
+struct BuyMatch
+{
+    ObjectGuid vendor;
+    std::string vendor_name;
+    float dist = 0.f;
+    float x = 0.f, y = 0.f, z = 0.f;
+    uint32 entry = 0;
+    std::string item_name;
+    uint32 price = 0;
+};
+
+static std::vector<std::string> BuyWords(std::string asked)
+{
+    std::vector<std::string> out;
+    if (size_t const a = asked.find('['); a != std::string::npos)
+        if (size_t const b = asked.find(']', a); b != std::string::npos)
+            asked = asked.substr(a + 1, b - a - 1);
+    std::string w;
+    for (unsigned char c : asked)
+    {
+        if (std::isalnum(c) || c >= 0x80) w += char(std::tolower(c));
+        else if (!w.empty()) { out.push_back(w); w.clear(); }
+    }
+    if (!w.empty()) out.push_back(w);
+    static constexpr char const* kLead[] = { "a", "an", "the", "my", "some", "one" };
+    if (out.size() > 1)
+        for (char const* s : kLead)
+            if (out.front() == s) { out.erase(out.begin()); break; }
+    return out;
+}
+
+static bool BuyNameHolds(std::string const& name, std::vector<std::string> const& words)
+{
+    if (words.empty()) return false;
+    std::string lower;
+    lower.reserve(name.size());
+    for (unsigned char c : name) lower += char(std::tolower(c));
+    for (std::string const& w : words)
+        if (lower.find(w) == std::string::npos) return false;
+    return true;
+}
+
+static BuyMatch FindBuyVendor(Player* sender, Player* bot, std::vector<std::string> const& words)
+{
+    BuyMatch out;
+    LocaleConstant const loc = sender->GetSession() ? sender->GetSession()->GetSessionDbcLocale() : DEFAULT_LOCALE;
+    std::list<Creature*> found;
+    FindCreatureOptions opt;
+    opt.IgnorePhases = false;
+    bot->GetCreatureListWithOptionsInGrid(found, 300.0f, opt);
+    float best_d = 1e9f;
+    for (Creature* c : found)
+    {
+        if (!c || !c->IsAlive() || !c->HasNpcFlag(UNIT_NPC_FLAG_VENDOR) || c->IsHostileTo(bot)) continue;
+        VendorItemData const* goods = c->GetVendorItems();
+        if (!goods) continue;
+        uint32 best_entry = 0, best_price = 0;
+        std::string best_name;
+        for (uint32 i = 0; i < goods->GetItemCount(); ++i)
+        {
+            VendorItem const* vi = goods->GetItem(i);
+            if (!vi || !vi->item || vi->ExtendedCost != 0) continue;
+            ItemTemplate const* t = sObjectMgr->GetItemTemplate(vi->item);
+            if (!t) continue;
+            std::string const lo = t->GetName(loc);
+            // "pole" matches every fishing pole there is (Strong, Darkwood, Big Iron, Arcanite, Nat Pagle's...), not only the
+            // item with "Fishing Pole" in its name: the class/subclass the core's IsFishingPole tests.
+            bool const pole = t->GetClass() == ITEM_CLASS_WEAPON && t->GetSubClass() == ITEM_SUBCLASS_WEAPON_FISHING_POLE;
+            bool const asks_pole = std::find(words.begin(), words.end(), "pole") != words.end();
+            if (!(pole && asks_pole) && !BuyNameHolds(lo, words) && !BuyNameHolds(t->GetDefaultLocaleName(), words)) continue;
+            uint32 const price = t->GetBuyPrice();
+            if (price == 0 || (best_entry && price >= best_price)) continue;
+            best_entry = vi->item;
+            best_price = price;
+            best_name = lo.empty() ? t->GetDefaultLocaleName() : lo;
+        }
+        if (!best_entry) continue;
+        float const d = bot->GetDistance(c);
+        if (d >= best_d) continue;
+        if (bot->GetMoney() < best_price) continue;   // cannot pay: a farther vendor may sell one it can afford
+        best_d = d;
+        out.vendor = c->GetGUID();
+        out.vendor_name = c->GetName();
+        out.dist = d;
+        c->GetPosition(out.x, out.y, out.z);
+        out.entry = best_entry;
+        out.item_name = best_name;
+        out.price = best_price;
+    }
+    return out;
+}
+
 bool OwnerWordOrder(Player* sender, Player* bot, std::string const& n)
 {
     std::string const me = bot->GetName();
@@ -1776,6 +1875,86 @@ bool OwnerWordOrder(Player* sender, Player* bot, std::string const& n)
         say(fmt::format("{}: {} pieces worn, avg item level {}{}; {} free bag slots; {}g {}s {}c", me, worn.size(),
                         snap->inventory.average_item_level, notable.empty() ? std::string() : ", best: " + notable,
                         snap->bags.bag_free_slots, c / 10000, (c / 100) % 100, c % 100));
+        return true;
+    }
+
+    // ---- buy <thing> (a vendor's item by name) -----------------------------------------------------------------------
+    // "buy fishing pole": the bridge order or the player's words; the bot walks to the nearest vendor that sells it and buys
+    // one on arrival (TickVendorRuns). A numeric "buy <entry> [n]" keeps its old meaning (the selected vendor, the command below).
+    if (n.rfind("buy ", 0) == 0 && !std::all_of(n.begin() + 4, n.end(), [](char c) { return c == ' ' || (c >= '0' && c <= '9'); }))
+    {
+        std::vector<std::string> words = BuyWords(n.substr(4));
+        // "buy 10 simple wood" / "buy simple wood 10" / "buy 10x simple wood": a number word is how many to buy, not part of
+        // the item's name.
+        uint32 buy_count = 1;
+        for (size_t wi = 0; wi < words.size();)
+        {
+            std::string const w = words[wi];
+            std::string digits;
+            if (!w.empty() && std::all_of(w.begin(), w.end(), [](unsigned char c) { return c >= '0' && c <= '9'; }))
+                digits = w;
+            else if (w.size() > 1 && w.front() == 'x' && std::all_of(w.begin() + 1, w.end(), [](unsigned char c) { return c >= '0' && c <= '9'; }))
+                digits = w.substr(1);
+            else if (w.size() > 1 && w.back() == 'x' && std::all_of(w.begin(), w.end() - 1, [](unsigned char c) { return c >= '0' && c <= '9'; }))
+                digits = w.substr(0, w.size() - 1);
+            if (digits.empty()) { ++wi; continue; }
+            uint32 v = 0;
+            for (char c : digits) v = v * 10u + uint32(c - '0');
+            if (v) buy_count = std::min<uint32>(v, 200u);
+            words.erase(words.begin() + wi);
+        }
+        if (words.empty())
+        {
+            say(me + ": buy what? say 'buy <thing>', like 'buy fishing pole'");
+            return true;
+        }
+        // A pole is bought only when the bot carries none (any pole: Strong, Darkwood, Big Iron, Arcanite, Nat Pagle's): a bot
+        // with a better pole never goes to buy the basic one again.
+        if (std::find(words.begin(), words.end(), "pole") != words.end())
+        {
+            Item* held = nullptr;
+            if (Item* mh = bot->GetItemByPos(INVENTORY_SLOT_BAG_0, EQUIPMENT_SLOT_MAINHAND))
+                if (ItemTemplate const* t = mh->GetTemplate(); t && t->GetClass() == ITEM_CLASS_WEAPON && t->GetSubClass() == ITEM_SUBCLASS_WEAPON_FISHING_POLE)
+                    held = mh;
+            if (!held)
+                bot->ForEachItem(ItemSearchLocation::Inventory, [&held](Item* it) {
+                    ItemTemplate const* t = it ? it->GetTemplate() : nullptr;
+                    if (t && t->GetClass() == ITEM_CLASS_WEAPON && t->GetSubClass() == ITEM_SUBCLASS_WEAPON_FISHING_POLE)
+                    {
+                        held = it;
+                        return ItemSearchCallbackResult::Stop;
+                    }
+                    return ItemSearchCallbackResult::Continue;
+                });
+            if (held)
+            {
+                ItemTemplate const* t = held->GetTemplate();
+                say(fmt::format("{}: I already have a {} in my bags, no need to buy another", me,
+                                t ? t->GetDefaultLocaleName() : std::string("fishing pole")));
+                return true;
+            }
+        }
+        BuyMatch const m = FindBuyVendor(sender, bot, words);
+        if (m.vendor.IsEmpty())
+        {
+            say(fmt::format("{}: no vendor near here sells {} - walk me into town and ask again", me, n.substr(4)));
+            return true;
+        }
+        if (m.dist > 5.0f)
+        {
+            Push(bot, MoveToIntent{m.x, m.y, m.z, /*run=*/true});
+            if (BotAI* ai = Services::Registry().ai(bid))
+                ai->enter_manual(BotAI::OwnerCommand::Stay, ObjectGuid::Empty, GameTime::GetGameTimeMS());
+            NoteVendorRun(bid, m.vendor, sender->GetName(), {}, m.entry, buy_count, m.item_name);
+            say(fmt::format("{}: walking to {} ({:.0f} yards) to buy {} x{}", me, m.vendor_name, m.dist, m.item_name, buy_count));
+            TC_LOG_INFO("playerbot.v2", "[owner_order] {} -> {}: buy {} x{} ({}c) - walking {:.0f} y", me, sender->GetName(),
+                        m.item_name, buy_count, m.price, m.dist);
+            return true;
+        }
+        Push(bot, VendorBuyByEntryIntent{m.vendor, m.entry, buy_count});
+        say(fmt::format("{}: buying {} x{} from {}", me, m.item_name, buy_count, m.vendor_name));
+        TC_LOG_INFO("playerbot.v2", "[owner_order] {} -> {}: buy {} x{} ({}c) from {}", me, sender->GetName(), m.item_name, buy_count,
+                    m.price, m.vendor_name);
         return true;
     }
 
@@ -3122,6 +3301,14 @@ void BotCommandParser::TickVendorRuns(uint32 now_ms)
                                                    : fmt::format("{}: at {}, but those things are gone from my bags", bot->GetName(),
                                                                  vendor->GetName())});
             TC_LOG_INFO("playerbot.v2", "[owner_order] {} reached {}: sells {} named stack(s)", bot->GetName(), vendor->GetName(), stacks);
+            done = true;
+        }
+        else if (bot->IsWithinDistInMap(vendor, INTERACTION_DISTANCE) && run.buy_entry != 0)
+        {
+            Push(bot, VendorBuyByEntryIntent{vendor->GetGUID(), run.buy_entry, run.buy_count ? run.buy_count : 1u});
+            Push(bot, WhisperIntent{run.to, fmt::format("{}: at {}, buying {}", bot->GetName(), vendor->GetName(), run.buy_name)});
+            TC_LOG_INFO("playerbot.v2", "[owner_order] {} reached {}: buys {} x {}", bot->GetName(), vendor->GetName(),
+                        run.buy_count ? run.buy_count : 1u, run.buy_entry);
             done = true;
         }
         else if (bot->IsWithinDistInMap(vendor, INTERACTION_DISTANCE))

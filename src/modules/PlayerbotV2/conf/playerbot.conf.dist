@@ -419,6 +419,11 @@ Playerbot.World.Town.CraftCast = 1
 Playerbot.World.Fishing = 0
 Playerbot.World.FishingShare = 25
 
+# Companion fishing: a companion bot (a bot grouped with its player, not a free world bot) joins its player's fishing when the
+# player fishes within 35 yards of it, and stops when he stops (idle:fishing; Playerbot.World.Fishing must be on too). It never
+# walks off far for water or a pole vendor. 1 = on (default), 0 = off.
+Playerbot.Companion.Fishing = 1
+
 # TravelJumpsPerMinute: a bot running a route now and then jumps the next few yards of its own path, as players do (live captures:
 # about 3 jumps per minute of running). Only on a straight, level, dry stretch with ground under the whole jump, never in a fight,
 # in water or walking; it lands on its route and runs on. 0 = off (default), 3 = the live rate. Read at start.

@@ -1299,9 +1299,12 @@ static char const* FishingBlock(BotSnapshotView const& s, bool need_water)
 {
     FishingState const& f = s.fishing();
     if (!Services::Config().world_fishing() || !f.cast_spell) return "no_cast";
-    if (s.has_owner_character() || s.in_group() || s.is_in_instance() || s.in_battleground()) return "busy";
+    // A companion whose party's player fishes may fish beside him (f.party, BotSnapshotBuilder): grouped bots and a bot with a
+    // quest are held back only while nobody of the party fishes. A fight still ends the session at once (the idle state gives
+    // way to combat).
+    if ((!f.party && (s.has_owner_character() || s.in_group())) || s.is_in_instance() || s.in_battleground()) return "busy";
     if (!s.is_alive() || s.in_combat() || s.recently_in_combat(5000) || s.hp_pct() < 60) return "combat";
-    if (s.has_actionable_quest()) return "quest";
+    if (!f.party && s.has_actionable_quest()) return "quest";
     if (!FishingPoleInHand(s) && !FishingPoleInBags(s)) return "no_pole";
     if (EnemyNear(s, 30.0f)) return "enemy";
     if (need_water && !f.water && f.bobber.IsEmpty()) return f.spot ? "walk" : "no_water";
@@ -1371,15 +1374,19 @@ bool FishingGate(BotSnapshotView const& s, BotAI& ai, GroupSnapshotView const&, 
         FishWhy::Count(ai, "fishing", now_ms);
         return true;   // the fire either fishes on or ends the session (the weapon goes back on)
     }
-    if (!LikesFishing(s)) return false;
-    if (int32(now_ms - fs.next_ms) < 0)
+    FishingState const& f = s.fishing();
+    if (!f.party && !LikesFishing(s)) return false;   // a companion fishes whenever its party's player does: no liking dice
+    if (int32(now_ms - fs.next_ms) < 0)   // also the 10 s after a party session: a player who stopped is not looped on
     {
-        FishWhy::Count(ai, "rest", now_ms);
+        if (!f.party)
+            FishWhy::Count(ai, "rest", now_ms);
         return false;
     }
     char const* why = FishingBlock(s, true);
     if (why)
     {
+        if (f.party && (fs.why_ms == 0 || now_ms - fs.why_ms >= 60000u))
+            TC_LOG_INFO("playerbot.v2", "[fishing_party] {} blocked: {}", s.name(), why);
         if (std::strcmp(why, "walk") != 0)   // idle:fishing_walk counts its own
             FishWhy::Count(ai, why, now_ms);
         return false;
@@ -1399,9 +1406,15 @@ bool FishingFire(BotSnapshotView const& s, BotAI& ai, GroupSnapshotView const&, 
         fs.why_ms = why_ms;
         fs.until_ms = now_ms + kFishMinMs + h % kFishSpanMs;
         if (!fs.until_ms) fs.until_ms = 1u;
-        TC_LOG_INFO("playerbot.v2", "[fishing] {} starts fishing for {} s (map {} zone {})", s.name(), (fs.until_ms - now_ms) / 1000u,
-            s.map_id(), s.zone_id());
+        fs.party = f.party;
+        fs.party_cap_ms = f.party ? now_ms + 30u * 60u * 1000u : 0;   // at most 30 min at a stretch; a fresh session needs him still fishing
+        TC_LOG_INFO("playerbot.v2", "[fishing] {} starts fishing for {} s (map {} zone {}){}", s.name(), (fs.until_ms - now_ms) / 1000u,
+            s.map_id(), s.zone_id(), f.party ? " with the party's player" : "");
     }
+    // A companion fishes for as long as the party's player does (the fresh snapshot: when he stops CanFishHere ends it at once),
+    // for at most 30 minutes at a stretch (fs.party_cap_ms); the clock runs on while he fishes.
+    if (fs.party && f.party && int32(now_ms - fs.until_ms) >= 0)
+        fs.until_ms = std::min<uint32>(now_ms + 60000u, fs.party_cap_ms);
 
     // The end: the time is up or the spot no longer fits (a quest came up, an enemy, a fight). The weapon goes back where the pole
     // was; a slot holding the pole means the hand was empty, nothing to put back.
@@ -1417,9 +1430,10 @@ bool FishingFire(BotSnapshotView const& s, BotAI& ai, GroupSnapshotView const&, 
         TC_LOG_INFO("playerbot.v2", "[fishing] {} stops fishing after {} casts", s.name(), fs.casts);
         uint32 const rest = kFishRestMinMs + (h >> 9) % kFishRestSpanMs;
         uint32 const why_ms = fs.why_ms;
+        bool const was_party = fs.party;
         fs = BotAI::FishSession{};
         fs.why_ms = why_ms;
-        fs.next_ms = now_ms + rest;
+        fs.next_ms = was_party ? now_ms + 10000u : now_ms + rest;   // 10 s after a party session, the usual rest after a world one
         ai.set_last_rule_fired("idle:fishing_end");
         return false;   // the rest of the cascade runs this tick
     }
@@ -1498,9 +1512,15 @@ static void FishWalkGiveUp(BotSnapshotView const& s, BotAI& ai, uint32 now_ms, c
 bool FishingWalkGate(BotSnapshotView const& s, BotAI& ai, GroupSnapshotView const&, uint32 now_ms)
 {
     BotAI::FishSession& fs = ai.fish_session();
-    if (fs.until_ms != 0 || !LikesFishing(s) || int32(now_ms - fs.next_ms) < 0)
-        return false;
     FishingState const& f = s.fishing();
+    if (fs.until_ms != 0 || (!f.party && !LikesFishing(s)) || int32(now_ms - fs.next_ms) < 0)
+        return false;
+    if (f.party)
+    {
+        float px, py, pz;
+        s.position(px, py, pz);
+        if (std::hypot(f.spot_x - px, f.spot_y - py) > 40.0f) return false;   // a companion never treks across the zone for water
+    }
     if (f.water || !f.spot || FishingBlock(s, false) != nullptr)
     {
         fs.walk_ms = 0;   // at the water, or the walk no longer fits: it starts afresh next time
@@ -1609,9 +1629,18 @@ constexpr uint32 kPoleGiveUpRestMs = 30u * 60u * 1000u;
 bool FishingBuyPoleGate(BotSnapshotView const& s, BotAI& ai, GroupSnapshotView const&, uint32 now_ms)
 {
     BotAI::FishSession& fs = ai.fish_session();
-    if (fs.until_ms != 0 || !LikesFishing(s) || int32(now_ms - fs.next_ms) < 0)
-        return false;
     FishingState const& f = s.fishing();
+    // A companion with no pole buys one while its party's player fishes: only when it has none in bags or hand (f.has_pole),
+    // one pole (count 1), only with its own gold (the check below), and only from a vendor near the fishing spot (120 y): it
+    // never walks off far and never buys a second pole.
+    if (fs.until_ms != 0 || (!f.party && !LikesFishing(s)) || int32(now_ms - fs.next_ms) < 0)
+        return false;
+    if (f.party)
+    {
+        float px, py, pz;
+        s.position(px, py, pz);
+        if (std::hypot(f.pole_vendor_x - px, f.pole_vendor_y - py) > 120.0f) return false;
+    }
     char const* why = FishingBlock(s, false);
     if (f.has_pole || f.pole_item == 0 || !why || std::strcmp(why, "no_pole") != 0 || s.gold() < int32(f.pole_price))
     {
