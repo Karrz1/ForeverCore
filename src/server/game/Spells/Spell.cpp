@@ -3287,6 +3287,45 @@ SpellMissInfo Spell::PreprocessSpellHit(Unit* unit, TargetInfo& hitInfo)
         else
             hitInfo.AuraDuration = Aura::CalcMaxDuration(m_spellInfo, origCaster, &m_powerCost);
 
+        // Giosys: Cone of Cold's limited-target bonus parameters are stored
+        // in the highest rank and shared by all five ranks.
+        if ((m_spellInfo->Id == 120 ||
+             m_spellInfo->Id == 8492 ||
+             m_spellInfo->Id == 10159 ||
+             m_spellInfo->Id == 10160 ||
+             m_spellInfo->Id == 10161) &&
+            !m_spellValue->Duration &&
+            hitInfo.AuraDuration > 0 &&
+            (hitInfo.EffectMask & (1 << EFFECT_0)))
+        {
+            SpellInfo const* bonusInfo =
+                sSpellMgr->GetSpellInfo(10161, GetCastDifficulty());
+
+            if (bonusInfo && bonusInfo->GetEffects().size() > EFFECT_4 &&
+                m_spellInfo->GetEffect(EFFECT_0).ApplyAuraName == SPELL_AURA_MOD_DECREASE_SPEED)
+            {
+                SpellEffectInfo const& count = bonusInfo->GetEffect(EFFECT_2);
+                SpellEffectInfo const& bonus = bonusInfo->GetEffect(EFFECT_3);
+                SpellEffectInfo const& duration = bonusInfo->GetEffect(EFFECT_4);
+
+                if (count.IsEffect(SPELL_EFFECT_DUMMY) &&
+                    bonus.IsEffect(SPELL_EFFECT_DUMMY) &&
+                    duration.IsEffect(SPELL_EFFECT_DUMMY))
+                {
+                    int32 const targetLimit = static_cast<int32>(count.BasePoints);
+                    int32 const targetIndex =
+                        GetUnitTargetIndexForEffect(unit->GetGUID(), EFFECT_0);
+
+                    if (targetIndex >= 0 && targetIndex < targetLimit &&
+                        bonus.BasePoints < 0.0f && duration.BasePoints > 0.0f)
+                    {
+                        hitInfo.AuraBasePoints[EFFECT_0] += bonus.BasePoints;
+                        hitInfo.AuraDuration += static_cast<int32>(duration.BasePoints * 1000.0f);
+                    }
+                }
+            }
+        }
+
         // Classic: a passive aura put on by an item lasts while the item is worn, even if its spell has a duration. The Green Tower's
         // equip spell 18097 (1% on being struck -> 17154) has a 30 s duration in the client data, so it fell off 30 s after equipping
         // and the shield never procced again (row 681, greentower-1211 r2). vMaNGOS makes the same aura permanent (SpellAuraHolder,
