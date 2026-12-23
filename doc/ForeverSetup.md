@@ -5,6 +5,9 @@ How to build, configure and host the core for the WoW Forever client. Back to th
 Branch `forever` runs TrinityCore master against the **WoW Forever client 1.60.1** (`_forever_\Wow.exe`, Battle.net
 product `wowf`) with a vanilla world (converted from VMaNGOS) and the Skyborne / Zephras Isle content.
 
+Branch `forever-bots` is the same core plus player bots. Set the server up as below, build with
+`-DBUILD_PLAYERBOT_V2=1`, and follow [INSTALL-BOTS.md](../INSTALL-BOTS.md) for the bot database, settings and add-on.
+
 **Just want to play?** Use the Windows repack from the releases: extract, run `Setup.bat`, start the servers in the
 Forever Launcher, press Play. No MySQL or compiling needed.
 

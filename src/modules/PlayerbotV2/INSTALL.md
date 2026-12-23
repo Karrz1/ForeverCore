@@ -35,10 +35,7 @@ consumption.
 cmake -DBUILD_PLAYERBOT_V2=1 ...
 ```
 
-Without it `TRINITY_PLAYERBOT_V2` is undefined and the build fails in
-`BattleGroundHandler.cpp` / `LFGHandler.cpp`, where `WorldSession::IsBot()` is
-called unconditionally but declared only under that macro. If you see
-`error C3861: 'IsBot': identifier not found`, this flag is why.
+Without it you get the plain server and no bots.
 
 Hired bots (the sellsword brokers at the inns, `Playerbot.Hire.*`) are built in
 with the module. `-DPLAYERBOT_V2_HIRE=0` leaves them out; companions are then
@@ -70,6 +67,10 @@ The compiled-in default is `playerbot`, so leaving it alone requires no config.
 
 ## 4. Activate the module config
 
+The install puts `zz-forever-bots.conf` into `worldserver.conf.d` as an active
+file, so the world bots and the auction house bot are on without this step. To
+change the other settings, use the full template:
+
 The build copies the template to `worldserver.conf.d/playerbot.conf.dist`. Drop
 the suffix:
 
@@ -84,9 +85,9 @@ A `playerbot.conf` placed next to `worldserver.conf` instead is also read, and
 its `Playerbot.*` keys win over the same keys in `worldserver.conf`. Use one of
 the two places, not both.
 
-Skipping this step is not fatal — every `Playerbot.*` key falls back to its
-compiled-in default, and `Playerbot.SharedDatabase` already defaults to
-`playerbot` — but nothing is tunable until you do it.
+Skipping this step is fine: every `Playerbot.*` key that no file sets falls back
+to its compiled-in default. `zz-forever-bots.conf` is read after `playerbot.conf`,
+so change a key that is in both there.
 
 ## 5. First start
 

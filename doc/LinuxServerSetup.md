@@ -6,7 +6,28 @@ for real; problems found along the way are listed under [Findings](#findings). I
 Linux guide once the first full run works, and a Windows guide follows from it.
 
 Test machine: DigitalOcean `s-2vcpu-4gb-amd` (2 vCPU, 4 GB RAM, 80 GB disk), Ubuntu 24.04.5 LTS,
-branch `forever` at `669c8de4ec`.
+branch `forever` at `669c8de4ec`. That run had no bots; for a server with them see
+[With player bots](#with-player-bots) before you build.
+
+## With player bots
+
+The steps are the same, with these changes:
+
+- **Source (5):** clone `forever-bots` from `https://github.com/Karrz1/ForeverCore.git`.
+- **Build (6):** add `-DBUILD_PLAYERBOT_V2=1` to the `cmake` line. Keep the source folder: worldserver reads the bot SQL
+  from it at start.
+- **Game data (7):** also copy `mmaps`; the bots find their way with it.
+- **Databases (8):** create the bot database from the source folder, before the first start:
+  ```
+  mysql < sql/playerbot_shared/playerbot_shared_schema.sql
+  mysql playerbot < sql/playerbot_shared/playerbot_shared_data.sql
+  mysql -e "GRANT ALL PRIVILEGES ON playerbot.* TO trinity@localhost"
+  ```
+- **Configs (9):** `configure_server.sh` turns pathfinding off; set `mmap.enablePathFinding = 1` in `worldserver.conf`.
+- **Memory:** 4 GB is not enough for the default 220 world bots. Lower `Playerbot.World.MaxBots` in
+  `etc/worldserver.conf.d/zz-forever-bots.conf`, or set `Playerbot.World.Enable = 0`.
+
+Settings and the add-on: [INSTALL-BOTS.md](../INSTALL-BOTS.md).
 
 ## 1. SSH access
 

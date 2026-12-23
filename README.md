@@ -11,6 +11,7 @@ A server for the **WoW Forever client (Classic 1.60.1, build 70938)**, based on 
 
 - Blizzlike: it plays like Blizzard's realms. Fixes come from real game data or fix the server itself.
 - No custom items, quests or rates. Every option starts at Blizzard's setting.
+- Player bots: party companions, dungeon, raid and battleground bots, and bots living in the world. See [Bots](#bots).
 - Free to copy, change and share under the GPL-2.0.
 
 **Want to play?** Download the Windows repack from the
@@ -34,7 +35,8 @@ so jump in:
 ## Branches
 
 - `forever`: the core.
-- `forever-bots`: the same core plus the optional player bots (this branch). Bots stay off until you turn them on.
+- `forever-bots`: the same core plus the player bots (this branch). They are built with `-DBUILD_PLAYERBOT_V2=1` and are
+  then on by default; without that option you get the plain server.
 
 The repack is built from a tagged `forever-bots` commit.
 
@@ -67,7 +69,8 @@ These follow Forever's own changes and are on by default:
 | `Classic.CreatureHealth.RaiseFromLevel`, `.RaiseAt60Pct`, `.Raids` | 20, 20, 0 | More health for higher level creatures, up to +20% at 60, not in raids |
 | `Forever.DayCycle.Speed` | 1 | Day and night speed, 1 to 24. Players can use `.time day`, `.time night` and `.time auto` for themselves |
 
-All `Rate.*` settings are 1, and the auction house bot is off.
+All `Rate.*` settings are 1. The auction house bot is off in `worldserver.conf.dist`, but a build with the bots turns it on
+(`worldserver.conf.d/zz-forever-bots.conf`).
 
 ## Build
 
@@ -75,28 +78,30 @@ You need a C++20 compiler, CMake, MySQL 8, Boost and OpenSSL (versions: TrinityC
 [install guide](https://trinitycore.info/install)).
 
 ```
-git clone -b forever https://github.com/Karrz1/TrinityCore.git ForeverCore
-cmake -S ForeverCore -B build -DSERVERS=1 -DSCRIPTS=static -DTOOLS=1
+git clone -b forever-bots https://github.com/Karrz1/ForeverCore.git ForeverCore
+cmake -S ForeverCore -B build -DSERVERS=1 -DSCRIPTS=static -DTOOLS=1 -DBUILD_PLAYERBOT_V2=1
 cmake --build build --config RelWithDebInfo
 ```
 
+Leave out `-DBUILD_PLAYERBOT_V2=1` for a server without bots.
+
 Then follow [doc/ForeverSetup.md](doc/ForeverSetup.md): the database release, the config lines the client needs, map
 extraction, the login certificate, and how to let other people play. For a Linux server see
-[doc/LinuxServerSetup.md](doc/LinuxServerSetup.md).
+[doc/LinuxServerSetup.md](doc/LinuxServerSetup.md). The bots also need their own database before the first start:
+[INSTALL-BOTS.md](INSTALL-BOTS.md).
 
 ## Bots
 
-The bots are a module in `src/modules/PlayerbotV2` (this branch). Without it, or with `Playerbot.Enable = 0`, the
-server runs exactly like `forever`.
+The bots are a module in `src/modules/PlayerbotV2`, built with `-DBUILD_PLAYERBOT_V2=1`. That build installs
+`worldserver.conf.d/zz-forever-bots.conf`, which turns on the world bots (up to 220 awake) and the auction house bot.
 
-```
-git clone -b forever-bots https://github.com/Karrz1/TrinityCore.git ForeverCore-bots
-cmake -S ForeverCore-bots -B build -DSERVERS=1 -DSCRIPTS=static -DBUILD_PLAYERBOT_V2=1
-cmake --build build --config RelWithDebInfo --target worldserver
-```
+- **Set up:** [INSTALL-BOTS.md](INSTALL-BOTS.md) (database, settings, the `ForeverBots` add-on).
+- **Play:** `.bot add priest healer` adds a companion, `/fb` opens the add-on window. All commands:
+  [BOT_COMMANDS.md](src/modules/PlayerbotV2/BOT_COMMANDS.md).
+- **Turn off:** `Playerbot.World.Enable = 0` stops the roaming bots, `Playerbot.Enable = 0` all bots. The auction house bot
+  has its own switches: `AuctionHouseBot.Seller.Enabled` and `AuctionHouseBot.Buyer.Enabled`.
 
-Turn them on in `playerbot.conf` (`Playerbot.Enable`, `Playerbot.World.Enable`). World PvP bots and the bot chat
-program are off by default. Database setup for the bots: [src/modules/PlayerbotV2/INSTALL.md](src/modules/PlayerbotV2/INSTALL.md).
+World PvP bots and the bot chat program are off by default.
 Other modules go in `src/modules/` too, see [src/modules/README.md](src/modules/README.md).
 
 New in 0.1.37:

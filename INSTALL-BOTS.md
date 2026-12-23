@@ -24,6 +24,8 @@ The bots are part of the server program, so you need a `worldserver.exe` that wa
    then `cmake --build build --config RelWithDebInfo --target worldserver`. Needs the usual
    TrinityCore requirements (Visual Studio 2022 or newer on Windows, Boost, OpenSSL, MySQL
    8 client). Without `-DBUILD_PLAYERBOT_V2=1` you get the unchanged server and no bots.
+   Reusing a build folder that was configured without bots? Add `-DBUILD_LAZY_KEY=1` too: the bots need that module, and
+   CMake remembers it as off.
 2. The build puts `playerbot.conf.dist` into `worldserver.conf.d`. Run `cmake --install` or copy
    the files from `build\...\worldserver.conf.d` next to your `worldserver.exe`.
    Keep `SourceDirectory` in `worldserver.conf` pointing at this checkout: on first start the
@@ -48,7 +50,6 @@ with a builder script that is not part of this branch. Without them the bots and
    without further setup. The raid and instance shortcuts that are not Blizzlike (solo raid entry, no attunements, no Molten Core runes,
    open Ahn'Qiraj gates; see `doc/OptionalServerOptions.md`) are in that file but commented out; remove the `#` to use them.
    Optionally rename `playerbot.conf.dist` to `playerbot.conf` to change other bot settings (every key is documented there).
-   `examples\zz-forever-bots.conf` is the older optional version (shortcuts switched on, faster raid casting, 300 bots); copy it over to use that.
    Change a value and restart to tune; set `Playerbot.World.Enable = 0` for no roaming bots,
    `AuctionHouseBot.Seller.Enabled = 0` for no auction bot. Weak PC: set `Playerbot.World.MaxBots = 100`,
    `BotsPerPlayer = 40`, `CityBots = 40` and `ZoneBots = 20`. Expect about 2.9 GB of RAM for the server plus about 4 MB per awake bot (about 3.8 GB at 220 bots).
@@ -79,7 +80,7 @@ console: `account set gmlevel <accountname> 3 -1`).
 
 ## Updating, removing, reporting problems
 
-- Update: replace `worldserver.exe`, the `examples` file and the addon; new SQL is
+- Update: replace `worldserver.exe` and the addon; new SQL is
   applied by the server at start. Back up `characters` first.
 - Remove: delete `playerbot.conf` and `zz-forever-bots.conf` (if you used it), and use a worldserver built without the
   option. The extra tables are harmless.
@@ -88,4 +89,4 @@ console: `account set gmlevel <accountname> 3 -1`).
   "Invalid BattlegroundMapScript", "OpenSSL failed to load legacy.dll".
 - Needs 40-player raid content from the Forever core; the bots do not change which content exists.
 
-Credits and licence: `BOTS.md`, `src/modules/PlayerbotV2/NOTICE.md` (GPL-2.0).
+Credits and licence: `NOTICE.md`, `src/modules/PlayerbotV2/NOTICE.md` (GPL-2.0).
