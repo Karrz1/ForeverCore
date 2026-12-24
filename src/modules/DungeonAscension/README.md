@@ -58,7 +58,7 @@ Each has its own folder, build switch and configuration, and talks to this modul
 
 ## Limits
 
-- Not tested in the game yet.
+- Tested in the game with one group of nine (Blackfathom Deeps). Balance on the higher tiers is untested.
 - Spells with "ignore caster modifiers" keep their damage, as with the server's spell rate.
 - A maximum health that a script sets by hand is replaced when the tier changes.
 - Dungeons whose last boss is not in the list (new Forever dungeons) stay locked until the server unloads
