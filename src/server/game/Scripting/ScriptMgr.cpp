@@ -1956,6 +1956,30 @@ void ScriptMgr::OnWeatherUpdate(Weather* weather, uint32 diff)
     tmpscript->OnUpdate(weather, diff);
 }
 
+bool ScriptMgr::OnBlackMarketOpen(WorldSession* session, WorldPackets::BlackMarket::BlackMarketOpen const& packet)
+{
+    FOR_SCRIPTS(BlackMarketScript, itr, end)
+        if (itr->second->OnBlackMarketOpen(session, packet))
+            return true;
+    return false;
+}
+
+bool ScriptMgr::OnBlackMarketRequestItems(WorldSession* session, WorldPackets::BlackMarket::BlackMarketRequestItems const& packet)
+{
+    FOR_SCRIPTS(BlackMarketScript, itr, end)
+        if (itr->second->OnBlackMarketRequestItems(session, packet))
+            return true;
+    return false;
+}
+
+bool ScriptMgr::OnBlackMarketBid(WorldSession* session, WorldPackets::BlackMarket::BlackMarketBidOnItem const& packet)
+{
+    FOR_SCRIPTS(BlackMarketScript, itr, end)
+        if (itr->second->OnBlackMarketBid(session, packet))
+            return true;
+    return false;
+}
+
 void ScriptMgr::OnAuctionAdd(AuctionHouseObject* ah, AuctionPosting* auction)
 {
     ASSERT(ah);
@@ -1986,6 +2010,14 @@ void ScriptMgr::OnAuctionExpire(AuctionHouseObject* ah, AuctionPosting* auction)
     ASSERT(auction);
 
     FOREACH_SCRIPT(AuctionHouseScript)->OnAuctionExpire(ah, auction);
+}
+
+uint64 ScriptMgr::GetAuctionMarketPrice(ItemTemplate const* item)
+{
+    FOR_SCRIPTS(AuctionHouseScript, itr, end)
+        if (uint64 price = itr->second->GetAuctionMarketPrice(item))
+            return price;
+    return 0;
 }
 
 bool ScriptMgr::OnConditionCheck(Condition const* condition, ConditionSourceInfo& sourceInfo)
@@ -3364,6 +3396,34 @@ void AuctionHouseScript::OnAuctionExpire(AuctionHouseObject* /*ah*/, AuctionPost
 {
 }
 
+uint64 AuctionHouseScript::GetAuctionMarketPrice(ItemTemplate const* /*item*/)
+{
+    return 0;
+}
+
+BlackMarketScript::BlackMarketScript(char const* name) noexcept
+    : ScriptObject(name)
+{
+    ScriptRegistry<BlackMarketScript>::Instance()->AddScript(this);
+}
+
+BlackMarketScript::~BlackMarketScript() = default;
+
+bool BlackMarketScript::OnBlackMarketOpen(WorldSession* /*session*/, WorldPackets::BlackMarket::BlackMarketOpen const& /*packet*/)
+{
+    return false;
+}
+
+bool BlackMarketScript::OnBlackMarketRequestItems(WorldSession* /*session*/, WorldPackets::BlackMarket::BlackMarketRequestItems const& /*packet*/)
+{
+    return false;
+}
+
+bool BlackMarketScript::OnBlackMarketBid(WorldSession* /*session*/, WorldPackets::BlackMarket::BlackMarketBidOnItem const& /*packet*/)
+{
+    return false;
+}
+
 ConditionScript::ConditionScript(char const* name) noexcept
     : ScriptObject(name)
 {
@@ -4047,6 +4107,7 @@ template class TC_GAME_API ScriptRegistry<OutdoorPvPScript>;
 template class TC_GAME_API ScriptRegistry<CommandScript>;
 template class TC_GAME_API ScriptRegistry<WeatherScript>;
 template class TC_GAME_API ScriptRegistry<AuctionHouseScript>;
+template class TC_GAME_API ScriptRegistry<BlackMarketScript>;
 template class TC_GAME_API ScriptRegistry<ConditionScript>;
 template class TC_GAME_API ScriptRegistry<VehicleScript>;
 template class TC_GAME_API ScriptRegistry<DynamicObjectScript>;
