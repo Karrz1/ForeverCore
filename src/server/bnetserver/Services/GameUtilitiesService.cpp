@@ -139,7 +139,8 @@ uint32 GameUtilities::HandleGetAllValuesForAttribute(Session const* session, std
     switch (Trinity::HashFnv1a<>::GetHash(command))
     {
         case Trinity::HashFnv1a<>::GetHash("Command_RealmListRequest_v1"sv):
-            for (std::string& subRegion : sRealmList->GetSubRegions())
+            // the game account is chosen with the realm list ticket, which a client asks for first; without it, a player's realms
+            for (std::string& subRegion : sRealmList->GetSubRegions(session->GetGameAccountInfo() ? session->GetGameAccountInfo()->SecurityLevel : SEC_PLAYER))
                 responseValues.emplace_back(std::move(subRegion));
             return ERROR_OK;
         default:
@@ -172,7 +173,7 @@ uint32 GameUtilities::GetLastCharPlayed(Session const* session,
         }, *filter);
 
         if (filterContentSet >= 0)
-            if (Optional<Battlenet::RealmHandle> rulesetRealm = sRealmList->GetRealmIdForContentSet(uint32(filterContentSet)))
+            if (Optional<Battlenet::RealmHandle> rulesetRealm = sRealmList->GetRealmIdForContentSet(uint32(filterContentSet), session->GetGameAccountInfo()->SecurityLevel))
                 lastPlayerChar = session->GetLastPlayedCharacter(rulesetRealm->GetSubRegionAddress());
     }
 
@@ -214,7 +215,7 @@ uint32 GameUtilities::GetLastCharPlayed(Session const* session,
                 return -1;
         }, *contentSetFilter);
 
-        Optional<Battlenet::RealmHandle> realmId = contentSetId >= 0 ? sRealmList->GetRealmIdForContentSet(uint32(contentSetId)) : Optional<Battlenet::RealmHandle>();
+        Optional<Battlenet::RealmHandle> realmId = contentSetId >= 0 ? sRealmList->GetRealmIdForContentSet(uint32(contentSetId), session->GetGameAccountInfo()->SecurityLevel) : Optional<Battlenet::RealmHandle>();
         if (!realmId)
             realmId = sRealmList->GetFirstRealmId();   // no realm for that ruleset: fall back to the first one
         if (contentSetId >= 0 && realmId)
