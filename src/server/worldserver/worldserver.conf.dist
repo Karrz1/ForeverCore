@@ -5559,6 +5559,15 @@ Classic.EnemyDamage.HighDungeonPct = 10
 
 Forever.VanillaAoE = 0
 
+#    Forever.VanillaPermafrost
+#        Description: Restores Vanilla Permafrost chill duration bonuses.
+#                     Additional movement speed reduction remains unchanged.
+#        Default:     0 - Forever duration modifiers (11% / 22% / 33%)
+#                     1 - Vanilla duration bonuses (+1 / +2 / +3 seconds)
+
+
+Forever.VanillaPermafrost = 0
+
 #
 #    Forever.VanillaConeOfCold
 #        Description: Restores the vanilla Cone of Cold movement slow of 50%

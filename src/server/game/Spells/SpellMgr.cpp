@@ -3968,6 +3968,50 @@ ClassicSpellValue::Cost const* SpellMgr::GetClassicSpellCost(uint32 spellId) con
     return Trinity::Containers::MapGetValuePtr(mClassicSpellCosts, spellId);
 }
 
+// Forever.VanillaPermafrost = 1: restores flat chill duration bonuses.
+// Runs before LoadSpellInfoStore so server and client data match.
+void SpellMgr::LoadForeverVanillaPermafrost()
+{
+    if (!sWorld->getBoolConfig(CONFIG_FOREVER_VANILLA_PERMAFROST))
+        return;
+
+    SpellEffectEntry const* effect = sSpellEffectStore.LookupEntry(688063);
+    TraitDefinitionEntry const* trait = sTraitDefinitionStore.LookupEntry(135306);
+
+    CurvePointEntry const* points[] =
+    {
+        sCurvePointStore.LookupEntry(241090),
+        sCurvePointStore.LookupEntry(241091),
+        sCurvePointStore.LookupEntry(241092)
+    };
+
+    if (!effect || !trait || !points[0] || !points[1] || !points[2])
+    {
+        TC_LOG_ERROR("server.loading", "Forever.VanillaPermafrost: required DB2 records missing");
+        return;
+    }
+
+    // Restore the flat duration modifier and maximum rank bonus.
+    const_cast<SpellEffectEntry*>(effect)->EffectAura = 107;
+    const_cast<SpellEffectEntry*>(effect)->EffectBasePoints = 3000.0f;
+    DB2HotfixGeneratorBase::AddClientHotfix(sSpellEffectStore.GetTableHash(), effect->ID);
+
+    // Restore duration bonuses of 1, 2 and 3 seconds.
+    for (std::size_t i = 0; i < std::size(points); ++i)
+    {
+        const_cast<CurvePointEntry*>(points[i])->Pos.Y = float((i + 1) * 1000);
+        DB2HotfixGeneratorBase::AddClientHotfix(sCurvePointStore.GetTableHash(), points[i]->ID);
+    }
+
+    // Update the talent tooltip.
+    const_cast<TraitDefinitionEntry*>(trait)->OverrideDescription.Str[LOCALE_enUS] =
+        "Extends Chill effects by $/1000;s1 sec and increases their movement speed reduction by $s2%.";
+
+    DB2HotfixGeneratorBase::AddClientHotfix(sTraitDefinitionStore.GetTableHash(), trait->ID);
+
+    TC_LOG_INFO("server.loading", ">> Forever.VanillaPermafrost = 1: vanilla duration bonuses enabled");
+}
+
 // Forever.VanillaAoE = 1: the vanilla Consecration and Improved Blizzard (ClassicVanillaAoe.h). The spell scripts do the
 // damage and the chill; here the client gets the same numbers for its tooltips. Only the client's copy of these rows changes: the
 // server's spells were built from the DB2 before this runs, and the talent curve is read from DB2Manager's own copy.
