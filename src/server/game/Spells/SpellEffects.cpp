@@ -4650,6 +4650,16 @@ void Spell::EffectTransmitted()
         return;
     }
 
+    // helping with a ritual that is already there (GameObject::Use): channel at it, do not summon another one
+    if (goinfo->type == GAMEOBJECT_TYPE_RITUAL)
+    {
+        if (ObjectGuid const* helpedRitual = std::any_cast<ObjectGuid>(&m_customArg))
+        {
+            unitCaster->AddChannelObject(*helpedRitual);
+            return;
+        }
+    }
+
     float fx, fy, fz, fo;
 
     if (m_targets.HasDst())
@@ -4711,6 +4721,7 @@ void Spell::EffectTransmitted()
             if (unitCaster->GetTypeId() == TYPEID_PLAYER)
             {
                 go->AddUniqueUse(unitCaster->ToPlayer());
+                go->SetRitualTargetGUID(unitCaster->GetTarget());
                 unitCaster->AddGameObject(go);      // will be removed at spell cancel
             }
             break;
