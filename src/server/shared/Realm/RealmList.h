@@ -66,14 +66,19 @@ public:
     void SetCurrentRealmId(Battlenet::RealmHandle const& id);
     std::shared_ptr<Realm const> GetCurrentRealm() const;
 
-    std::vector<std::string> GetSubRegions() const;
+    // the sub-regions (realm groups, Realm::SubRegion) holding a realm that an account of accountSecurityLevel may enter
+    std::vector<std::string> GetSubRegions(AccountTypes accountSecurityLevel) const;
     Optional<Battlenet::RealmHandle> GetFirstRealmId() const;
-    // Classic (1.60+) rulesets: realm serving a season (Cfg_SuperDistrict.ContentSetID), and the season/ruleset of this worldserver's realm
-    Optional<Battlenet::RealmHandle> GetRealmIdForContentSet(uint32 contentSetId) const;
+    // Classic (1.60+) rulesets: realm serving a season (Cfg_SuperDistrict.ContentSetID), and the season/ruleset of this worldserver's realm.
+    // The realm is the first online one of that ruleset that an account of accountSecurityLevel may enter, in subRegion when one is given
+    // (each realm group has its own realm per ruleset).
+    Optional<Battlenet::RealmHandle> GetRealmIdForContentSet(uint32 contentSetId, AccountTypes accountSecurityLevel = SEC_PLAYER,
+        std::string_view subRegion = {}) const;
     uint32 GetCurrentRealmContentSet() const;
     uint32 GetCurrentRealmSuperDistrict() const;
-    // JSONSuperDistrictList entries for the rulesets that have a realm (all of them if none is configured)
-    std::string GetClassicSuperDistrictListEntries() const;
+    // JSONSuperDistrictList entries for the rulesets that have a realm an account of accountSecurityLevel may enter, in subRegion when
+    // one is given (all of them if none is configured)
+    std::string GetClassicSuperDistrictListEntries(AccountTypes accountSecurityLevel = SEC_PLAYER, std::string_view subRegion = {}) const;
     std::string GetRealmEntryJSON(Battlenet::RealmHandle const& id, uint32 build, AccountTypes accountSecurityLevel) const;
     std::vector<uint8> GetRealmList(uint32 build, AccountTypes accountSecurityLevel, std::string const& subRegion) const;
     RealmJoinResult JoinRealm(uint32 realmAddress, uint32 build, ClientBuild::VariantId const& buildVariant, boost::asio::ip::address const& clientAddress,
@@ -88,11 +93,12 @@ private:
         std::vector<boost::asio::ip::address>&& addresses,
         uint16 port, uint8 icon, RealmFlags flag, uint8 timezone, AccountTypes allowedSecurityLevel, RealmPopulationState population);
     void FillRealmEntry(Realm const& realm, uint32 clientBuild, AccountTypes accountSecurityLevel, JSON::RealmList::RealmEntry* realmEntry) const;
+    // the sub-region a realm is (or was, for a removed one) part of; _realmsMutex held
+    std::string GetSubRegionOf(Battlenet::RealmHandle const& id) const;
 
     mutable std::shared_mutex _realmsMutex;
     RealmMap _realms;
     std::map<Battlenet::RealmHandle, std::string> _removedRealms;
-    std::unordered_set<std::string> _subRegions;
     uint32 _updateInterval;
     std::unique_ptr<Trinity::Asio::DeadlineTimer> _updateTimer;
     std::unique_ptr<Trinity::Net::Resolver> _resolver;

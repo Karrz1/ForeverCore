@@ -25,6 +25,7 @@
 #include "DatabaseEnv.h"
 #include "IpNetwork.h"
 #include "ProtobufJSON.h"
+#include "Realm.h"
 #include "Resolver.h"
 #include "SslContext.h"
 #include "StringConvert.h"
@@ -595,9 +596,29 @@ LoginRESTService::RequestHandlerResult LoginRESTService::HandlePostLauncherLogin
         } while (accounts->NextRow());
     }
 
+    // realms: the realm groups the account may enter (a group is the realms of one region and battlegroup, one per ruleset: the
+    // game's sub-region), by the same level bnetserver goes by in the game (account_access.RealmID -1), for the launcher's picker.
+    // Each is named after its lowest realm, whose id the launcher sends behind the login ticket ("<ticket>-<realm id>") for the
+    // group picked; online while one of its realms the account may enter is.
+    uint8 security = 0;
+    if (QueryResult level = LoginDatabase.PQuery("SELECT COALESCE(MAX(aa.SecurityLevel), 0) FROM account_access aa JOIN account a ON a.id = aa.AccountID "
+        "WHERE a.battlenet_account = {} AND aa.RealmID = -1", accountId))
+        security = (*level)[0].GetUInt8();
+    std::string realms;
+    if (QueryResult realmList = LoginDatabase.PQuery("SELECT g.id, g.name, MAX((r.flag & {}) = 0) FROM realmlist r "
+        "JOIN realmlist g ON g.id = (SELECT MIN(f.id) FROM realmlist f WHERE f.Region = r.Region AND f.Battlegroup = r.Battlegroup) "
+        "WHERE r.allowedSecurityLevel <= {} GROUP BY g.id, g.name ORDER BY g.id", uint32(Trinity::Legacy::REALM_FLAG_OFFLINE), security))
+    {
+        do
+        {
+            realms += Trinity::StringFormat(R"({}{{"id":{},"name":"{}","online":{}}})", realms.empty() ? "" : ",",
+                (*realmList)[0].GetUInt32(), JsonEscape((*realmList)[1].GetString()), (*realmList)[2].GetInt64() != 0);
+        } while (realmList->NextRow());
+    }
+
     TC_LOG_INFO("server.http.login", "[{}, Id {}] launcher auto-login", session->GetClientInfo(), accountId);
-    SendJson(*session, context, Trinity::StringFormat(R"({{"login_ticket":"{}","account_id":{},"email":"{}","game_accounts":[{}]}})",
-        loginTicket, accountId, JsonEscape(email), gameAccounts));
+    SendJson(*session, context, Trinity::StringFormat(R"({{"login_ticket":"{}","account_id":{},"email":"{}","game_accounts":[{}],"realms":[{}]}})",
+        loginTicket, accountId, JsonEscape(email), gameAccounts, realms));
     return RequestHandlerResult::Handled;
 }
 
