@@ -765,6 +765,7 @@ void World::LoadConfigSettings(bool reload)
         { .Name = "Classic.CreatureHealth.Raids"sv, .DefaultValue = false, .Index = CONFIG_CLASSIC_CREATURE_HEALTH_RAIDS },
         { .Name = "Forever.VanillaAoE"sv, .DefaultValue = false, .Index = CONFIG_FOREVER_VANILLA_AOE },
         { .Name = "Forever.VanillaPermafrost"sv, .DefaultValue = false, .Index = CONFIG_FOREVER_VANILLA_PERMAFROST, .Reloadable = false },
+        { .Name = "Forever.VanillaConeOfCold"sv, .DefaultValue = false, .Index = CONFIG_FOREVER_VANILLA_CONE_OF_COLD },
         // read here once, not on every path or every death: a key missing from an older worldserver.conf warned on every read
         // and flooded the console ("Missing name Pathfinding.PetLiquidCost", 0.1.37.1)
         { .Name = "Pathfinding.PreferRoads"sv, .DefaultValue = false, .Index = CONFIG_PATHFINDING_PREFER_ROADS },
@@ -1570,6 +1571,7 @@ bool World::SetInitialWorldSettings()
     sSpellMgr->LoadClassicSpellCosts();
     sSpellMgr->LoadForeverSpellApShares();
     sSpellMgr->LoadForeverVanillaAoe();
+    sSpellMgr->LoadForeverVanillaConeOfCold();
 
     TC_LOG_INFO("server.loading", "Loading SkillLineAbilityMultiMap Data...");
     sSpellMgr->LoadSkillLineAbilityMap();

@@ -828,6 +828,7 @@ class TC_GAME_API SpellMgr
         void LoadForeverSpellApShares();                    // must be after LoadSpellInfoStore (table forever_spell_ap_share)
         void LoadForeverVanillaAoe();                       // after LoadClassicSpellCosts; Forever.VanillaAoE tooltips
         void LoadForeverVanillaPermafrost();                // before LoadSpellInfoStore; Forever.VanillaPermafrost overrides
+        void LoadForeverVanillaConeOfCold();                // optional vanilla Cone of Cold control effects
         void LoadClassicCrateBundles();                     // must be after LoadSpellInfoStore and LoadItemTemplates
         void LoadClassicVersusBonus();                      // must be after LoadSpellInfoStore and LoadSpellProcs (tables spell_versus_bonus, creature_versus_group)
         void LoadSpellInfoSpellSpecificAndAuraState();
