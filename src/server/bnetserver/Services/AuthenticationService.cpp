@@ -25,6 +25,7 @@
 #include "LoginRESTService.h"
 #include "Session.h"
 #include "SslContext.h"
+#include "StringConvert.h"
 #include "Timezone.h"
 #include <rapidjson/document.h>
 
@@ -96,6 +97,16 @@ uint32 Authentication::HandleVerifyAuthToken(Session* session, std::string_view 
         sendResponse(result);
     };
 
+    // the launcher adds the realm picked in it to the login ticket: "TC-" + 40 hex + "-<realm id>". Only a wish: the realm is
+    // checked against the account like any other when the client asks where to go (GameUtilities::GetLastCharPlayed)
+    constexpr std::size_t LoginTicketLength = 43;
+    session->SetPickedRealmId(0);
+    if (authToken.starts_with("TC-") && authToken.length() > LoginTicketLength && authToken[LoginTicketLength] == '-')
+    {
+        session->SetPickedRealmId(Trinity::StringTo<uint32>(authToken.substr(LoginTicketLength + 1)).value_or(0));
+        authToken = authToken.substr(0, LoginTicketLength);
+    }
+
     LoginDatabasePreparedStatement* stmt = LoginDatabase.GetPreparedStatement(LOGIN_SEL_BNET_ACCOUNT_INFO);
     stmt->setString(0, authToken);
 
@@ -151,7 +162,7 @@ uint32 Authentication::HandleVerifyAuthToken(Session* session, std::string_view 
                 Field* fields = lastPlayerCharactersResult->Fetch();
                 Battlenet::RealmHandle realmId{ fields[1].GetUInt8(), fields[2].GetUInt8(), fields[3].GetUInt32() };
                 Battlenet::LastPlayedCharacterInfo& lastPlayedCharacter = accountInfo->GameAccounts[fields[0].GetUInt32()]
-                    .LastPlayedCharacters[realmId.GetSubRegionAddress()];
+                    .LastPlayedCharacters[realmId.GetAddressString()];
 
                 lastPlayedCharacter.RealmId = realmId;
                 lastPlayedCharacter.CharacterName = fields[4].GetString();
