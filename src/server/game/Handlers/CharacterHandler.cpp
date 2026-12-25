@@ -425,6 +425,10 @@ void WorldSession::HandleCharEnum(CharacterDatabaseQueryHolder const& holder)
     charEnum.IsDeletedCharacters = static_cast<EnumCharactersQueryHolder const&>(holder).IsDeletedCharacters();
     charEnum.ClassDisableMask = sWorld->getIntConfig(CONFIG_CHARACTER_CREATING_DISABLED_CLASSMASK);
 
+    // Classic 1.60 uses super districts: without this flag the client asks for the last played realm before it creates a character
+    // (TrinityCore 12.1.7, 6c52bcd5c6) and then stays on the creation screen; the player is already on the realm to create it on
+    charEnum.IsPreferredLocality = true;
+
     if (!charEnum.IsDeletedCharacters)
         _legitCharacters.clear();
 
