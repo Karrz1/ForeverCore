@@ -707,7 +707,7 @@ Panel::RequestHandlerResult Panel::Handle(Trinity::Net::Http::AbstractSocket& so
     context.response.set("X-Content-Type-Options", "nosniff");
     context.response.set("X-Frame-Options", "DENY");
     context.response.set("Referrer-Policy", "no-referrer");
-    context.response.set("Content-Security-Policy", CONTENT_SECURITY_POLICY);
+    context.response.set("Content-Security-Policy", boost::beast::string_view(CONTENT_SECURITY_POLICY.data(), CONTENT_SECURITY_POLICY.size()));
     context.response.set("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
     if (tls)
         context.response.set(http::field::strict_transport_security, "max-age=15552000");
@@ -833,7 +833,8 @@ void Panel::ServeFile(RequestContext& context, std::string_view name, Settings c
     }
 
     context.response.result(http::status::ok);
-    context.response.set(http::field::content_type, ContentType(name));
+    std::string_view const type = ContentType(name);
+    context.response.set(http::field::content_type, boost::beast::string_view(type.data(), type.size()));
     context.response.body() = std::move(body);
 }
 
