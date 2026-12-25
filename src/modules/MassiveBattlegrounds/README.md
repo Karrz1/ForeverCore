@@ -23,6 +23,6 @@ The bots read the same team size and fill a match up to it. A 40 against 40 matc
 
 ## Limits
 
-- Tested with bots, not in the game client yet.
+- Tested with bots and in the game client; the quality of a match with bots depends on their battleground AI.
 - Warsong Gulch with 40 bots a side hardly ends: nobody led after 23 minutes.
 - When about 80 bots log in at once, the server can pause for 0.5 to 2 seconds.
