@@ -3392,7 +3392,7 @@ void Spell::DoSpellEffectHit(Unit* unit, SpellEffectInfo const& spellEffectInfo,
                         hitInfo.HitAura->AddStaticApplication(unit, aura_effmask);
                         // Classic 1.60: a refreshed crowd-control aura restarts the loss-of-control alert with its new time (a new
                         // aura sends it from Unit::_ApplyAura; here the duration above already has diminishing returns in it)
-                        if (AuraApplication const* aurApp = hitInfo.HitAura->GetApplicationOfTarget(unit->GetGUID()))
+                        if (AuraApplication* aurApp = hitInfo.HitAura->GetApplicationOfTarget(unit->GetGUID()))
                             LossOfControl::SendAuraUpdate(aurApp, aurApp->GetEffectMask());
                     }
                 }

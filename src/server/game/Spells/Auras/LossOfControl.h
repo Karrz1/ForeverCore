@@ -89,8 +89,9 @@ namespace LossOfControl
 
     // Sends SMSG_LOSS_OF_CONTROL_AURA_UPDATE for the crowd-control effects in effMask of a harmful aura on a player (nothing when
     // none of them takes control away). Like live, it goes to everyone who sees the player: the battleground sniff of 2026-12-11
-    // carries it for 70 different players; each client shows only its own. Defined in Unit.cpp.
-    void SendAuraUpdate(AuraApplication const* aurApp, uint32 effMask);
+    // carries it for 70 different players; each client shows only its own. A pending client aura update is sent first so the
+    // client has the aura slot, icon and duration the alert references. Defined in Unit.cpp.
+    void SendAuraUpdate(AuraApplication* aurApp, uint32 effMask);
 }
 
 #endif
