@@ -4055,6 +4055,9 @@ void LossOfControl::SendAuraUpdate(AuraApplication const* aurApp, uint32 effMask
         return;
 
     Aura const* aura = aurApp->GetBase();
+    // Grovel (7267) is the self-cast duel-forfeit pose; it must not raise the loss-of-control alert
+    if (aura->GetId() == 7267)
+        return;
     WorldPackets::Spells::LossOfControlAuraUpdate update;
     update.AffectedGUID = target->GetGUID();
     for (AuraEffect const* aurEff : aura->GetAuraEffects())
