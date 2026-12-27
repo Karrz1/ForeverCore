@@ -369,13 +369,21 @@ namespace {
             ::Playerbot::V2::Travel::ReachMemory::Instance().NoteOk(p->GetMapId(), p->GetPositionX(), p->GetPositionY(), x, y);
     }
 
+    // Bots have no client stand-state packet, so sit/stand must run the same camp-rest update as the packet handler.
+    void SetStandStateWithCampRest(Player* p, UnitStandStateType state)
+    {
+        p->SetStandState(state);
+        if (WorldSession* session = p->GetSession())
+            session->UpdateCampfireRest(static_cast<uint8>(state));
+    }
+
     // A bot that sat down to eat or drink and is then sent to move keeps its sitting pose: it slides along with no walk or run
     // animation, "like on a broomstick" (132, mage bots told to attack). A client stands its player up when it moves; the bot does it here.
     void StandForMove(Player* p)
     {
         UnitStandStateType const st = p->GetStandState();
         if (st == UNIT_STAND_STATE_SIT || st == UNIT_STAND_STATE_KNEEL || st == UNIT_STAND_STATE_SLEEP)   // sleep: Playerbot.World.LiveIdle
-            p->SetStandState(UNIT_STAND_STATE_STAND);
+            SetStandStateWithCampRest(p, UNIT_STAND_STATE_STAND);
     }
 
     // Drives a validated route as a waypoint walk. WaypointMovementGenerator does nothing for an owner that is not alive (DoUpdate and
@@ -1497,7 +1505,7 @@ Result API::cast_spell(uint32 spell_id, ObjectGuid target, bool exact_rank)
                 TC_LOG_INFO("playerbot.v2", "[stand_state] {} stands up (was {}) to cast {}", p_->GetName(),
                             p_->GetStandState() == UNIT_STAND_STATE_KNEEL ? "kneeling" : p_->GetStandState() == UNIT_STAND_STATE_SLEEP ? "lying down" : "sitting", spell_id);
             }
-            p_->SetStandState(UNIT_STAND_STATE_STAND);
+            SetStandStateWithCampRest(p_, UNIT_STAND_STATE_STAND);
         }
 
     // Movement spells (Charge/Leap/Jump) pathfind SYNCHRONOUSLY in core
@@ -6613,7 +6621,7 @@ Result API::set_stand_state(uint8 state)
     // Mid-cast sitting cancels the cast. Refuse to spare callers from a
     // surprise cast-cancel; cast then sit if that's what's wanted.
     if (p_->IsNonMeleeSpellCast(false, true, true)) return Result::ServerRefused;
-    p_->SetStandState(static_cast<UnitStandStateType>(state));
+    SetStandStateWithCampRest(p_, static_cast<UnitStandStateType>(state));
     return Result::Ok;
 }
 
