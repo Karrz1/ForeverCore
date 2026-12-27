@@ -1408,6 +1408,7 @@ struct GameObjectTemplate
 
     void InitializeQueryData();
     WorldPacket BuildQueryData(LocaleConstant loc) const;
+    bool MeetingStoneSummoning = false;
 };
 
 // From `gameobject_template_addon`, `gameobject_overrides`
