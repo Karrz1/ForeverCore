@@ -30,6 +30,11 @@ Stranger At(std::uint64_t guid, float x, float y)
     p.y = y;
     return p;
 }
+
+std::uint64_t PickGuid(Stranger const* p)
+{
+    return p ? p->guid : 0;
+}
 }
 
 TEST_CASE("A buff goes to the nearest player who lacks it", "[ClassicStrangerBoard]")
@@ -112,4 +117,101 @@ TEST_CASE("A heal goes to the most hurt player, never into a fight with players"
     REQUIRE(cd.Take(2, Kind::Heal, 1000, 45000));
     REQUIRE_FALSE(cd.Take(2, Kind::Heal, 20000, 45000));
     REQUIRE(cd.Take(2, Kind::Rez, 20000, 45000));   // its own key, not the rez's
+}
+
+TEST_CASE("A buff on the player does not hide an unbuffed party companion", "[ClassicStrangerBoard]")
+{
+    Stranger player = At(1, 5.f, 0.f);
+    player.group = 9;
+    player.buffs = kFortitude;
+    Stranger companion = At(2, 7.f, 0.f);
+    companion.group = 9;
+    std::vector<Stranger> list{ player, companion };
+    // The player already has Fortitude: a passing priest still buffs the companion.
+    REQUIRE(PickGuid(PickBuffTarget(list, 0, true, 0, 0.f, 0.f, 28.f, kFortitude)) == 2);
+    // Different buffs are independent: the player's Intellect or Might does not hide a companion who lacks them.
+    list[0].buffs = kIntellect | kMight;
+    list[0].has_mana = true;
+    list[1].has_mana = true;
+    REQUIRE(PickGuid(PickBuffTarget(list, 0, true, 0, 0.f, 0.f, 28.f, kIntellect)) == 2);
+    REQUIRE(PickGuid(PickBuffTarget(list, 0, true, 0, 0.f, 0.f, 28.f, kMight)) == 2);
+    // Both already have it: nobody.
+    list[1].buffs = kIntellect | kMight;
+    REQUIRE(PickBuffTarget(list, 0, true, 0, 0.f, 0.f, 28.f, kIntellect) == nullptr);
+    REQUIRE(PickBuffTarget(list, 0, true, 0, 0.f, 0.f, 28.f, kMight) == nullptr);
+}
+
+TEST_CASE("Buff cooldowns are per buff bit and the picker falls through to the next member", "[ClassicStrangerBoard]")
+{
+    Cooldowns cd;
+    REQUIRE(cd.TakeBuff(1, kFortitude, 1000, 1243));
+    REQUIRE(cd.BuffBlocked(1, kFortitude, 2000));
+    REQUIRE_FALSE(cd.BuffBlocked(1, kIntellect, 2000));       // another buff on the same player is not blocked
+    REQUIRE(cd.TakeBuff(1, kIntellect, 2000, 1459));
+    REQUIRE_FALSE(cd.TakeBuff(1, kFortitude, 2000, 1243));    // a second caster is held off while pending
+    REQUIRE(cd.BuffBlocked(1, kFortitude, 1000 + Cooldowns::kBuffPendingMs - 1));
+    REQUIRE_FALSE(cd.BuffBlocked(1, kFortitude, 1000 + Cooldowns::kBuffPendingMs));   // a missed cast lapses
+
+    Stranger player = At(1, 3.f, 0.f);
+    Stranger companion = At(2, 8.f, 0.f);
+    std::vector<Stranger> list{ player, companion };
+    REQUIRE(cd.TakeBuff(1, kFortitude, 5000, 1243));
+    REQUIRE(PickBuffTarget(list, 0, true, 0, 0.f, 0.f, 28.f, kFortitude, &cd, 5000)->guid == 2);
+    REQUIRE(cd.TakeBuff(2, kFortitude, 5000, 1243));
+    REQUIRE(PickBuffTarget(list, 0, true, 0, 0.f, 0.f, 28.f, kFortitude, &cd, 5000) == nullptr);
+}
+
+TEST_CASE("A confirmed buff cooldown lasts from its reservation and is not refreshed", "[ClassicStrangerBoard]")
+{
+    Cooldowns cd;
+    REQUIRE(cd.TakeBuff(1, kFortitude, 1000, 1243));
+    cd.ConfirmBuff(1, kFortitude, 60000);
+    REQUIRE(cd.BuffBlocked(1, kFortitude, 30000));
+    REQUIRE(cd.BuffBlocked(1, kFortitude, 1000 + 60000 - 1));
+    REQUIRE_FALSE(cd.BuffBlocked(1, kFortitude, 1000 + 60000));
+    cd.ConfirmBuff(1, kFortitude, 60000);     // another sighting does not extend the lockout
+    cd.ReleaseBuff(1, kFortitude);            // a confirmed buff is not released by a refused later emit
+    REQUIRE(cd.BuffBlocked(1, kFortitude, 30000));
+    // A buff seen without a world-bot reservation creates no kindness cooldown.
+    cd.ConfirmBuff(2, kFortitude, 60000);
+    REQUIRE_FALSE(cd.BuffBlocked(2, kFortitude, 30000));
+}
+
+TEST_CASE("A refused pending cast is released and a higher blessing rank supersedes a lower one", "[ClassicStrangerBoard]")
+{
+    Cooldowns cd;
+    REQUIRE(cd.TakeBuff(1, kFortitude, 1000, 1243));
+    cd.ReleaseBuff(1, kFortitude);
+    REQUIRE_FALSE(cd.BuffBlocked(1, kFortitude, 1000));
+    // A lower-rank confirmed blessing (rank 1) does not block a strictly higher-rank cast (rank 3).
+    REQUIRE(cd.TakeBuff(1, kMight, 1000, 19740, 1));
+    cd.ConfirmBuff(1, kMight, 60000, 1);
+    REQUIRE(cd.BuffBlocked(1, kMight, 2000, 1));
+    REQUIRE_FALSE(cd.BuffBlocked(1, kMight, 2000, 3));
+    REQUIRE(cd.TakeBuff(1, kMight, 2000, 19836, 3));   // the higher rank replaces the lower-rank cooldown
+    cd.ConfirmBuff(1, kMight, 60000, 3);
+    REQUIRE(cd.BuffBlocked(1, kMight, 3000, 1));
+    REQUIRE(cd.BuffBlocked(1, kMight, 3000, 3));
+    REQUIRE_FALSE(cd.BuffBlocked(1, kMight, 3000, 4));
+    // A stale rank-1 emit failure cannot release the rank-3 reservation that replaced it.
+    REQUIRE(cd.TakeBuff(2, kMight, 1000, 19740, 1));
+    REQUIRE(cd.TakeBuff(2, kMight, 1100, 19836, 3));
+    cd.ReleaseBuff(2, kMight, 19740);
+    REQUIRE(cd.BuffBlocked(2, kMight, 1200, 3));
+    cd.ConfirmBuff(2, kMight, 60000, 3);
+    REQUIRE(cd.BuffBlocked(2, kMight, 1100 + 60000 - 1, 3));
+    REQUIRE_FALSE(cd.BuffBlocked(2, kMight, 1100 + 60000, 3));
+}
+
+TEST_CASE("Expired buff cooldowns are pruned and the target can be buffed again", "[ClassicStrangerBoard]")
+{
+    Cooldowns cd;
+    REQUIRE(cd.TakeBuff(1, kFortitude, 1000, 1243));
+    REQUIRE(cd.TakeBuff(3, kKings, 3000, 20217));
+    cd.ConfirmBuff(3, kKings, 60000);
+    cd.PruneBuffs(1000 + Cooldowns::kBuffPendingMs);
+    REQUIRE_FALSE(cd.BuffBlocked(1, kFortitude, 1000 + Cooldowns::kBuffPendingMs));
+    REQUIRE(cd.BuffBlocked(3, kKings, 1000 + Cooldowns::kBuffPendingMs));
+    REQUIRE(cd.TakeBuff(1, kFortitude, 1000 + Cooldowns::kBuffPendingMs, 1243));
+    REQUIRE_FALSE(cd.BuffBlocked(3, kKings, 3000 + 60000));
 }

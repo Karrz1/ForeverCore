@@ -3000,12 +3000,12 @@ static int BlessRankIndex(std::vector<uint32> const& ranks, uint32 spell)
     return 0;
 }
 
-// A paladin blessing's target: the first blessing the player lacks, and for a blessing he already has only a HIGHER rank of it
-// than his (the bot's best rank replaces a weaker one; an equal or higher rank of his is never overwritten, another blessing is
-// offered instead). Ranks compare through SpellFamily::Ranks, lowest first; a blessing whose rank cannot be compared (a Greater
-// Blessing, an unknown id) is left alone.
+// A paladin blessing's target: the first blessing the player lacks, and for a blessing he already has only a HIGHER rank of
+// it than his (the bot's best rank replaces a weaker one; an equal or higher rank of his is never overwritten, another blessing
+// is offered instead). Ranks compare through SpellFamily::Ranks, lowest first; a blessing whose rank cannot be compared (a
+// Greater Blessing, an unknown id) is left alone. A target whose blessing is on cooldown for this bit and rank is skipped too.
 static V2::Strangers::Stranger const* PickBlessTarget(std::vector<V2::Strangers::Stranger> const& list, BotSnapshotView const& s,
-    float bx, float by, uint8 bit, uint32 bot_spell)
+    float bx, float by, uint8 bit, uint32 bot_spell, V2::Strangers::Cooldowns const& cooldowns, uint32 now_ms)
 {
     std::vector<uint32> const ranks = SpellFamily::Ranks(bot_spell);
     int const bot_rank = BlessRankIndex(ranks, bot_spell);
@@ -3015,6 +3015,7 @@ static V2::Strangers::Stranger const* PickBlessTarget(std::vector<V2::Strangers:
     {
         if (!p.alive || p.ghost || p.attacker) continue;
         if (!V2::Strangers::Reachable(p, s.map_id(), s.is_alliance(), s.group_guid().GetCounter(), bx, by, kKindBuffRange)) continue;
+        if (cooldowns.BuffBlocked(p.guid, bit, now_ms, bot_rank)) continue;
         if (p.buffs & bit)
         {
             uint32 const cur = bit == V2::Strangers::kMight ? p.might_spell
@@ -3029,58 +3030,75 @@ static V2::Strangers::Stranger const* PickBlessTarget(std::vector<V2::Strangers:
     return best;
 }
 
-V2::Strangers::Stranger const* KindBuffTarget(BotSnapshotView const& s, std::vector<V2::Strangers::Stranger> const& list, uint32& spell)
+V2::Strangers::Stranger const* KindBuffTarget(BotSnapshotView const& s, std::vector<V2::Strangers::Stranger> const& list,
+                                             uint32 now_ms, uint32& spell, uint8& bit)
 {
     float bx, by, bz; s.position(bx, by, bz);
     // The buffs this bot can give, in its order of preference; the first one a nearby player lacks is given (a paladin passing a
     // player who already has Might adds Wisdom, else Kings).
     Classic::StrangerBuffCand cands[4];
     uint32 const n = Classic::StrangerBuffCandidates(s, cands, 4);
+    auto const& cooldowns = V2::Strangers::Board::Get().cooldowns;
     for (uint32 i = 0; i < n; ++i)
     {
         V2::Strangers::Stranger const* t = nullptr;
         if (cands[i].bit == V2::Strangers::kMight || cands[i].bit == V2::Strangers::kWisdom || cands[i].bit == V2::Strangers::kKings)
-            t = PickBlessTarget(list, s, bx, by, cands[i].bit, cands[i].spell);
+            t = PickBlessTarget(list, s, bx, by, cands[i].bit, cands[i].spell, cooldowns, now_ms);
         else
-            t = V2::Strangers::PickBuffTarget(list, s.map_id(), s.is_alliance(), s.group_guid().GetCounter(), bx, by, kKindBuffRange, cands[i].bit);
+            t = V2::Strangers::PickBuffTarget(list, s.map_id(), s.is_alliance(), s.group_guid().GetCounter(), bx, by, kKindBuffRange,
+                                              cands[i].bit, &cooldowns, now_ms);
         if (!t || (cands[i].mana_only && !t->has_mana)) continue;
         spell = cands[i].spell;
+        bit = cands[i].bit;
         return t;
     }
     return nullptr;
 }
 
-bool KindBuffGate(BotSnapshotView const& s, BotAI&, GroupSnapshotView const&, uint32)
+bool KindBuffGate(BotSnapshotView const& s, BotAI&, GroupSnapshotView const&, uint32 now_ms)
 {
     if (!KindFree(s) || s.in_combat() || s.power_pct(POWER_MANA) < 40) return false;
+    if (!now_ms) now_ms = s.published_at_ms();
     auto const list = V2::Strangers::Board::Get().Current();
     uint32 spell = 0;
-    return list && !list->empty() && KindBuffTarget(s, *list, spell);
+    uint8 bit = 0;
+    return list && !list->empty() && KindBuffTarget(s, *list, now_ms, spell, bit);
 }
 
-bool KindBuffFire(BotSnapshotView const& s, BotAI& ai, GroupSnapshotView const&, BotIntentEmitter& emit, uint32)
+bool KindBuffFire(BotSnapshotView const& s, BotAI& ai, GroupSnapshotView const&, BotIntentEmitter& emit, uint32 now_ms)
 {
+    if (!now_ms) now_ms = s.published_at_ms();
     auto const list = V2::Strangers::Board::Get().Current();
-    uint32 spell = 0;
-    V2::Strangers::Stranger const* t = list ? KindBuffTarget(s, *list, spell) : nullptr;
-    if (!t) return false;
     auto& board = V2::Strangers::Board::Get();
-    if (!board.cooldowns.Take(t->guid, V2::Strangers::Kind::Buff, s.published_at_ms(), Services::Config().kindness_buff_cd_ms()))
+    for (int attempt = 0; attempt < 8; ++attempt)
     {
-        board.cooldown_skips.fetch_add(1, std::memory_order_relaxed);
-        return false;
+        uint32 spell = 0;
+        uint8 bit = 0;
+        V2::Strangers::Stranger const* t = list ? KindBuffTarget(s, *list, now_ms, spell, bit) : nullptr;
+        if (!t) return false;
+        int32 const rank_pos = (bit == V2::Strangers::kMight || bit == V2::Strangers::kWisdom || bit == V2::Strangers::kKings)
+            ? BlessRankIndex(SpellFamily::Ranks(spell), spell) : 0;
+        if (!board.cooldowns.TakeBuff(t->guid, bit, now_ms, spell, rank_pos))
+        {
+            // Another bot reserved this buff for the target between our pick and our take: the pending slot now blocks it in
+            // the picker, so look again for the next member of the party who lacks it.
+            board.cooldown_skips.fetch_add(1, std::memory_order_relaxed);
+            continue;
+        }
+        ObjectGuid const target = ObjectGuid::Create<HighGuid::Player>(t->guid);
+        emit.face_target(target);
+        if (!emit.cast(spell, target))
+        {
+            board.cooldowns.ReleaseBuff(t->guid, bit, spell);
+            board.cast_fails.fetch_add(1, std::memory_order_relaxed);
+            return false;
+        }
+        board.buffs.fetch_add(1, std::memory_order_relaxed);
+        TC_LOG_INFO("playerbot.v2", "[kindness] {} buffs a passing player (guid {}) with {}", s.name(), t->guid, spell);
+        ai.set_last_rule_fired("idle:kind_buff");
+        return true;
     }
-    ObjectGuid const target = ObjectGuid::Create<HighGuid::Player>(t->guid);
-    emit.face_target(target);
-    if (!emit.cast(spell, target))
-    {
-        board.cast_fails.fetch_add(1, std::memory_order_relaxed);
-        return false;
-    }
-    board.buffs.fetch_add(1, std::memory_order_relaxed);
-    TC_LOG_INFO("playerbot.v2", "[kindness] {} buffs a passing player (guid {}) with {}", s.name(), t->guid, spell);
-    ai.set_last_rule_fired("idle:kind_buff");
-    return true;
+    return false;
 }
 
 // The heal a passing healer-class bot gives (the out-of-combat top-up heal of its class, Combat/Apl/ApClassicHeal.h), 0 = none:
@@ -3363,12 +3381,13 @@ void RegisterAmbientRules(IdleRuleRegistry& r)
         IdleRule rule;
         rule.name     = "idle:kind_buff";
         // Above the town errands (133) and the town shows (inn rest 139, mailbox 138, gate duels 140): a capital resident is nearly
-        // always on one of them and would never stop for a passing player. Looked at every 5 s, so a bot walking past a player
-        // (in range for a few seconds) has a fair chance to see him; the per-player cooldown keeps it rare.
+        // always on one of them and would never stop for a passing player. Checked twice a second so a bot walking past a party
+        // has the next member buffed as soon as the global cooldown of the previous cast is over; the per-target, per-buff
+        // cooldown (and its short pending slot) keeps the actual casts paced and rare.
         rule.priority = 141;
         rule.gate     = &KindBuffGate;
         rule.fire     = &KindBuffFire;
-        rule.min_interval_ms = 5000;
+        rule.min_interval_ms = 500;
         r.register_rule(std::move(rule));
     }
     {

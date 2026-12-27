@@ -54,9 +54,125 @@ inline bool Reachable(Stranger const& p, std::uint32_t map, bool alliance, std::
         && std::hypot(p.x - bx, p.y - by) <= range;
 }
 
-// Who to buff: alive, out of a fight, missing the bot's buff `bit` (Intellect only for a mana user), nearest first.
+// One kindness of a kind per player per cooldown, whoever does it (heal, help, resurrection).
+// Kindness buffs use one cooldown per (player, BuffBit): a priest's Fortitude must not block a mage's Intellect or a paladin's
+// blessing on the same player, and a paladin's Might, Wisdom and Kings each have their own slot. A buff cast reserves a short
+// pending slot first; PublishStrangers promotes it to the full cooldown when it sees the aura on the target (ConfirmBuff), and a
+// refused or missed cast lapses after kBuffPendingMs instead of locking the target out for the full cooldown.
+class Cooldowns
+{
+public:
+    static constexpr std::uint32_t kBuffPendingMs = 3000u;
+
+    bool Take(std::uint64_t player, Kind k, std::uint32_t now_ms, std::uint32_t cooldown_ms)
+    {
+        std::lock_guard<std::mutex> g(mtx_);
+        std::uint64_t const key = (player << 2) | std::uint64_t(k);
+        auto it = last_.find(key);
+        if (it != last_.end() && now_ms - it->second < cooldown_ms)
+            return false;
+        if (last_.size() > 4096)
+            last_.clear();
+        last_[key] = now_ms ? now_ms : 1u;
+        return true;
+    }
+
+    // True while (player, bit) is inside a pending or confirmed buff cooldown. A lower-rank paladin blessing does not block a
+    // strictly higher-rank candidate (rank_pos: 1-based position in SpellFamily::Ranks, 0 = rank not compared).
+    bool BuffBlocked(std::uint64_t player, std::uint8_t bit, std::uint32_t now_ms, std::int32_t rank_pos = 0) const
+    {
+        std::lock_guard<std::mutex> g(mtx_);
+        auto it = buffs_.find(BuffKey(player, bit));
+        if (it == buffs_.end())
+            return false;
+        BuffCool const& b = it->second;
+        if (now_ms - b.reserved_ms >= b.until_ms - b.reserved_ms)
+            return false;
+        if (b.rank_pos > 0 && rank_pos > 0 && rank_pos > b.rank_pos)
+            return false;
+        return true;
+    }
+
+    // Reserve (player, bit) for a cast now: pending for kBuffPendingMs. Fails when another bot already holds an active slot,
+    // except that a strictly higher-rank paladin blessing may replace a lower-rank one.
+    bool TakeBuff(std::uint64_t player, std::uint8_t bit, std::uint32_t now_ms, std::uint32_t spell = 0, std::int32_t rank_pos = 0)
+    {
+        std::lock_guard<std::mutex> g(mtx_);
+        std::uint64_t const key = BuffKey(player, bit);
+        auto it = buffs_.find(key);
+        if (it != buffs_.end())
+        {
+            BuffCool const& b = it->second;
+            bool const active = now_ms - b.reserved_ms < b.until_ms - b.reserved_ms;
+            bool const higher_rank = b.rank_pos > 0 && rank_pos > 0 && rank_pos > b.rank_pos;
+            if (active && !higher_rank)
+                return false;
+        }
+        if (buffs_.size() > 16384)
+            buffs_.clear();
+        std::uint32_t const t = now_ms ? now_ms : 1u;
+        buffs_[key] = BuffCool{ t, t + kBuffPendingMs, spell, rank_pos, false };
+        return true;
+    }
+
+    // PublishStrangers saw this buff bit on the target: promote a pending world-bot reservation to the full cooldown, measured
+    // from the reservation. No reservation means the buff came from the target's own party or a human, so no kindness cooldown
+    // is created and after it fades the world bots may buff the target at once.
+    void ConfirmBuff(std::uint64_t player, std::uint8_t bit, std::uint32_t full_cd_ms, std::int32_t rank_pos = 0)
+    {
+        std::lock_guard<std::mutex> g(mtx_);
+        auto it = buffs_.find(BuffKey(player, bit));
+        if (it == buffs_.end() || it->second.confirmed)
+            return;
+        BuffCool& b = it->second;
+        if (rank_pos > b.rank_pos)
+            b.rank_pos = rank_pos;
+        b.confirmed = true;
+        b.until_ms = b.reserved_ms + full_cd_ms;
+    }
+
+    // The emitter refused the cast before it was queued: drop a pending slot and leave a confirmed one alone. A non-zero spell
+    // only releases the slot when it still holds that spell, so a failed lower-rank cast cannot erase a higher-rank reservation
+    // another bot made in its place.
+    void ReleaseBuff(std::uint64_t player, std::uint8_t bit, std::uint32_t spell = 0)
+    {
+        std::lock_guard<std::mutex> g(mtx_);
+        auto it = buffs_.find(BuffKey(player, bit));
+        if (it != buffs_.end() && !it->second.confirmed && (!spell || it->second.spell == spell))
+            buffs_.erase(it);
+    }
+
+    void PruneBuffs(std::uint32_t now_ms)
+    {
+        std::lock_guard<std::mutex> g(mtx_);
+        for (auto it = buffs_.begin(); it != buffs_.end();)
+            if (now_ms - it->second.reserved_ms >= it->second.until_ms - it->second.reserved_ms)
+                it = buffs_.erase(it);
+            else
+                ++it;
+    }
+
+private:
+    struct BuffCool
+    {
+        std::uint32_t reserved_ms = 0;
+        std::uint32_t until_ms = 0;
+        std::uint32_t spell = 0;
+        std::int32_t rank_pos = 0;
+        bool confirmed = false;
+    };
+    static std::uint64_t BuffKey(std::uint64_t player, std::uint8_t bit) { return (player << 8) | bit; }
+
+    mutable std::mutex mtx_;
+    std::unordered_map<std::uint64_t, std::uint32_t> last_;
+    std::unordered_map<std::uint64_t, BuffCool> buffs_;
+};
+
+// Who to buff: alive, out of a fight, missing the bot's buff `bit` (Intellect only for a mana user), not on that buff's cooldown,
+// nearest first. The cooldown arguments are optional so the pure pick also works without the board.
 inline Stranger const* PickBuffTarget(std::vector<Stranger> const& list, std::uint32_t map, bool alliance, std::uint64_t bot_group,
-                                      float bx, float by, float range, std::uint8_t bit)
+                                      float bx, float by, float range, std::uint8_t bit, Cooldowns const* cooldowns = nullptr,
+                                      std::uint32_t now_ms = 0, std::int32_t rank_pos = 0)
 {
     Stranger const* best = nullptr;
     float best_d = range + 1.f;
@@ -64,6 +180,7 @@ inline Stranger const* PickBuffTarget(std::vector<Stranger> const& list, std::ui
     {
         if (!p.alive || p.ghost || p.attacker || (p.buffs & bit)) continue;
         if (bit == kIntellect && !p.has_mana) continue;
+        if (cooldowns && cooldowns->BuffBlocked(p.guid, bit, now_ms, rank_pos)) continue;
         if (!Reachable(p, map, alliance, bot_group, bx, by, range)) continue;
         float const d = std::hypot(p.x - bx, p.y - by);
         if (d < best_d) { best_d = d; best = &p; }
@@ -110,28 +227,6 @@ inline Stranger const* PickRezTarget(std::vector<Stranger> const& list, std::uin
             return &p;
     return nullptr;
 }
-
-// One kindness of a kind per player per cooldown, whoever does it.
-class Cooldowns
-{
-public:
-    bool Take(std::uint64_t player, Kind k, std::uint32_t now_ms, std::uint32_t cooldown_ms)
-    {
-        std::lock_guard<std::mutex> g(mtx_);
-        std::uint64_t const key = (player << 2) | std::uint64_t(k);
-        auto it = last_.find(key);
-        if (it != last_.end() && now_ms - it->second < cooldown_ms)
-            return false;
-        if (last_.size() > 4096)
-            last_.clear();
-        last_[key] = now_ms ? now_ms : 1u;
-        return true;
-    }
-
-private:
-    std::mutex mtx_;
-    std::unordered_map<std::uint64_t, std::uint32_t> last_;
-};
 
 class Board
 {
