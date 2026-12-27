@@ -1492,22 +1492,38 @@ std::string RunAction(ConfigReader::BridgeConfig const& cfg, Player* bot, Player
             {
                 if (!bot->IsOutdoors())
                     return "can't make a fire indoors";
-                // The camping Basic Campfire (1307227) builds the fire at a spot up to 3 yards away, the old Cooking Basic Campfire
+                // The camping Basic Campfire (1307227) builds the fire at a spot 2 to 3 yards away, the old Cooking Basic Campfire
                 // (818) is a self spell (range 0). A bot knowing both lists the name twice over: the spell list keeps one "Basic
-                // Campfire", and a ground cast of 818 at 2 yards was answered OUT_OF_RANGE, so no fire. Take 1307227 when the bot
-                // knows it; a spell with a range goes at a spot ahead, one without is cast on the bot itself.
+                // Campfire", and a ground cast of 818 at 2 yards was answered OUT_OF_RANGE, so no fire (owner 2026-12-22: "make
+                // fire doesn't work anymore"). Take 1307227 when the bot knows it; a spell with a range goes at a spot ahead,
+                // one without is cast on the bot itself. Aim at the midpoint of the spell's strict min/max range: the 2.0 yd
+                // minimum itself fails on float rounding of the destination (OUT_OF_RANGE), so 2.5 yd lies clear of both ends.
                 uint32 const spell = bot->HasSpell(kSpellCampfireLive) ? kSpellCampfireLive : known->id;
                 SpellInfo const* si = sSpellMgr->GetSpellInfo(spell, DIFFICULTY_NONE);
-                float const maxr = si ? si->GetMaxRange(false, bot) : 0.f;
-                if (maxr > 0.5f)
+                SpellRange const range = si ? si->GetMinMaxRange(true, bot) : SpellRange{};
+                if (range.Max > 0.5f)
                 {
+                    float const margin = std::min(0.25f, (range.Max - range.Min) * 0.25f);
+                    float const d = std::clamp((range.Min + range.Max) * 0.5f, range.Min + margin, range.Max - margin);
                     float const ang = bot->GetOrientation();
-                    float const d = std::min(2.0f, maxr * 0.7f);
-                    PushIntent(id, GroundTargetSpellIntent{ spell, bot->GetPositionX() + d * std::cos(ang),
-                        bot->GetPositionY() + d * std::sin(ang), bot->GetPositionZ() });
+                    float const bx = bot->GetPositionX();
+                    float const by = bot->GetPositionY();
+                    float const tx = bx + d * std::cos(ang);
+                    float const ty = by + d * std::sin(ang);
+                    float tz = bot->GetPositionZ();
+                    float const gz = bot->GetMap()->GetHeight(bot->GetPhaseShift(), tx, ty, tz + 10.0f, true, 50.0f);
+                    if (gz > INVALID_HEIGHT)
+                    {
+                        float const distSq = (tx - bx) * (tx - bx) + (ty - by) * (ty - by) + (gz - tz) * (gz - tz);
+                        if (distSq > (range.Min + margin) * (range.Min + margin) &&
+                            distSq < (range.Max - margin) * (range.Max - margin))
+                            tz = gz;
+                    }
+                    if (!PushIntent(id, GroundTargetSpellIntent{ spell, tx, ty, tz }))
+                        return "I can't make a campfire right now";
                 }
-                else
-                    PushIntent(id, CastSpellIntent{ spell, ObjectGuid::Empty });
+                else if (!PushIntent(id, CastSpellIntent{ spell, ObjectGuid::Empty }))
+                    return "I can't make a campfire right now";
                 detail = "making a campfire";
                 return {};
             }

@@ -1680,6 +1680,7 @@ Result API::cast_spell_on_item(uint32 spell_id, ObjectGuid item_guid)
 Result API::cast_spell_at_position(uint32 spell_id, float x, float y, float z)
 {
     if (!p_) return Result::Other;
+    last_cast_fail_ = CastRejectNotKnown;
     if (!spell_id) return Result::NotKnown;
 
     // The highest rank the bot knows, as cast() does: the rotations name rank 1 (Hurricane 16914, Blizzard 10), and a bot that knows
@@ -1698,9 +1699,10 @@ Result API::cast_spell_at_position(uint32 spell_id, float x, float y, float z)
          info->HasEffect(SPELL_EFFECT_JUMP)        || info->HasEffect(SPELL_EFFECT_JUMP_DEST)   ||
          info->HasEffect(SPELL_EFFECT_JUMP_DEST_2) || info->HasEffect(SPELL_EFFECT_JUMP_CHARGE)  ||
          info->HasEffect(SPELL_EFFECT_LEAP)        || info->HasEffect(SPELL_EFFECT_LEAP_BACK)))
-        return Result::Locked;
+        return last_cast_fail_ = 0, Result::Locked;
 
     SpellCastResult sr = p_->CastSpell(Position{x, y, z}, spell_id, false);
+    last_cast_fail_ = sr == SPELL_CAST_OK ? 0u : uint32(sr);
     switch (sr)
     {
         case SPELL_CAST_OK:                  return Result::Ok;

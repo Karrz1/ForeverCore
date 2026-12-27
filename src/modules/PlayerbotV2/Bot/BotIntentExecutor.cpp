@@ -345,7 +345,28 @@ struct IntentVisitor
         }
         return r;
     }
-    Result operator()(GroundTargetSpellIntent const& i) { return api.cast_spell_at_position(i.spell_id, i.x, i.y, i.z); }
+    Result operator()(GroundTargetSpellIntent const& i)
+    {
+        Result const r = api.cast_spell_at_position(i.spell_id, i.x, i.y, i.z);
+        if (r != Result::Ok && (i.spell_id == 1307227u || i.spell_id == 818u))
+            if (Player const* bp = api.player())
+            {
+                static std::mutex s_campfire_mu;
+                static std::unordered_map<uint64, uint32> s_campfire_log_ms;
+                uint32 const now_ms = GameTime::GetGameTimeMS();
+                bool due = false;
+                {
+                    std::lock_guard<std::mutex> lk(s_campfire_mu);
+                    uint32& last = s_campfire_log_ms[bp->GetGUID().GetCounter()];
+                    due = last == 0 || now_ms - last >= 10000u;
+                    if (due) last = now_ms ? now_ms : 1u;
+                }
+                if (due)
+                    TC_LOG_INFO("playerbot.v2", "[campfire] {} cast {} at ({:.1f},{:.1f},{:.1f}) refused: {} result={}",
+                                bp->GetName(), i.spell_id, i.x, i.y, i.z, API::CastFailName(api.last_cast_fail()), int(r));
+            }
+        return r;
+    }
     Result operator()(MoveToIntent const& i)
     {
         Result const r = api.move_to(i.x, i.y, i.z, i.run, i.direct, i.drop, i.follow_drop, i.max_walk);

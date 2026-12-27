@@ -12,6 +12,7 @@
 //                                Added in pass 12 after IdleRule signature was
 //                                extended to thread GroupSnapshotView.
 
+#include <algorithm>
 #include <atomic>
 #include <cstring>
 #include <mutex>
@@ -2976,15 +2977,27 @@ bool CampfireFire(BotSnapshotView const& s, BotAI& ai, GroupSnapshotView const&,
     auto const& known = s.raw().spellbook.known_spells;
     if (!std::binary_search(known.begin(), known.end(), spell))
         emit.learn_spell(spell);
-    if (SpellInfo const* info = sSpellMgr->GetSpellInfo(spell, DIFFICULTY_NONE))
+    SpellInfo const* info = sSpellMgr->GetSpellInfo(spell, DIFFICULTY_NONE);
+    if (info)
         for (size_t i = 0; i < info->Reagent.size(); ++i)
             if (info->Reagent[i] > 0 && info->ReagentCount[i] > 0)
                 emit.give_item(uint32(info->Reagent[i]), uint16(info->ReagentCount[i]));
     float bx, by, bz;
     s.position(bx, by, bz);
-    // A spot 1.5 yd off the bot, not its own feet: the camping campfire builds at a place within 3 yd and cast on the caster
-    // the server answered OUT_OF_RANGE.
-    emit.cast_at(spell, bx + 1.5f, by, bz);
+    // A spot ahead of the bot, not its own feet: the camping campfire builds at a place 2 to 3 yd away and cast on the caster
+    // the server answered OUT_OF_RANGE (owner 2026-12-21). Aim at the midpoint of that range: the 2.0 yd minimum itself fails
+    // on float rounding of the destination (2.5 yd for 1307227). Keep 1.5 yd for the old Cooking self spell (818).
+    float d = 1.5f;
+    if (info)
+    {
+        SpellRange const range = info->GetMinMaxRange(true);
+        if (range.Max > 0.5f)
+        {
+            float const margin = std::min(0.25f, (range.Max - range.Min) * 0.25f);
+            d = std::clamp((range.Min + range.Max) * 0.5f, range.Min + margin, range.Max - margin);
+        }
+    }
+    emit.cast_at(spell, bx + d, by, bz);
     V2::TownLife::Counters().campfires.fetch_add(1, std::memory_order_relaxed);
     TC_LOG_INFO("playerbot.v2", "[campfire] {} L{} lights a Basic Campfire ({}) in zone {} area {} ({:.0f},{:.0f}){}", s.raw().identity.name,
                 uint32(s.level()), spell, s.zone_id(), s.raw().area.area_id, bx, by, s.raw().identity.in_rest_area ? ", rested area" : "");
