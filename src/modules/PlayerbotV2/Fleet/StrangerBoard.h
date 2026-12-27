@@ -62,7 +62,7 @@ inline bool Reachable(Stranger const& p, std::uint32_t map, bool alliance, std::
 class Cooldowns
 {
 public:
-    static constexpr std::uint32_t kBuffPendingMs = 3000u;
+    static constexpr std::uint32_t kBuffPendingMs = 2000u;
 
     bool Take(std::uint64_t player, Kind k, std::uint32_t now_ms, std::uint32_t cooldown_ms)
     {
