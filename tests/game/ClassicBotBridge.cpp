@@ -198,6 +198,94 @@ TEST_CASE("BotBridge: file names and times are UTC", "[BotBridge]")
     CHECK(EventsFileName(1794133205) == "events-20261108-1000.jsonl");
 }
 
+TEST_CASE("BotBridge: carry text shows trade goods within a bounded budget", "[BotBridge]")
+{
+    // Dimilio's live shape: legacy consumable segments stay the same, and the carried raw fish shows in trade goods.
+    std::vector<CarryEntry> dimilio = {
+        { CarryKind::Food, "Tough Jerky", 4 }, { CarryKind::Food, "Freshly Baked Bread", 5 },
+        { CarryKind::Food, "Roasted Boar Meat", 4 }, { CarryKind::Food, "Shiny Red Apple", 4 },
+        { CarryKind::Drink, "Refreshing Spring Water", 5 }, { CarryKind::Drink, "Ice Cold Milk", 6 },
+        { CarryKind::Potion, "Lesser Healing Potion", 2 }, { CarryKind::Potion, "Minor Mana Potion", 2 },
+        { CarryKind::Potion, "Minor Healing Potion", 4 }, { CarryKind::Bandage, "Heavy Linen Bandage", 10 },
+        { CarryKind::Goods, "Raw Longjaw Mud Snapper", 8 }, { CarryKind::Goods, "Raw Brilliant Smallfish", 2 },
+    };
+    CarryFacts facts;
+    facts.free_slots = 29;
+    CHECK(BuildCarryText(dimilio, facts) ==
+          "food: Tough Jerky x4, Freshly Baked Bread x5, Roasted Boar Meat x4, Shiny Red Apple x4; "
+          "drink: Refreshing Spring Water x5, Ice Cold Milk x6; "
+          "potions: Lesser Healing Potion x2, Minor Mana Potion x2, Minor Healing Potion x4; "
+          "bandages: Heavy Linen Bandage x10; "
+          "trade goods: Raw Longjaw Mud Snapper x8, Raw Brilliant Smallfish x2; free bag slots: 29");
+
+    // Stacks of one name add up; a count of one has no suffix.
+    CHECK(BuildCarryText({
+        { CarryKind::Food, "Tough Jerky", 2 }, { CarryKind::Food, "Tough Jerky", 3 },
+        { CarryKind::Goods, "Linen Cloth", 10 }, { CarryKind::Goods, "Raw Brilliant Smallfish", 1 },
+        { CarryKind::Goods, "Linen Cloth", 7 },
+    }, CarryFacts{ false, false, 1 }) ==
+          "food: Tough Jerky x5; drink: none; potions: none; bandages: none; "
+          "trade goods: Linen Cloth x17, Raw Brilliant Smallfish; free bag slots: 1");
+
+    // Live bag order puts the raw fish ninth among ten trade goods; the cap keeps it visible.
+    std::vector<CarryEntry> liveGoods = {
+        { CarryKind::Goods, "Ruined Leather Scraps", 13 }, { CarryKind::Goods, "Light Leather", 4 },
+        { CarryKind::Goods, "Rough Stone", 1 }, { CarryKind::Goods, "Raw Longjaw Mud Snapper", 8 },
+        { CarryKind::Goods, "Bolt of Linen Cloth", 4 }, { CarryKind::Goods, "Copper Ore", 3 },
+        { CarryKind::Goods, "Linen Cloth", 17 }, { CarryKind::Goods, "Flint and Tinder", 1 },
+        { CarryKind::Goods, "Raw Brilliant Smallfish", 2 }, { CarryKind::Goods, "Simple Wood", 7 },
+    };
+    std::string const live = BuildCarryText(liveGoods, facts);
+    CHECK(live.find("trade goods: Ruined Leather Scraps x13, Light Leather x4, Rough Stone, "
+                    "Raw Longjaw Mud Snapper x8, Bolt of Linen Cloth x4, Copper Ore x3, Linen Cloth x17, "
+                    "Flint and Tinder, Raw Brilliant Smallfish x2, Simple Wood x7; free bag slots: 29") != std::string::npos);
+
+    // Fourteen goods names: twelve shown, the rest counted in the overflow note.
+    std::vector<CarryEntry> many;
+    for (char c = 'A'; c <= 'N'; ++c)
+        many.push_back({ CarryKind::Goods, std::string(1, c), 1 });
+    std::string fourteen = BuildCarryText(many, CarryFacts{ false, false, 2 });
+    CHECK(fourteen.find("trade goods: A, B, C, D, E, F, G, H, I, J, K, L (+2 more kinds); free bag slots: 2") != std::string::npos);
+
+    // Non-tradeable goods are hidden and do not count as overflow.
+    std::vector<CarryEntry> bound;
+    for (char c = 'A'; c <= 'H'; ++c)
+        bound.push_back({ CarryKind::Goods, std::string(1, c), 1 });
+    bound.push_back({ CarryKind::Goods, "Soulbound Fish", 1, false });
+    bound.push_back({ CarryKind::Goods, "Bound Cloth", 1, false });
+    std::string clean = BuildCarryText(bound, CarryFacts{});
+    CHECK(clean.find("trade goods: A, B, C, D, E, F, G, H;") != std::string::npos);
+    CHECK(clean.find("Soulbound Fish") == std::string::npos);
+    CHECK(clean.find("Bound Cloth") == std::string::npos);
+    CHECK(clean.find("more kinds") == std::string::npos);
+    CHECK(BuildCarryText({ { CarryKind::Goods, "Soulbound Fish", 1, false } }, CarryFacts{})
+          .find("trade goods: none;") != std::string::npos);
+
+    // Conjure note and free-slots / bags-FULL suffix keep their old wording.
+    CarryFacts none;
+    CHECK(BuildCarryText({}, none).ends_with(
+          "; bags FULL (0 free slots): you can't conjure, make or take anything until you sell or drop something"));
+    CarryFacts water{ true, false, 3 };
+    CHECK(BuildCarryText({}, water).ends_with("; can conjure: water; free bag slots: 3"));
+    CarryFacts food{ false, true, 3 };
+    CHECK(BuildCarryText({}, food).ends_with("; can conjure: food; free bag slots: 3"));
+    CarryFacts both{ true, true, 3 };
+    CHECK(BuildCarryText({}, both).ends_with("; can conjure: water, food; free bag slots: 3"));
+
+    // Long goods names are trimmed from the end to keep the core within 640 bytes; the fish stays and overflow is counted.
+    std::vector<CarryEntry> longGoods = { { CarryKind::Goods, "Raw Brilliant Smallfish", 2 } };
+    for (int i = 0; i < 7; ++i)
+        longGoods.push_back({ CarryKind::Goods, std::string(120, char('a' + i)), 1 });
+    std::string budgeted = BuildCarryText(longGoods, CarryFacts{ false, false, 4 });
+    std::string const marker = "; free bag slots: 4";
+    REQUIRE(budgeted.size() > marker.size());
+    REQUIRE(budgeted.ends_with(marker));
+    std::string const core = budgeted.substr(0, budgeted.size() - marker.size());
+    CHECK(core.size() <= 640);
+    CHECK(core.find("Raw Brilliant Smallfish x2") != std::string::npos);
+    CHECK(core.find("more kinds)") != std::string::npos);
+}
+
 TEST_CASE("BotBridge: a reply may carry one action from the fixed list", "[BotBridge]")
 {
     Reply r;
@@ -242,6 +330,8 @@ TEST_CASE("BotBridge: a reply may carry one action from the fixed list", "[BotBr
 
     CHECK(ParseAct("goto") == Act::GoTo);
     CHECK(ParseAct("stop") == Act::StopAttack);
+    CHECK(ParseAct("pass") == Act::Trade);
+    CHECK(ParseAct("hand") == Act::Trade);
     CHECK(ParseAct("delete") == Act::None);
     CHECK(std::string(ActName(Act::StopAttack)) == "stop_attack");
 }

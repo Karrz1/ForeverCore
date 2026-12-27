@@ -61,8 +61,8 @@ void StoreDelivery(Player const* bot, ObjectGuid requester, uint32 entry);
 // Things from the bot's bags for a trade it opens with its owner (or the player leading its group) because he asked for them
 // ("trade me some stuff", Bridge "trade"). `wanted` empty or a general word ("stuff", "anything"): what helps him, his quest items
 // first, then gear that is an upgrade for him, empty bags, then food, drink, potions and bandages for his level. A category
-// ("food", "potions", "bandages", "bags", "gear") or words of an item's name ("linen cloth"): only those. At most a trade
-// window's six item slots; only what may change hands (not soulbound, not a bag with things in it).
+// ("food", "potions", "bandages", "bags", "gear") or words of an item's name ("linen cloth", "pass me some raw fish"): only
+// those. At most a trade window's six item slots; only what may change hands (not soulbound, not a bag with things in it).
 std::vector<Item*> PickGifts(Player* bot, Player* partner, std::string const& wanted);
 
 // The things a bot hands over for nothing in its next trade window with `partner` (within ten minutes); one list per bot.

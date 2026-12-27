@@ -13,8 +13,10 @@
 #pragma once
 
 #include <algorithm>
+#include <cctype>
 #include <cstdint>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace Playerbot::BotTrade {
@@ -72,6 +74,42 @@ inline std::string FormatMoney(std::uint64_t copper)
     add(s, 's');
     add(c, 'c');
     return out.empty() ? std::string("0c") : out;
+}
+
+// Words of a gift ask, lower case, with articles and asking verbs ("some", "me", "the", "give", "trade", "pass", "hand", ...)
+// removed. What remains names the item ("raw brilliant smallfish") or a category ("food", "stuff").
+inline std::vector<std::string> GiftAskWords(std::string const& wanted)
+{
+    std::vector<std::string> words;
+    std::string word;
+    for (char c : wanted + " ")
+    {
+        unsigned char const u = static_cast<unsigned char>(c);
+        if (std::isalnum(u) || u >= 0x80 || c == '\'')
+            word += char(std::tolower(u));
+        else if (!word.empty())
+        {
+            words.push_back(std::move(word));
+            word.clear();
+        }
+    }
+    static constexpr std::string_view kSmall[] = { "some", "me", "the", "a", "an", "your", "you", "of", "and", "my", "please",
+                                                   "pls", "give", "trade", "pass", "hand", "few", "couple", "spare", "extra",
+                                                   "any", "all" };
+    std::erase_if(words, [](std::string const& w)
+    {
+        return std::find(std::begin(kSmall), std::end(kSmall), w) != std::end(kSmall);
+    });
+    return words;
+}
+
+// True when every word of a gift ask appears in the lowercased item name; the named-item match PickGifts uses.
+inline bool GiftNameMatches(std::vector<std::string> const& words, std::string const& lower_name)
+{
+    for (std::string const& w : words)
+        if (lower_name.find(w) == std::string::npos)
+            return false;
+    return true;
 }
 
 // ---- trade window -------------------------------------------------------------------------------------------------------

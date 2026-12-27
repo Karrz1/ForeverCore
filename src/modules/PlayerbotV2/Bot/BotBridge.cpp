@@ -2066,63 +2066,44 @@ std::string DoingText(Player* bot)
 
 std::string CarryText(Player* bot)
 {
-    std::vector<std::pair<std::string, uint32>> food, drink, potions, bandages;
-    auto add = [](std::vector<std::pair<std::string, uint32>>& list, std::string name, uint32 count)
-    {
-        for (auto& e : list)
-            if (e.first == name)
-            {
-                e.second += count;
-                return;
-            }
-        if (list.size() < 4)
-            list.emplace_back(std::move(name), count);
-    };
+    std::vector<CarryEntry> entries;
     bot->ForEachItem(ItemSearchLocation::Inventory, [&](Item* it)
     {
         ItemTemplate const* t = it ? it->GetTemplate() : nullptr;
-        if (!t || t->GetClass() != ITEM_CLASS_CONSUMABLE)
+        if (!t)
             return ItemSearchCallbackResult::Continue;
         std::string name = t->GetName(DEFAULT_LOCALE);
+        uint32 const cls = t->GetClass();
         uint32 const sub = t->GetSubClass();
-        if (sub == ITEM_SUBCLASS_FOOD_DRINK)
+        if (cls == ITEM_CLASS_CONSUMABLE)
         {
-            bool mana = false, health = false;
-            for (ItemEffectEntry const* e : t->Effects)
-                if (e)
-                    if (SpellInfo const* si = sSpellMgr->GetSpellInfo(uint32(e->SpellID), DIFFICULTY_NONE))
-                    {
-                        mana = mana || si->HasAura(SPELL_AURA_MOD_POWER_REGEN);
-                        health = health || si->HasAura(SPELL_AURA_MOD_REGEN);
-                    }
-            add(mana && !health ? drink : food, std::move(name), it->GetCount());
+            if (sub == ITEM_SUBCLASS_FOOD_DRINK)
+            {
+                bool mana = false, health = false;
+                for (ItemEffectEntry const* e : t->Effects)
+                    if (e)
+                        if (SpellInfo const* si = sSpellMgr->GetSpellInfo(uint32(e->SpellID), DIFFICULTY_NONE))
+                        {
+                            mana = mana || si->HasAura(SPELL_AURA_MOD_POWER_REGEN);
+                            health = health || si->HasAura(SPELL_AURA_MOD_REGEN);
+                        }
+                entries.push_back({mana && !health ? CarryKind::Drink : CarryKind::Food, std::move(name), it->GetCount(), true});
+            }
+            else if (sub == ITEM_SUBCLASS_POTION || sub == ITEM_SUBCLASS_ELIXIR || sub == ITEM_SUBCLASS_FLASK)
+                entries.push_back({CarryKind::Potion, std::move(name), it->GetCount(), true});
+            else if (sub == ITEM_SUBCLASS_BANDAGE)
+                entries.push_back({CarryKind::Bandage, std::move(name), it->GetCount(), true});
         }
-        else if (sub == ITEM_SUBCLASS_POTION || sub == ITEM_SUBCLASS_ELIXIR || sub == ITEM_SUBCLASS_FLASK)
-            add(potions, std::move(name), it->GetCount());
-        else if (sub == ITEM_SUBCLASS_BANDAGE)
-            add(bandages, std::move(name), it->GetCount());
+        else if (cls == ITEM_CLASS_TRADE_GOODS)
+            entries.push_back({CarryKind::Goods, std::move(name), it->GetCount(), !it->IsNotEmptyBag() && it->CanBeTraded(false, true)});
         return ItemSearchCallbackResult::Continue;
     });
-    auto list = [](char const* what, std::vector<std::pair<std::string, uint32>> const& l)
-    {
-        std::string s = std::string(what) + ": ";
-        if (l.empty())
-            return s + "none";
-        for (size_t i = 0; i < l.size(); ++i)
-            s += (i ? ", " : "") + l[i].first + (l[i].second > 1 ? " x" + std::to_string(l[i].second) : std::string());
-        return s;
-    };
-    std::string s = list("food", food) + "; " + list("drink", drink) + "; " + list("potions", potions) + "; " + list("bandages", bandages);
     auto knows = [bot](uint32 spell) { return bot->HasSpell(spell); };
-    bool const water = Classic::BestMageConjure(Classic::ConsumableKind::Drink, knows) != 0;
-    bool const bread = Classic::BestMageConjure(Classic::ConsumableKind::Food, knows) != 0;
-    if (water || bread)
-        s += std::string("; can conjure: ") + (water ? "water" : "") + (water && bread ? ", " : "") + (bread ? "food" : "");
-    // Gun promised water three times with full bags: a conjure that cannot fit makes nothing (2026-11-09).
-    uint32 const free_slots = bot->GetFreeInventorySlotCount();
-    s += free_slots ? "; free bag slots: " + std::to_string(free_slots)
-                    : std::string("; bags FULL (0 free slots): you can't conjure, make or take anything until you sell or drop something");
-    return s;
+    CarryFacts facts;
+    facts.conjure_water = Classic::BestMageConjure(Classic::ConsumableKind::Drink, knows) != 0;
+    facts.conjure_food = Classic::BestMageConjure(Classic::ConsumableKind::Food, knows) != 0;
+    facts.free_slots = bot->GetFreeInventorySlotCount();
+    return BuildCarryText(entries, facts);
 }
 
 // ---- moments (Playerbot.Bridge.Moments): the lines a bot says on its own in party, written by the program ----

@@ -41,6 +41,89 @@ std::string JsonEscape(std::string const& s)
 
 namespace {
 
+struct CarryNameCount { std::string name; std::uint32_t count = 0; };
+
+constexpr std::size_t kCarryLegacyCap = 4;
+constexpr std::size_t kCarryGoodsCap = 12;
+constexpr std::size_t kCarryCoreBytes = 640;
+
+std::string CarryList(char const* what, std::vector<CarryNameCount> const& list, std::size_t visible, std::uint32_t hidden, bool goods)
+{
+    std::string s = std::string(what) + ": ";
+    if (!visible)
+    {
+        if (goods && hidden)
+            return s + "(+" + std::to_string(hidden) + " more kinds)";
+        return s + "none";
+    }
+    for (std::size_t i = 0; i < visible; ++i)
+    {
+        if (i)
+            s += ", ";
+        s += list[i].name;
+        if (list[i].count > 1)
+            s += " x" + std::to_string(list[i].count);
+    }
+    if (goods && hidden)
+        s += " (+" + std::to_string(hidden) + " more kinds)";
+    return s;
+}
+
+} // namespace
+
+std::string BuildCarryText(std::vector<CarryEntry> const& entries, CarryFacts const& facts)
+{
+    std::vector<CarryNameCount> lists[5];
+    for (CarryEntry const& entry : entries)
+    {
+        if (entry.name.empty())
+            continue;
+        if (entry.kind == CarryKind::Goods && !entry.tradeable)
+            continue;
+        std::vector<CarryNameCount>& list = lists[static_cast<std::size_t>(entry.kind)];
+        auto it = std::find_if(list.begin(), list.end(), [&entry](CarryNameCount const& e) { return e.name == entry.name; });
+        if (it != list.end())
+            it->count += entry.count;
+        else
+            list.push_back({entry.name, entry.count});
+    }
+    auto capped = [](std::vector<CarryNameCount> const& list, std::size_t cap)
+    {
+        return std::vector<CarryNameCount>(list.begin(), list.begin() + std::ptrdiff_t(std::min(list.size(), cap)));
+    };
+    std::vector<CarryNameCount> const food = capped(lists[static_cast<std::size_t>(CarryKind::Food)], kCarryLegacyCap);
+    std::vector<CarryNameCount> const drink = capped(lists[static_cast<std::size_t>(CarryKind::Drink)], kCarryLegacyCap);
+    std::vector<CarryNameCount> const potions = capped(lists[static_cast<std::size_t>(CarryKind::Potion)], kCarryLegacyCap);
+    std::vector<CarryNameCount> const bandages = capped(lists[static_cast<std::size_t>(CarryKind::Bandage)], kCarryLegacyCap);
+    std::vector<CarryNameCount> const& goods = lists[static_cast<std::size_t>(CarryKind::Goods)];
+    std::size_t goodsShown = std::min(goods.size(), kCarryGoodsCap);
+    auto core = [&]()
+    {
+        std::uint32_t const hidden = static_cast<std::uint32_t>(goods.size() - goodsShown);
+        return CarryList("food", food, food.size(), 0, false) + "; " +
+               CarryList("drink", drink, drink.size(), 0, false) + "; " +
+               CarryList("potions", potions, potions.size(), 0, false) + "; " +
+               CarryList("bandages", bandages, bandages.size(), 0, false) + "; " +
+               CarryList("trade goods", goods, goodsShown, hidden, true);
+    };
+    std::string s = core();
+    while (s.size() > kCarryCoreBytes && goodsShown > 0)
+    {
+        --goodsShown;
+        s = core();
+    }
+    if (facts.conjure_water || facts.conjure_food)
+        s += std::string("; can conjure: ") + (facts.conjure_water ? "water" : "") +
+             (facts.conjure_water && facts.conjure_food ? ", " : "") + (facts.conjure_food ? "food" : "");
+    if (facts.free_slots)
+        s += "; free bag slots: " + std::to_string(facts.free_slots);
+    else
+        s += "; bags FULL (0 free slots): you can't conjure, make or take anything until you sell or drop something";
+    return s;
+}
+
+namespace {
+
 void AddString(std::string& out, char const* key, std::string const& value)
 {
     out += ",\"";
@@ -770,7 +853,7 @@ Act ParseAct(std::string const& word)
     if (w == "hold" || w == "wait") return Act::Stay;
     if (w == "cast_spell" || w == "spell" || w == "castspell") return Act::Cast;
     if (w == "command") return Act::Order;
-    if (w == "give" || w == "give_items" || w == "open_trade") return Act::Trade;
+    if (w == "give" || w == "give_items" || w == "open_trade" || w == "pass" || w == "hand") return Act::Trade;
     if (w == "move" || w == "sidestep" || w == "step_aside" || w == "back_up" || w == "step_back") return Act::Step;
     if (w == "sign" || w == "sign_petition" || w == "signcharter" || w == "sign_guild_charter") return Act::SignCharter;
     return Act::None;

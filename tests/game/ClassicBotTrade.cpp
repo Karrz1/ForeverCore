@@ -76,6 +76,32 @@ TEST_CASE("BotTrade: money is spoken in gold, silver and copper", "[bottrade]")
     CHECK(FormatMoney(4000) == "40s");
 }
 
+TEST_CASE("BotTrade: gift ask words ignore pass and hand wording", "[bottrade]")
+{
+    std::vector<std::string> const fish = GiftAskWords("pass me raw brilliant smallfish");
+    REQUIRE(fish.size() == 3);
+    CHECK(fish[0] == "raw");
+    CHECK(fish[1] == "brilliant");
+    CHECK(fish[2] == "smallfish");
+    CHECK(GiftNameMatches(fish, "raw brilliant smallfish"));
+    CHECK_FALSE(GiftNameMatches(fish, "brilliant smallfish"));   // raw fish stays apart from cooked fish
+
+    std::vector<std::string> const linen = GiftAskWords("hand me some linen cloth");
+    REQUIRE(linen.size() == 2);
+    CHECK(linen[0] == "linen");
+    CHECK(linen[1] == "cloth");
+    CHECK(GiftNameMatches(linen, "bolt of linen cloth"));
+
+    std::vector<std::string> const ore = GiftAskWords("Give me the Copper Ore!");
+    REQUIRE(ore.size() == 2);
+    CHECK(ore[0] == "copper");
+    CHECK(ore[1] == "ore");
+
+    std::vector<std::string> const stuff = GiftAskWords("trade me some stuff");
+    REQUIRE(stuff.size() == 1);
+    CHECK(stuff[0] == "stuff");
+}
+
 TEST_CASE("BotTrade: a group mate's gear upgrade is a gift, accepted once he has accepted", "[bottrade]")
 {
     View v;
