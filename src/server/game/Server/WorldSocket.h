@@ -140,6 +140,7 @@ private:
     /// sends and logs network.opcode without accessing WorldSession
     void SendPacketAndLogOpcode(WorldPacket const& packet);
     void WritePacketToBuffer(EncryptablePacket const& packet, MessageBuffer& buffer);
+    uint32 CompressedPacketBound(uint32 size);
     uint32 CompressPacket(uint8* buffer, WorldPacket const& packet);
 
     ReadDataHandlerResult HandleAuthSession(WorldPacket&& packet);

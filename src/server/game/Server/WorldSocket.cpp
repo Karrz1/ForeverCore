@@ -242,7 +242,7 @@ bool WorldSocket::Update()
         {
             uint32 packetSize = queued->size() + 4 /*opcode*/;
             if (packetSize > MinSizeForCompression && queued->NeedsEncryption())
-                packetSize = deflateBound(_compressionStream, packetSize) + sizeof(CompressedWorldPacket);
+                packetSize = CompressedPacketBound(packetSize) + sizeof(CompressedWorldPacket);
 
             // Flush current buffer if too small for next packet
             if (buffer.GetRemainingSpace() < packetSize + sizeof(PacketHeader))
@@ -588,10 +588,18 @@ void WorldSocket::WritePacketToBuffer(EncryptablePacket const& packet, MessageBu
     memcpy(headerPos, &header, sizeof(PacketHeader));
 }
 
+// The most bytes that CompressPacket writes for this much data. deflateBound doesn't count the marker that Z_SYNC_FLUSH adds at the end
+// of each packet (5 bytes, and up to 7 bits before it). With data that hardly shrinks, such as an account data upload that is already
+// compressed, the end of the packet then stayed behind in the stream, and the client disconnected at the cut-off packet.
+uint32 WorldSocket::CompressedPacketBound(uint32 size)
+{
+    return deflateBound(_compressionStream, size) + 16;
+}
+
 uint32 WorldSocket::CompressPacket(uint8* buffer, WorldPacket const& packet)
 {
     uint32 opcode = ClassicOpcodes::TranslateServerOpcode(packet.GetOpcode(), _clientBuild);
-    uint32 bufferSize = deflateBound(_compressionStream, packet.size() + sizeof(opcode));
+    uint32 bufferSize = CompressedPacketBound(packet.size() + sizeof(opcode));
 
     _compressionStream->next_out = buffer;
     _compressionStream->avail_out = bufferSize;
