@@ -414,18 +414,30 @@ ChangeWeatherInterval = 600000
 
 #
 #    Weather.Overhaul
-#        Description: Use the staged weather overhaul instead of legacy weather.
-#                     Episodes are bounded: overcast lead-in, light to heavy rain
-#                     with a thunderstorm chance, snow with a blizzard chance, or
-#                     sandstorms, always followed by a clear cooldown. Fixed 2 minute
-#                     ticks. Needs ActivateWeather = 1 and a populated custom SQL
-#                     table game_weather_overhaul. In overhaul mode only zones with
-#                     an enabled = 1 row receive default weather; missing or disabled
-#                     rows stay clear.
+#        Description: Use the zone-driven weather overhaul instead of legacy weather.
+#                     Profiles in SQL choose bounded weather episodes: rain and
+#                     thunderstorms, dry lightning, fog and mountain mist, sandstorms,
+#                     snow and blizzards, thundersnow, ashfall, and forest or coastal
+#                     ambience. Lightning is an independent overlay. Tick pace follows
+#                     Forever.DayCycle.Speed, capped by Weather.Overhaul.MaxTickSpeedup.
+#                     Needs ActivateWeather = 1 and a populated custom SQL table
+#                     game_weather_overhaul. In overhaul mode only zones with an
+#                     enabled = 1 row receive default weather; missing, invalid, or
+#                     disabled rows stay clear.
 #        Default:     0 - (Legacy weather, unchanged)
 #                     1 - (Overhaul)
 
 Weather.Overhaul = 0
+
+#
+#    Weather.Overhaul.MaxTickSpeedup
+#        Description: Upper bound for how much Forever.DayCycle.Speed shortens weather
+#                     overhaul ticks. Tick interval is clamp(120000 / min(dayCycleSpeed,
+#                     maxTickSpeedup), 15000, 120000) milliseconds. Read at server start.
+#        Default:     4 - (30 second ticks at speed 4 and above, including live x12)
+#        Range:       1 - 8 (8 reaches the 15 second floor at speed 8 and above)
+
+Weather.Overhaul.MaxTickSpeedup = 4
 
 #
 #    PlayerSaveInterval

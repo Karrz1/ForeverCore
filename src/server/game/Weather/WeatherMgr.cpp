@@ -46,7 +46,9 @@ namespace
         uint32 oldMSTime = getMSTime();
         uint32 count = 0;
 
-        QueryResult result = WorldDatabase.Query("SELECT zone, thunder_chance, blizzard_chance, enabled FROM game_weather_overhaul");
+        QueryResult result = WorldDatabase.Query("SELECT zone, thunder_chance, blizzard_chance, enabled, profile_id, "
+            "dry_thunder_chance, thundersnow_chance, fog_chance, snow_chance, sand_chance, max_sand_peak, max_snow_peak "
+            "FROM game_weather_overhaul");
         if (!result)
         {
             TC_LOG_ERROR("sql.sql", ">> Loaded 0 weather overhaul definitions. Weather.Overhaul is enabled but DB table `game_weather_overhaul` is empty or missing; no overhaul weather will be generated.");
@@ -58,24 +60,57 @@ namespace
             Field* fields = result->Fetch();
 
             uint32 zone_id = fields[0].GetUInt32();
-            WeatherOverhaulData data;
-            uint32 thunderChance = fields[1].GetUInt8();
-            uint32 blizzardChance = fields[2].GetUInt8();
+            uint32 profileId = fields[4].GetUInt8();
+            WeatherProfile const* profile = GetWeatherProfile(profileId);
+            if (!profile)
+            {
+                WeatherOverhaulData disabled;
+                disabled.ProfileId = uint8(profileId);
+                disabled.Enabled = false;
+                _overhaulData[zone_id] = disabled;
+                TC_LOG_ERROR("sql.sql", "Weather overhaul for zone {} has unknown profile_id {}; zone disabled.", zone_id, profileId);
+                ++count;
+                continue;
+            }
+
+            WeatherOverhaulData data = MakeOverhaulData(uint8(profileId));
             data.Enabled = fields[3].GetUInt8() != 0;
 
-            if (thunderChance > 100)
+            auto readChance = [&](uint32 index, uint8& target, char const* column)
             {
-                thunderChance = 20;
-                TC_LOG_ERROR("sql.sql", "Weather overhaul for zone {} has wrong thunder chance > 100%", zone_id);
-            }
-            if (blizzardChance > 100)
+                if (fields[index].IsNull())
+                    return;
+                uint32 value = fields[index].GetUInt8();
+                if (value > 100)
+                {
+                    TC_LOG_ERROR("sql.sql", "Weather overhaul for zone {} has {} > 100%; using profile default {}%.", zone_id, column, uint32(target));
+                    return;
+                }
+                target = uint8(value);
+            };
+            auto readCap = [&](uint32 index, uint8& target, char const* column, uint32 maximum)
             {
-                blizzardChance = 25;
-                TC_LOG_ERROR("sql.sql", "Weather overhaul for zone {} has wrong blizzard chance > 100%", zone_id);
-            }
+                if (fields[index].IsNull())
+                    return;
+                uint32 value = fields[index].GetUInt8();
+                if (value > maximum)
+                {
+                    TC_LOG_ERROR("sql.sql", "Weather overhaul for zone {} has {} {} above maximum {}; using profile default {}.", zone_id, column, value, maximum, uint32(target));
+                    return;
+                }
+                target = uint8(value);
+            };
 
-            data.ThunderChance = uint8(thunderChance);
-            data.BlizzardChance = uint8(blizzardChance);
+            readChance(1, data.ThunderChance, "thunder_chance");
+            readChance(2, data.BlizzardChance, "blizzard_chance");
+            readChance(5, data.DryThunderChance, "dry_thunder_chance");
+            readChance(6, data.ThundersnowChance, "thundersnow_chance");
+            readChance(7, data.FogChance, "fog_chance");
+            readChance(8, data.SnowChance, "snow_chance");
+            readChance(9, data.SandChance, "sand_chance");
+            readCap(10, data.MaxSandPeak, "max_sand_peak", 4);
+            readCap(11, data.MaxSnowPeak, "max_snow_peak", 3);
+
             _overhaulData[zone_id] = data;
             ++count;
         }

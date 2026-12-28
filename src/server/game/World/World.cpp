@@ -995,6 +995,7 @@ void World::LoadConfigSettings(bool reload)
         { .Name = "Classic.EnemyDamage.AlteracValleyPct"sv, .DefaultValue = 35, .Index = CONFIG_CLASSIC_ENEMY_DAMAGE_ALTERAC_VALLEY_PCT, .Max = 200 },
         { .Name = "Classic.EnemyDamage.HighDungeonPct"sv, .DefaultValue = 10, .Index = CONFIG_CLASSIC_ENEMY_DAMAGE_HIGH_DUNGEON_PCT, .Max = 200 },
         { .Name = "Forever.DayCycle.Speed"sv, .DefaultValue = 1, .Index = CONFIG_FOREVER_DAY_CYCLE_SPEED, .Min = DayCycle::MinSpeed, .Max = DayCycle::MaxSpeed, .Reloadable = false },
+        { .Name = "Weather.Overhaul.MaxTickSpeedup"sv, .DefaultValue = 4, .Index = CONFIG_WEATHER_OVERHAUL_MAX_TICK_SPEEDUP, .Min = 1, .Max = 8, .Reloadable = false },
     } };
 
     static constexpr ConfigOptionLoadDefinitionArray<uint64, INT64_CONFIG_VALUE_COUNT> int64s =

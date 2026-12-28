@@ -1697,7 +1697,7 @@ public:
         return true;
     }
 
-    static bool HandleWeatherPreview(ChatHandler* handler, Optional<std::string_view> rowArg, Optional<float> intensityArg)
+    static bool HandleWeatherPreview(ChatHandler* handler, Optional<std::string_view> rowArg, Optional<float> intensityArg, Optional<std::string_view> stormArg)
     {
         Player* player = handler->GetSession() ? handler->GetSession()->GetPlayer() : nullptr;
         if (!player)
@@ -1709,14 +1709,15 @@ public:
             return true;
         }
 
+        bool const clearRow = *rowArg == "clear";
         uint32 rowId = 1;
         float intensity = 0.0f;
-        if (*rowArg != "clear")
+        if (!clearRow)
         {
             Optional<uint32> parsed = Trinity::StringTo<uint32>(*rowArg);
             if (!parsed)
             {
-                handler->PSendSysMessage("Usage: .wpreview <client row|clear> [intensity]");
+                handler->PSendSysMessage("Usage: .wpreview <client row|clear> [intensity] [133-135|off]");
                 handler->SetSentErrorMessage(true);
                 return false;
             }
@@ -1728,7 +1729,7 @@ public:
             intensity = *intensityArg;
             if (!std::isfinite(intensity))
             {
-                handler->PSendSysMessage("Usage: .wpreview <client row|clear> [intensity]");
+                handler->PSendSysMessage("Usage: .wpreview <client row|clear> [intensity] [133-135|off]");
                 handler->SetSentErrorMessage(true);
                 return false;
             }
@@ -1742,8 +1743,33 @@ public:
                 case 3:    intensity = 0.50f; break;
                 case 4:    intensity = 0.75f; break;
                 case 5:    intensity = 1.0f; break;
+                case 487:  intensity = 0.50f; break;
+                case 511:  intensity = 1.0f; break;
+                case 523:  intensity = 1.0f; break;
+                case 524:  intensity = 0.50f; break;
+                case 525:  intensity = 1.0f; break;
+                case 527:  intensity = 0.50f; break;
+                case 528:  intensity = 0.60f; break;
+                case 529:  intensity = 0.50f; break;
+                case 538:  intensity = 0.85f; break;
+                case 560:  intensity = 0.50f; break;
+                case 567:  intensity = 1.0f; break;
                 case 581:  intensity = 1.0f; break;
+                case 589:  intensity = 0.75f; break;
+                case 590:  intensity = 1.0f; break;
+                case 592:  intensity = 0.30f; break;
+                case 597:  intensity = 0.30f; break;
+                case 599:  intensity = 0.30f; break;
+                case 600:  intensity = 0.50f; break;
+                case 601:  intensity = 0.75f; break;
+                case 602:  intensity = 1.0f; break;
+                case 603:  intensity = 0.75f; break;
+                case 612:  intensity = 1.0f; break;
+                case 613:  intensity = 1.0f; break;
+                case 620:  intensity = 1.0f; break;
+                case 624:  intensity = 1.0f; break;
                 case 625:  intensity = 0.40f; break;
+                case 626:  intensity = 1.0f; break;
                 case 579:  intensity = 0.65f; break;
                 case 580:  intensity = 0.90f; break;
                 case 584:  intensity = 1.0f; break;
@@ -1753,6 +1779,8 @@ public:
                 case 629:  intensity = 0.75f; break;
                 case 630:  intensity = 1.0f; break;
                 case 631:  intensity = 1.0f; break;
+                case 634:  intensity = 0.85f; break;
+                case 635:  intensity = 0.85f; break;
                 case 598:  intensity = 0.55f; break;
                 case 632:  intensity = 0.85f; break;
                 case 566: case 568: case 569: case 570: case 571:
@@ -1765,10 +1793,38 @@ public:
 
         intensity = std::clamp(intensity, 0.0f, 1.0f);
 
+        bool stormSpecified = false;
+        uint32 stormId = 0;
+        if (stormArg)
+        {
+            if (*stormArg != "off")
+            {
+                Optional<uint32> parsed = Trinity::StringTo<uint32>(*stormArg);
+                if (!parsed || !IsValidClientLightningStormId(*parsed))
+                {
+                    handler->PSendSysMessage("Usage: .wpreview <client row|clear> [intensity] [133-135|off]");
+                    handler->SetSentErrorMessage(true);
+                    return false;
+                }
+                stormId = *parsed;
+            }
+            stormSpecified = true;
+        }
+
+        WeatherPreviewStormPlan const stormPlan = ResolveWeatherPreviewStorm(sWorld->getBoolConfig(CONFIG_WEATHER_OVERHAUL), clearRow, stormSpecified, stormId);
+
         WorldPackets::Misc::Weather weather(WorldPackets::Misc::Weather::RawWeatherTag{}, rowId, intensity);
         player->SendDirectMessage(weather.Write());
-        player->SendLightningStormUpdate(sWorld->getBoolConfig(CONFIG_WEATHER_OVERHAUL) ? GetLightningStormIdForWeatherState(WeatherState(rowId)) : 0);
-        handler->PSendSysMessage("Weather preview sent: row %u intensity %.2f", rowId, intensity);
+        if (stormPlan.SendStorm)
+            player->SendLightningStormUpdate(stormPlan.StormId);
+
+        if (!stormPlan.SendStorm)
+            handler->PSendSysMessage("Weather preview sent: row %u intensity %.2f, storm unchanged (%u)",
+                rowId, intensity, player->GetActiveLightningStormId());
+        else if (stormPlan.StormId)
+            handler->PSendSysMessage("Weather preview sent: row %u intensity %.2f, storm %u", rowId, intensity, stormPlan.StormId);
+        else
+            handler->PSendSysMessage("Weather preview sent: row %u intensity %.2f, storm off", rowId, intensity);
         return true;
     }
 
