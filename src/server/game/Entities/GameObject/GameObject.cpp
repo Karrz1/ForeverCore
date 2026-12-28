@@ -3414,8 +3414,9 @@ void GameObject::Use(Unit* user, bool ignoreCastInProgress /*= false*/)
                 if (targetPlayer->GetLevel() < targetLevels->MaxLevel)
                     return;
 
-            // Classic 1.60 (WoW Forever): meeting stones don't summon by default.
-            // The Wrath summoning spell 59782 is not in the Forever client.
+            // Classic 1.60 (WoW Forever): meeting stones don't summon by default; Blizzard ruled summoning stones out ("easy quick access to
+            // teleports shrink the world"). A warlock's Ritual of Summoning is the only summon by default.
+            // The Wrath summoning spell 59782 is not in the Forever client either.
 
             // Preserve the existing special-case summoning behavior.
             if (info->entry == 194097)
