@@ -2505,6 +2505,7 @@ static uint32 RaidRegearPass(Player* p, bool& refused_any, bool only_over_cap = 
     ctx.bot_id = p->GetGUID().GetCounter();
     ctx.wearer = p;
     ctx.role = ::Playerbot::Pool::RoleOf(ctx.bot_id);
+    bool const owned_lv = Gear::OwnedLevelGearActive(lvl, ctx.role);
     if (!ctx.world_bot())
     {
         ctx.gear_mode = CompanionGearMode(p);
@@ -2596,6 +2597,11 @@ static uint32 RaidRegearPass(Player* p, bool& refused_any, bool only_over_cap = 
                                       !(ctx.world_bot() && Gear::WorldPvpSet(ctx.bot_id));
                 // A world bot's piece above the world cap (or an epic beyond its share) goes down to the pick, whatever it scores.
                 bool const worn_over = ctx.world_bot() && Gear::WorldGearOver(cur->GetTemplate(), lvl, ctx.bot_id, g.slot);
+                // Existing companion gear from before the live-pool band fix can still be far above the bot's
+                // level (GitHub #74). Its inflated stats would beat every legal pick, so it is replaced whatever
+                // it scores. Only below-cap owned gear is affected; at the cap normal raid ceilings apply.
+                bool const worn_over_level = owned_lv && cur->GetTemplate() &&
+                    !Gear::Owned::WithinLevelBand(cur->GetItemLevel(p), lvl, Gear::OwnedIlvlBandCfg());
                 if (only_over_cap && !worn_over)
                     continue;
                 // Never swap one over-cap piece for another.
@@ -2620,7 +2626,7 @@ static uint32 RaidRegearPass(Player* p, bool& refused_any, bool only_over_cap = 
                      (g.slot == EQUIPMENT_SLOT_OFFHAND && gtpl->GetInventoryType() == INVTYPE_SHIELD && cur->GetTemplate()->GetInventoryType() != INVTYPE_SHIELD));
                 bool const vary_swap = vary_ok && cur_score > 0 && !off_for_2h && cur->GetTemplate() &&
                                        gtpl->GetQuality() >= cur->GetTemplate()->GetQuality() && float(pick_score) >= float(cur_score) * kVaryFloor;
-                bool const better = shield_fix || vary_swap || tier_pick || resist_pick || wear_pick || worn_pvp || dead_offhand || worn_over ||
+                bool const better = shield_fix || vary_swap || tier_pick || resist_pick || wear_pick || worn_pvp || dead_offhand || worn_over || worn_over_level ||
                                     (reroll_all && ctx.world_bot()) || (cur_score <= 0 ? pick_score > cur_score
                                                                 : float(pick_score) >= float(cur_score) * Gear::kRaidUpgradeRatio);
                 if (!better)
@@ -3458,6 +3464,7 @@ void BotPopulationManager::BackfillOne(BotId id, Player* p, uint32 now_ms, uint3
     // bot actually wears (GetItemLevel(p) applies 12.0 scaling curves).
     // Also track the WORST slot: see the outlier test below.
     uint32 unusable_mask = 0;   // equipment slots holding a piece above the bot's level
+    uint32 over_level_mask = 0; // owned companion slots outside the effective-ilvl band (GitHub #74)
     uint32 eff_sum = 0, eff_cnt = 0;
     uint32 worst_eff = std::numeric_limits<uint32>::max();
     uint8  worst_slot = 0;
@@ -3481,6 +3488,10 @@ void BotPopulationManager::BackfillOne(BotId id, Player* p, uint32 now_ms, uint3
         // pass, permanently.
         if (s == EQUIPMENT_SLOT_BODY || s == EQUIPMENT_SLOT_TABARD)
             continue;
+        // A cheap look at what is already worn: an owned bot below the cap wearing a req-level-1 quest blue
+        // of ilvl 40-62 must enter the regear pass even though its inflated average hides the problem.
+        if (owned_lv && !Gear::Owned::WithinLevelBand(int32(e), lvl, Gear::OwnedIlvlBandCfg()))
+            over_level_mask |= 1u << s;
         if (e < worst_eff) { worst_eff = e; worst_slot = s; }
     }
     const uint32 avg_eff = eff_cnt ? eff_sum / eff_cnt : 0;
@@ -3566,7 +3577,7 @@ void BotPopulationManager::BackfillOne(BotId id, Player* p, uint32 now_ms, uint3
         !p->GetItemByPos(INVENTORY_SLOT_BAG_0, EQUIPMENT_SLOT_RANGED))
         empty_slot = EQUIPMENT_SLOT_RANGED;
     const bool under_geared =
-        weaponless || (avg_eff < uint32(lvl)) || dungeon_undergear || slot_outlier || empty_slot != 0xFF || unusable_mask != 0 || (owned_lv && refresh_due);
+        weaponless || (avg_eff < uint32(lvl)) || dungeon_undergear || slot_outlier || empty_slot != 0xFF || unusable_mask != 0 || over_level_mask != 0 || (owned_lv && refresh_due);
     if (!under_geared) return;
 
     // Skip bots parked on the failed-backfill cooldown (could not be
@@ -3583,12 +3594,12 @@ void BotPopulationManager::BackfillOne(BotId id, Player* p, uint32 now_ms, uint3
     // silence, which read as "the pass ran and did nothing" (Dooda, 2026-10-10).
     TC_LOG_INFO("playerbot.v2",
             "[GearBackfill] candidate {} L{} weaponless={} avg_eff_ilvl={} "
-            "(threshold <L{}, dungeon_bar={} hit={}, slot_outlier={} worst_slot={} worst_ilvl={}, empty_slot={}, refresh={}, over_level_mask={:#x})",
+            "(threshold <L{}, dungeon_bar={} hit={}, slot_outlier={} worst_slot={} worst_ilvl={}, empty_slot={}, refresh={}, over_level_mask={:#x}, above_band_mask={:#x})",
             p->GetName(), uint32(lvl), weaponless, avg_eff, uint32(lvl),
             in_instance_run ? dungeon_bar : 0u, dungeon_undergear,
             slot_outlier, uint32(worst_slot),
             worst_eff == std::numeric_limits<uint32>::max() ? 0u : worst_eff,
-            empty_slot == 0xFF ? -1 : int32(empty_slot), owned_lv && refresh_due, unusable_mask);
+            empty_slot == 0xFF ? -1 : int32(empty_slot), owned_lv && refresh_due, unusable_mask, over_level_mask);
 
     // Cap counts PROCESSED bots (not just successes): this bounds the
     // world-tick cost of GenerateGearFor (which now does DB2 effective-ilvl

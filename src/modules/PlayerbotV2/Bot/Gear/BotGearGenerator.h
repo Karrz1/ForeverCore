@@ -79,6 +79,8 @@ struct GearGenerationContext
 // Playerbot.Gear.Owned.IlvlBand item levels of its level; at the cap its ceiling follows the owner (Playerbot.Gear.Owned.MatchOwner).
 // Off (Playerbot.Gear.Owned.Enable = 0): the level-scaled generic pick.
 bool OwnedLevelGearActive(uint8 level, ::Playerbot::Pool::BotRole role);
+// Playerbot.Gear.Owned.IlvlBand (default 12): effective ilvl may be at most level + band below the cap.
+int32 OwnedIlvlBandCfg();
 bool OwnedMatchOwnerActive();
 // Playerbot.OwnedGear.AllowedModes: the gear modes the server lets owners choose (Owned::ParseAllowedModes; default every mode).
 uint32 OwnedAllowedModes();

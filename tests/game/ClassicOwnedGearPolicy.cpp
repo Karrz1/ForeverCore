@@ -31,6 +31,21 @@ TEST_CASE("Below the cap a companion wears white to blue pieces up to the band a
     CHECK_FALSE(PieceAllowed(0, 5, 21, kDefaultIlvlBand));              // grey
 }
 
+TEST_CASE("GitHub #74: a low-level companion's band applies to the effective item level, not its required level", "[ClassicOwnedGearPolicy]")
+{
+    // Classic quest blues with required level 1 exist at effective ilvl 40-62. They are wearable by a level 8 bot,
+    // but must not pass its owned gear band: 8 + 12 = 20. The live pool uses this same effective-ilvl ceiling.
+    CHECK(WithinLevelBand(8, 8, kDefaultIlvlBand));
+    CHECK(WithinLevelBand(20, 8, kDefaultIlvlBand));
+    CHECK_FALSE(WithinLevelBand(32, 8, kDefaultIlvlBand));
+    CHECK_FALSE(PieceAllowed(kQualityRare, 62, 8, kDefaultIlvlBand));
+    CHECK_FALSE(PieceAllowed(kQualityUncommon, 41, 5, kDefaultIlvlBand));
+    CHECK(PieceAllowed(kQualityRare, 17, 5, kDefaultIlvlBand));
+    // Worn over-band gear is detected with the same rule used for candidates.
+    CHECK_FALSE(WithinLevelBand(62, 10, kDefaultIlvlBand));
+    CHECK(WithinLevelBand(22, 10, kDefaultIlvlBand));
+}
+
 TEST_CASE("A blue outscores an equal green, a white only fills a gap", "[ClassicOwnedGearPolicy]")
 {
     CHECK(QualityAdjusted(1000, kQualityUncommon) == 1000);

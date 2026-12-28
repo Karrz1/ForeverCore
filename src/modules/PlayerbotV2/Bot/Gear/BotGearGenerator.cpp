@@ -109,13 +109,6 @@ int32 WorldIlvlCap()
     return cap;
 }
 
-int32 OwnedIlvlBandCfg()
-{
-    static int32 const band = std::clamp(sConfigMgr->GetIntDefault("Playerbot.Gear.Owned.IlvlBand",
-        Playerbot::V2::Gear::Owned::kDefaultIlvlBand, true), 0, 40);
-    return band;
-}
-
 // The share of a world bot's slots that may hold an epic (Playerbot.World.Gear.EpicPercent, default 15), decided per bot and slot.
 bool WorldEpicAllowed(uint64 bot_id, uint8 slot)
 {
@@ -217,6 +210,14 @@ bool PvpSetSlot(uint8 slot)
 }
 
 namespace Playerbot::V2::Gear {
+
+// Declared in the header: callers outside the generator (snapshot and backfill) share this configured band.
+int32 OwnedIlvlBandCfg()
+{
+    static int32 const band = std::clamp(sConfigMgr->GetIntDefault("Playerbot.Gear.Owned.IlvlBand",
+        Owned::kDefaultIlvlBand, true), 0, 40);
+    return band;
+}
 
 namespace {
 
@@ -1251,6 +1252,15 @@ ItemTemplate const* PickLivePiece(GearGenerationContext const& ctx, uint8 slot, 
             continue;
         int32 const piece_level = LivePieceLevel(tpl);
         if (tpl->GetBaseRequiredLevel() > ctx.level || piece_level > int32(ctx.level) || piece_level < int32(ctx.level) - kLivePieceLevelSpan)
+            continue;
+        // The live pool is real-player outfits, not an exemption from the level policy. Required level is not
+        // item level: quest rewards with requiredLevel 1 and ilvl 40-62 used to pass LivePieceLevel and reach
+        // level 5-10 companions (GitHub #74). Bound by the effective ilvl, as a generated piece is.
+        int32 const ilvl = ::Playerbot::Gear::EffectiveItemLevelForLevel(tpl, ctx.level);
+        int32 const band = OwnedIlvlBandCfg();
+        if (ctx.level < MaxPlayerLevel() && MaxPlayerLevel() <= 60 && !Owned::WithinLevelBand(ilvl, ctx.level, band))
+            continue;
+        if (OwnedLevelGearActive(ctx.level, ctx.role) && !Owned::PieceAllowed(int32(tpl->GetQuality()), ilvl, ctx.level, band))
             continue;
         if (rules.thrown_only && slot == EQUIPMENT_SLOT_RANGED && tpl->GetSubClass() != ITEM_SUBCLASS_WEAPON_THROWN)
             continue;
