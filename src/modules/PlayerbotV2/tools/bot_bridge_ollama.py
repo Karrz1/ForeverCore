@@ -609,7 +609,7 @@ def _read_chat_file(path, found):
                         found[k] = v
     except FileNotFoundError:
         pass
-    except OSError as e:
+    except (OSError, UnicodeError) as e:
         log("could not read %s (%s)" % (path, e))
 
 
@@ -623,7 +623,7 @@ def read_chat_settings(folder, opts, program_folder=None):
     cli_style = getattr(opts, "chat_style", None)
     raw_style = str(cli_style if cli_style is not None else found.get("chat_style", "default")).lower()
     if raw_style not in CHAT_STYLES:
-        log("chat.txt chat_style %r is not default or grounded, using default" % raw_style)
+        log("chat_style %r is not default or grounded, using default" % raw_style)
         chat_style = "default"
     else:
         chat_style = raw_style
@@ -632,7 +632,7 @@ def read_chat_settings(folder, opts, program_folder=None):
     else:
         raw_typos = found.get("typos", "on").lower()
         if raw_typos not in CHAT_TYPOS:
-            log("chat.txt typos %r is not on or off, using on" % raw_typos)
+            log("typos %r is not on or off, using on" % raw_typos)
             raw_typos = "on"
         typos_off = raw_typos == "off"
     if chat_style == "grounded":

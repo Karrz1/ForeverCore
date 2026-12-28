@@ -211,8 +211,8 @@ thinking models think), `--log FILE` (also write what it prints to a file), `--b
 Chat test set: `tools/bot_bridge_eval.py` scores a model on `tools/bot_bridge_eval_cases.jsonl` (45 cases: talk, Russian,
 honest "what are you doing", orders, trades and full bags, refusals, group orders, guild asks, safety) through this program's
 own prompt and checks, without a server: `python bot_bridge_eval.py --model qwen2.5:14b --compare <last result file>`.
-Each update and each tier model is run against it; the result file keeps every answer. Real lines that went wrong are added
-as new cases.
+`--chat-style` and `--no-typos` set the same chat-voice and typo options for an eval run. Each update and each tier model is
+run against it; the result file keeps every answer. Real lines that went wrong are added as new cases.
 
 Own AI service (optional, off by default): `api.txt` in the BotBridge folder or next to the program (the same `url = `,
 `model = `, `key = ` lines; the repack ships it empty, from `tools/bot_bridge_api.txt`) makes that service the MAIN one instead

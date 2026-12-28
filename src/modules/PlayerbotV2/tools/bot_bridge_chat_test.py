@@ -208,6 +208,12 @@ class BridgeChatTest(unittest.TestCase):
         self.assertEqual(b.read_chat_settings(self.folder, self.opts(), self.program), ("default", False))
         self.assertTrue(any("not on or off" in line for line in self.logs))
 
+    def test_read_chat_settings_invalid_encoding_warns_and_falls_back(self):
+        with open(os.path.join(self.folder, "chat.txt"), "wb") as f:
+            f.write(b"chat_style = grounded # \xff\xfe\n")
+        self.assertEqual(b.read_chat_settings(self.folder, self.opts(), self.program), ("default", False))
+        self.assertTrue(any("could not read" in line for line in self.logs))
+
     def test_default_build_prompt_uses_stored_persona_and_grounded_uses_preset(self):
         old = persona("lazy", 100)
         write_mind(self.minds_dir, "Alys", old)
