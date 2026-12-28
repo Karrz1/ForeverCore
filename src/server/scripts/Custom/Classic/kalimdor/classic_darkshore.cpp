@@ -23,6 +23,8 @@
 #include "GameObject.h"
 #include "GameObjectAI.h"
 #include "Item.h"
+#include "Log.h"
+#include "Map.h"
 #include "MotionMaster.h"
 #include "SpellAuras.h"
 #include "ObjectAccessor.h"
@@ -36,6 +38,11 @@
 #include "TaskScheduler.h"
 #include "TemporarySummon.h"
 #include "classic_script_text.h"
+
+#include <algorithm>
+#include <cmath>
+#include <limits>
+#include <vector>
 
 namespace
 {
@@ -1418,6 +1425,395 @@ public:
     }
 };
 
+/*######
+## Quest 4763 - The Blackwood Corrupted: the feast at the north bonfire
+######*/
+
+// Spell 16072 (Filled Cleansing Bowl) puts Purified Food (175336) beside the bonfire and sends event 3938.
+// The old DB event was a converted EventAI fragment: three hostile warriors and Xabraxxis all summoned at
+// once with AttackInvoker, and a legacy event_scripts row summoned another satyr. None of the camp's
+// corrupted furbolgs could ever become friendly or approach the food. Keep the simple combat SmartAI on
+// the creatures and run the missing state machine here, alongside it, without replacing their AI.
+enum ClassicBlackwoodCorrupted : uint32
+{
+    EVENT_PURIFY_FOOD                    = 3938,
+    GO_PURIFIED_FOOD                     = 175336,
+    GO_BLACKWOOD_NORTH_BONFIRE           = 175338,
+    NPC_BLACKWOOD_WARRIOR                = 2168,
+    NPC_BLACKWOOD_TOTEMIC                = 2169,
+    NPC_XABRAXXIS                        = 10373,
+    FACTION_BLACKWOOD_HOSTILE            = 82,
+    FACTION_BLACKWOOD_UNCORRUPTED        = 35,       // the friendly furbolg faction used by the reference quest script
+    BLACKWOOD_CAMP_RADIUS_YARDS          = 40,
+    BLACKWOOD_REACTION_MIN_MS            = 400,
+    BLACKWOOD_REACTION_MAX_MS            = 4500,
+    BLACKWOOD_APPROACH_TIMEOUT_MS        = 12000,
+    BLACKWOOD_EATING_MS                  = 5000,
+    BLACKWOOD_FRIENDLY_MS                = 240000,   // long enough to finish the satyr fight without the herd turning on the player
+    BLACKWOOD_SATYR_DELAY_MS             = 20000,
+};
+
+// The satyr leaves earlier than the purified herd returns to hostile, so killing him never has to race the reset.
+uint32 const ClassicBlackwoodSatyrLifetimeMs = 3 * MINUTE * IN_MILLISECONDS;
+
+// These are the three extra warriors the converted event used to create at the camp. They now join the
+// purification like the furbolgs already present instead of spawning with AttackInvoker.
+Position const ClassicBlackwoodExtraWarriorSpawns[] =
+{
+    { 6887.17f, -482.530f, 40.2585f, 3.45575f },
+    { 6868.93f, -525.996f, 40.2464f, 1.48353f },
+    { 6850.23f, -476.544f, 40.3891f, 0.418879f },
+};
+
+// The satyr location from the original event_scripts row (before its conversion to SmartAI duplicated the spawn).
+Position const ClassicBlackwoodSatyrSpawn = { 6881.64f, -506.63f, 40.14f, 2.02f };
+
+enum class BlackwoodActorPhase : uint8
+{
+    Waiting,
+    Approaching,
+    Eating,
+    Friendly,
+};
+
+struct BlackwoodActor
+{
+    ObjectGuid guid;
+    uint32 originalFaction = 0;
+    uint32 waitMs = 0;
+    uint32 phaseMs = 0;
+    uint32 approachTimeoutMs = 0;
+    float targetX = 0.0f;
+    float targetY = 0.0f;
+    float targetZ = 0.0f;
+    BlackwoodActorPhase phase = BlackwoodActorPhase::Waiting;
+    bool temporary = false;
+};
+
+struct BlackwoodPurificationEvent
+{
+    Map* map = nullptr;
+    ObjectGuid playerGuid;
+    Position food;
+    uint32 satyrDelayMs = BLACKWOOD_SATYR_DELAY_MS;
+    bool satyrSpawned = false;
+    std::vector<BlackwoodActor> actors;
+};
+
+class ClassicBlackwoodCorruption
+{
+public:
+    static ClassicBlackwoodCorruption& Instance()
+    {
+        static ClassicBlackwoodCorruption controller;
+        return controller;
+    }
+
+    void Start(Player* player)
+    {
+        if (!player || !player->IsAlive() || !player->IsInWorld() || !player->GetMap())
+            return;
+
+        GameObject* bonfire = player->FindNearestGameObject(GO_BLACKWOOD_NORTH_BONFIRE, 12.0f);
+        if (!bonfire)
+        {
+            TC_LOG_INFO("scripts.classic.blackwood", "[BlackwoodCorrupted] {} triggered event {} without the north bonfire in range; ignored", player->GetName(), uint32(EVENT_PURIFY_FOOD));
+            return;
+        }
+
+        // The food is the object effect 1 just created five yards in front of the caster. Prefer that real
+        // object's position; the collision point is the same fallback the reference implementation uses.
+        Position food = player->GetFirstCollisionPosition(5.0f, 0.0f);
+        std::vector<GameObject*> foods;
+        bonfire->GetGameObjectListWithEntryInGrid(foods, GO_PURIFIED_FOOD, 10.0f);
+        float nearest = 6.0f;
+        for (GameObject* candidate : foods)
+        {
+            if (!candidate || !candidate->IsInWorld())
+                continue;
+            float const dist = candidate->GetExactDist2d(&food);
+            if (dist < nearest)
+            {
+                nearest = dist;
+                food = candidate->GetPosition();
+            }
+        }
+
+        BlackwoodPurificationEvent event;
+        event.map = player->GetMap();
+        event.playerGuid = player->GetGUID();
+        event.food = food;
+
+        std::vector<Creature*> nearby;
+        WorldObject* anchor = bonfire;
+        anchor->GetCreatureListWithEntryInGrid(nearby, NPC_BLACKWOOD_WARRIOR, float(BLACKWOOD_CAMP_RADIUS_YARDS));
+        std::vector<Creature*> totemics;
+        anchor->GetCreatureListWithEntryInGrid(totemics, NPC_BLACKWOOD_TOTEMIC, float(BLACKWOOD_CAMP_RADIUS_YARDS));
+        nearby.insert(nearby.end(), totemics.begin(), totemics.end());
+
+        uint32 nearbyCount = 0;
+        for (Creature* creature : nearby)
+        {
+            if (!creature || !creature->IsAlive() || creature->IsInCombat() || creature->GetMap() != event.map)
+                continue;
+            if (creature->GetFaction() != FACTION_BLACKWOOD_HOSTILE || IsTracked(creature->GetGUID()))
+                continue;
+
+            // One nearest furbolg notices at once; the others take a short, varying time to react, as on the reference realm.
+            uint32 const reaction = nearbyCount == 0 ? 0 : urand(BLACKWOOD_REACTION_MIN_MS, BLACKWOOD_REACTION_MAX_MS);
+            AddActor(event, creature, reaction, false);
+            ++nearbyCount;
+        }
+
+        uint32 spawnedCount = 0;
+        for (Position const& spawn : ClassicBlackwoodExtraWarriorSpawns)
+        {
+            TempSummon* warrior = player->SummonCreature(NPC_BLACKWOOD_WARRIOR, spawn, TEMPSUMMON_MANUAL_DESPAWN, 0s);
+            if (!warrior)
+                continue;
+            AddActor(event, warrior, urand(BLACKWOOD_REACTION_MIN_MS, BLACKWOOD_REACTION_MAX_MS), true);
+            ++spawnedCount;
+        }
+
+        TC_LOG_INFO("scripts.classic.blackwood", "[BlackwoodCorrupted] event {} started by {} at ({:.2f}, {:.2f}, {:.2f}): {} nearby furbolg, {} newly summoned, satyr in at least {} ms",
+            uint32(EVENT_PURIFY_FOOD), player->GetName(), food.m_positionX, food.m_positionY, food.m_positionZ,
+            nearbyCount, spawnedCount, uint32(BLACKWOOD_SATYR_DELAY_MS));
+        _events.push_back(std::move(event));
+    }
+
+    void Update(uint32 diff)
+    {
+        for (BlackwoodPurificationEvent& event : _events)
+        {
+            if (!event.satyrSpawned)
+            {
+                if (event.satyrDelayMs > diff)
+                    event.satyrDelayMs -= diff;
+                else
+                    event.satyrDelayMs = 0;
+
+                if (event.satyrDelayMs == 0 && AllActorsPurified(event))
+                {
+                    SpawnSatyr(event);
+                }
+            }
+
+            for (std::vector<BlackwoodActor>::iterator it = event.actors.begin(); it != event.actors.end();)
+            {
+                Creature* creature = event.map ? event.map->GetCreature(it->guid) : nullptr;
+                if (!creature || !creature->IsAlive() || !creature->IsInWorld())
+                {
+                    it = event.actors.erase(it);
+                    continue;
+                }
+
+                switch (it->phase)
+                {
+                    case BlackwoodActorPhase::Waiting:
+                        if (it->waitMs > diff)
+                        {
+                            it->waitMs -= diff;
+                            break;
+                        }
+                        it->waitMs = 0;
+                        it->phase = BlackwoodActorPhase::Approaching;
+                        it->phaseMs = 0;
+                        creature->SetWalk(false);
+                        creature->GetMotionMaster()->MovePoint(1, it->targetX, it->targetY, it->targetZ, true);
+                        break;
+                    case BlackwoodActorPhase::Approaching:
+                    {
+                        it->phaseMs = SaturatingAdd(it->phaseMs, diff);
+                        bool const arrived = creature->GetExactDist2d(it->targetX, it->targetY) <= 0.9f;
+                        if (!arrived && it->phaseMs < it->approachTimeoutMs)
+                            break;
+
+                        // Stop at the bowl and eat; only after the meal does the furbolg turn friendly.
+                        creature->StopMoving();
+                        creature->GetMotionMaster()->MoveIdle();
+                        creature->SetFacingTo(creature->GetAbsoluteAngle(&event.food));
+                        creature->HandleEmoteCommand(EMOTE_ONESHOT_EAT);
+                        it->phase = BlackwoodActorPhase::Eating;
+                        it->phaseMs = BLACKWOOD_EATING_MS;
+                        break;
+                    }
+                    case BlackwoodActorPhase::Eating:
+                        if (it->phaseMs > diff)
+                        {
+                            it->phaseMs -= diff;
+                            break;
+                        }
+                        creature->SetFaction(FACTION_BLACKWOOD_UNCORRUPTED);
+                        // Passive + immune to everyone until the camp resets: neither the player nor the satyr
+                        // can hurt a purified furbolg, and it never joins the fight against the player.
+                        creature->SetReactState(REACT_PASSIVE);
+                        creature->SetImmuneToAll(true);
+                        it->phase = BlackwoodActorPhase::Friendly;
+                        it->phaseMs = BLACKWOOD_FRIENDLY_MS;
+                        TC_LOG_INFO("scripts.classic.blackwood", "[BlackwoodCorrupted] {} ({}) ate at the food and is now friendly", creature->GetName(), it->guid.ToString());
+                        break;
+                    case BlackwoodActorPhase::Friendly:
+                        if (it->phaseMs > diff)
+                        {
+                            it->phaseMs -= diff;
+                            break;
+                        }
+                        if (it->temporary)
+                        {
+                            TC_LOG_INFO("scripts.classic.blackwood", "[BlackwoodCorrupted] temporary {} ({}) leaves after the purification", creature->GetName(), it->guid.ToString());
+                            creature->DespawnOrUnsummon();
+                        }
+                        else
+                        {
+                            // Return the original camp residents exactly as they were before the feast.
+                            creature->CombatStop(true);
+                            creature->SetReactState(REACT_AGGRESSIVE);
+                            creature->SetImmuneToAll(false);
+                            creature->SetFaction(it->originalFaction);
+                            creature->GetMotionMaster()->Clear();
+                            creature->GetMotionMaster()->Initialize();
+                            creature->GetMotionMaster()->MoveTargetedHome();
+                            TC_LOG_INFO("scripts.classic.blackwood", "[BlackwoodCorrupted] {} ({}) restored to hostile faction {} after the purification", creature->GetName(), it->guid.ToString(), it->originalFaction);
+                        }
+                        it = event.actors.erase(it);
+                        continue;
+                }
+
+                ++it;
+            }
+        }
+
+        _events.erase(std::remove_if(_events.begin(), _events.end(), [](BlackwoodPurificationEvent const& event)
+        {
+            return event.satyrSpawned && event.actors.empty();
+        }), _events.end());
+    }
+
+private:
+    static uint32 SaturatingAdd(uint32 value, uint32 diff)
+    {
+        return diff > std::numeric_limits<uint32>::max() - value ? std::numeric_limits<uint32>::max() : value + diff;
+    }
+
+    bool IsTracked(ObjectGuid const& guid) const
+    {
+        for (BlackwoodPurificationEvent const& event : _events)
+            for (BlackwoodActor const& actor : event.actors)
+                if (actor.guid == guid)
+                    return true;
+        return false;
+    }
+
+    static bool AllActorsPurified(BlackwoodPurificationEvent const& event)
+    {
+        for (BlackwoodActor const& actor : event.actors)
+            if (actor.phase != BlackwoodActorPhase::Friendly)
+                return false;
+        return true;
+    }
+
+    static void AddActor(BlackwoodPurificationEvent& event, Creature* creature, uint32 reactionMs, bool temporary)
+    {
+        BlackwoodActor actor;
+        actor.guid = creature->GetGUID();
+        actor.originalFaction = creature->GetFaction();
+        actor.waitMs = reactionMs;
+        actor.phaseMs = 0;
+        actor.approachTimeoutMs = BLACKWOOD_APPROACH_TIMEOUT_MS;
+        actor.temporary = temporary;
+        actor.phase = BlackwoodActorPhase::Waiting;
+
+        // Spread the herd around the bowl on the side it approaches from, rather than stacking everyone on one point.
+        float const dx = creature->GetPositionX() - event.food.m_positionX;
+        float const dy = creature->GetPositionY() - event.food.m_positionY;
+        float const angle = std::atan2(dy, dx);
+        float const radius = 1.25f + 0.30f * float(event.actors.size() % 6);
+        actor.targetX = event.food.m_positionX + std::cos(angle) * radius;
+        actor.targetY = event.food.m_positionY + std::sin(angle) * radius;
+        actor.targetZ = event.food.m_positionZ;
+
+        // Stop any aggro already started (a nearby furbolg may have seen the caster just before the food landed).
+        // SetImmuneToAll with the current aggressive react state also clears existing combat references.
+        creature->SetImmuneToAll(true);
+        creature->CombatStop(true);
+        creature->GetMotionMaster()->Clear();
+        creature->SetReactState(REACT_PASSIVE);
+        creature->GetMotionMaster()->MoveIdle();
+        event.actors.push_back(actor);
+    }
+
+    void SpawnSatyr(BlackwoodPurificationEvent& event)
+    {
+        event.satyrSpawned = true;
+        if (!event.map)
+            return;
+
+        Player* player = ObjectAccessor::FindPlayer(event.playerGuid);
+        if (player && (!player->IsAlive() || player->GetMap() != event.map))
+            player = nullptr;
+
+        // A separate hostile actor, after the delay and only when every attending furbolg has been purified.
+        // Pass the caster as the summoner: TempSummon::InitSummon only calls AI()->IsSummonedBy() when a summoner
+        // exists. Xabraxxis' SmartAI row event54 (Just Summoned -> Say Line 0) depends on that callback. The
+        // previous map-only summon passed nullptr and silently skipped the spawn yell; the same creature_text line
+        // was then heard only from the linked enrage event at 30% health, making the yell look attached to the wrong time.
+        TempSummon* satyr = nullptr;
+        if (player)
+        {
+            satyr = player->SummonCreature(NPC_XABRAXXIS, ClassicBlackwoodSatyrSpawn, TEMPSUMMON_TIMED_OR_DEAD_DESPAWN, Milliseconds(ClassicBlackwoodSatyrLifetimeMs));
+        }
+        else
+        {
+            satyr = event.map->SummonCreature(NPC_XABRAXXIS, ClassicBlackwoodSatyrSpawn, nullptr, Milliseconds(ClassicBlackwoodSatyrLifetimeMs), nullptr, 0);
+            if (satyr)
+            {
+                satyr->SetTempSummonType(TEMPSUMMON_TIMED_OR_DEAD_DESPAWN);
+                if (satyr->IsAIEnabled())
+                    satyr->AI()->IsSummonedBy(satyr); // preserve the Just Summoned line even if the caster left after placing food
+            }
+        }
+        if (!satyr)
+        {
+            TC_LOG_ERROR("scripts.classic.blackwood", "[BlackwoodCorrupted] failed to summon Xabraxxis for the event started by player GUID {}", event.playerGuid.ToString());
+            return;
+        }
+        if (player)
+            satyr->AI()->AttackStart(player);
+        TC_LOG_INFO("scripts.classic.blackwood", "[BlackwoodCorrupted] Xabraxxis ({}) spawned after the furbolgs were purified; summoner={}, lifetime {} ms", satyr->GetGUID().ToString(), player ? player->GetName() : "<offline: self-notified for Just Summoned>", ClassicBlackwoodSatyrLifetimeMs);
+    }
+
+    std::vector<BlackwoodPurificationEvent> _events;
+};
+
+class classic_event_purify_food : public EventScript
+{
+public:
+    classic_event_purify_food() : EventScript("classic_event_purify_food") { }
+
+    void OnTrigger(WorldObject* object, WorldObject* invoker, uint32 eventId) override
+    {
+        if (eventId != EVENT_PURIFY_FOOD)
+            return;
+        Player* player = Object::ToPlayer(invoker);
+        if (!player)
+            player = Object::ToPlayer(object);
+        if (!player)
+            return;
+        ClassicBlackwoodCorruption::Instance().Start(player);
+    }
+};
+
+class classic_world_blackwood_corrupted : public WorldScript
+{
+public:
+    classic_world_blackwood_corrupted() : WorldScript("classic_world_blackwood_corrupted") { }
+
+    void OnUpdate(uint32 diff) override
+    {
+        ClassicBlackwoodCorruption::Instance().Update(diff);
+    }
+};
+
 void AddSC_classic_darkshore()
 {
     RegisterCreatureAI(classic_npc_kerlonian);
@@ -1430,4 +1826,7 @@ void AddSC_classic_darkshore()
     RegisterGameObjectAI(classic_go_beached_quest);
     RegisterCreatureAI(classic_npc_murkdeep);
     new classic_at_murloc_camp();
+    // Quest 4763: named event handler for spell 16072's event 3938, updated once per world tick.
+    new classic_event_purify_food();
+    new classic_world_blackwood_corrupted();
 }
