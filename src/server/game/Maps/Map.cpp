@@ -4573,11 +4573,17 @@ Weather* Map::GetOrGenerateZoneDefaultWeather(uint32 zoneId)
     if (!weatherData)
         return nullptr;
 
+    bool const overhaul = sWorld->getBoolConfig(CONFIG_WEATHER_OVERHAUL);
+    WeatherOverhaulData const* overhaulData = overhaul ? WeatherMgr::GetOverhaulData(zoneId) : nullptr;
+    if (overhaul && (!overhaulData || !overhaulData->Enabled))
+        return nullptr;
+
     ZoneDynamicInfo& info = _zoneDynamicInfo[zoneId];
     if (!info.DefaultWeather)
     {
-        info.DefaultWeather = std::make_unique<Weather>(this, zoneId, weatherData);
-        info.DefaultWeather->ReGenerate();
+        info.DefaultWeather = std::make_unique<Weather>(this, zoneId, weatherData, overhaulData);
+        if (!overhaul)
+            info.DefaultWeather->ReGenerate();
         info.DefaultWeather->UpdateWeather();
     }
 

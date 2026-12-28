@@ -55,7 +55,9 @@
 #include "World.h"
 #include "WorldSession.h"
 #include "GameTime.h"
+#include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <unordered_map>
 
 #if TRINITY_COMPILER_IS_GCC
@@ -132,6 +134,7 @@ public:
             { "unpossess",        HandleUnPossessCommand,        rbac::RBAC_PERM_COMMAND_UNPOSSESS,        Console::No },
             { "unstuck",          HandleUnstuckCommand,          rbac::RBAC_PERM_COMMAND_UNSTUCK,          Console::Yes },
             { "wchange",          HandleChangeWeather,           rbac::RBAC_PERM_COMMAND_WCHANGE,          Console::No },
+            { "wpreview",         HandleWeatherPreview,         rbac::RBAC_PERM_COMMAND_WCHANGE,          Console::No },
             { "mailbox",          HandleMailBoxCommand,          rbac::RBAC_PERM_COMMAND_MAILBOX,          Console::No },
         };
         return commandTable;
@@ -1690,6 +1693,80 @@ public:
 
         weather->SetWeather(type, intensity);
 
+        return true;
+    }
+
+    static bool HandleWeatherPreview(ChatHandler* handler, Optional<std::string_view> rowArg, Optional<float> intensityArg)
+    {
+        Player* player = handler->GetSession() ? handler->GetSession()->GetPlayer() : nullptr;
+        if (!player)
+            return false;
+
+        if (!rowArg)
+        {
+            player->GetMap()->SendZoneWeather(player->GetZoneId(), player);
+            return true;
+        }
+
+        uint32 rowId = 1;
+        float intensity = 0.0f;
+        if (*rowArg != "clear")
+        {
+            Optional<uint32> parsed = Trinity::StringTo<uint32>(*rowArg);
+            if (!parsed)
+            {
+                handler->PSendSysMessage("Usage: .wpreview <client row|clear> [intensity]");
+                handler->SetSentErrorMessage(true);
+                return false;
+            }
+            rowId = *parsed;
+        }
+
+        if (intensityArg)
+        {
+            intensity = *intensityArg;
+            if (!std::isfinite(intensity))
+            {
+                handler->PSendSysMessage("Usage: .wpreview <client row|clear> [intensity]");
+                handler->SetSentErrorMessage(true);
+                return false;
+            }
+        }
+        else
+        {
+            switch (rowId)
+            {
+                case 1:    intensity = 0.0f; break;
+                case 2:    intensity = 0.25f; break;
+                case 3:    intensity = 0.50f; break;
+                case 4:    intensity = 0.75f; break;
+                case 5:    intensity = 1.0f; break;
+                case 581:  intensity = 1.0f; break;
+                case 625:  intensity = 0.40f; break;
+                case 579:  intensity = 0.65f; break;
+                case 580:  intensity = 0.90f; break;
+                case 584:  intensity = 1.0f; break;
+                case 585:  intensity = 0.60f; break;
+                case 586:  intensity = 0.95f; break;
+                case 628:  intensity = 0.50f; break;
+                case 629:  intensity = 0.75f; break;
+                case 630:  intensity = 1.0f; break;
+                case 631:  intensity = 1.0f; break;
+                case 598:  intensity = 0.55f; break;
+                case 632:  intensity = 0.85f; break;
+                case 566: case 568: case 569: case 570: case 571:
+                case 593: case 594: case 595: case 596:
+                    intensity = 0.90f;
+                    break;
+                default:   intensity = 0.50f; break;
+            }
+        }
+
+        intensity = std::clamp(intensity, 0.0f, 1.0f);
+
+        WorldPackets::Misc::Weather weather(WorldPackets::Misc::Weather::RawWeatherTag{}, rowId, intensity);
+        player->SendDirectMessage(weather.Write());
+        handler->PSendSysMessage("Weather preview sent: row %u intensity %.2f", rowId, intensity);
         return true;
     }
 

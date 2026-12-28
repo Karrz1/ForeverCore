@@ -49,19 +49,408 @@ uint32 GetClientWeatherId(WeatherState state)
         case WEATHER_STATE_MEDIUM_SANDSTORM: return 598;
         case WEATHER_STATE_HEAVY_SANDSTORM:  return 632;
         case WEATHER_STATE_THUNDERS:         return 584;
+        // Overhaul states. These ids are client Weather.db2 rows already checked against live 1.60.1.71542 captures.
+        case WEATHER_STATE_PRE_STORM:        return 581;
+        case WEATHER_STATE_THUNDER_LIGHT:    return 585;
+        case WEATHER_STATE_THUNDER_HEAVY:    return 586;
+        case WEATHER_STATE_BLIZZARD:         return 631;
+        case WEATHER_STATE_OVERHAUL_HEAVY_RAIN: return WEATHER_OVERHAUL_HEAVY_RAIN_ROW;
         default:                             return state;
     }
 }
 
-/// Create the Weather object
-Weather::Weather(Map* map, uint32 zoneId, WeatherData const* weatherChances)
-    : m_map(map), m_zone(zoneId), m_weatherChances(weatherChances)
+WeatherState ToLegacyWeatherState(WeatherState state)
 {
-    m_timer.SetInterval(sWorld->getIntConfig(CONFIG_INTERVAL_CHANGEWEATHER));
+    switch (state)
+    {
+        case WEATHER_STATE_PRE_STORM:            return WEATHER_STATE_FINE;
+        case WEATHER_STATE_OVERHAUL_HEAVY_RAIN:  return WEATHER_STATE_HEAVY_RAIN;
+        case WEATHER_STATE_THUNDER_LIGHT:
+        case WEATHER_STATE_THUNDER_HEAVY:        return WEATHER_STATE_THUNDERS;
+        case WEATHER_STATE_BLIZZARD:             return WEATHER_STATE_HEAVY_SNOW;
+        default:                                 return state;
+    }
+}
+
+namespace
+{
+    WeatherType LegacyWeatherTypeForPhase(WeatherPhase phase)
+    {
+        switch (phase)
+        {
+            case WeatherPhase::Clear:
+            case WeatherPhase::PreStorm:
+                return WEATHER_TYPE_FINE;
+            case WeatherPhase::LightRain:
+            case WeatherPhase::MediumRain:
+            case WeatherPhase::HeavyRain:
+                return WEATHER_TYPE_RAIN;
+            case WeatherPhase::ThunderLight:
+            case WeatherPhase::ThunderHeavy:
+                return WEATHER_TYPE_THUNDERS;
+            case WeatherPhase::LightSnow:
+            case WeatherPhase::MediumSnow:
+            case WeatherPhase::HeavySnow:
+            case WeatherPhase::Blizzard:
+                return WEATHER_TYPE_SNOW;
+            case WeatherPhase::LightSand:
+            case WeatherPhase::MediumSand:
+            case WeatherPhase::HeavySand:
+                return WEATHER_TYPE_STORM;
+            default:
+                return WEATHER_TYPE_FINE;
+        }
+    }
+
+    WeatherEpisodeKind EpisodeKindForPhase(WeatherPhase phase)
+    {
+        switch (phase)
+        {
+            case WeatherPhase::PreStorm:
+            case WeatherPhase::LightRain:
+            case WeatherPhase::MediumRain:
+            case WeatherPhase::HeavyRain:
+            case WeatherPhase::ThunderLight:
+            case WeatherPhase::ThunderHeavy:
+                return WeatherEpisodeKind::Rain;
+            case WeatherPhase::LightSnow:
+            case WeatherPhase::MediumSnow:
+            case WeatherPhase::HeavySnow:
+            case WeatherPhase::Blizzard:
+                return WeatherEpisodeKind::Snow;
+            case WeatherPhase::LightSand:
+            case WeatherPhase::MediumSand:
+            case WeatherPhase::HeavySand:
+                return WeatherEpisodeKind::Sandstorm;
+            case WeatherPhase::Clear:
+            default:
+                return WeatherEpisodeKind::None;
+        }
+    }
+
+    bool AppendOverhaulStep(WeatherOverhaulMachine& machine, WeatherPhase phase, uint8 ticks, uint8 cap)
+    {
+        if (!ticks)
+            return true;
+
+        uint8 used = 0;
+        for (uint8 i = 0; i < machine.StepCount; ++i)
+            used += machine.Steps[i].Ticks;
+        if (used >= cap)
+            return false;
+        if (ticks > cap - used)
+            ticks = cap - used;
+        if (!ticks || machine.StepCount >= WeatherOverhaulMachine::MaxSteps)
+            return false;
+
+        machine.Steps[machine.StepCount++] = { phase, ticks };
+        return true;
+    }
+
+    WeatherPhase BuildOverhaulEpisode(WeatherOverhaulMachine& machine, WeatherEpisodeKind kind, WeatherOverhaulData const& data, std::function<uint32(uint32, uint32)> const& rng)
+    {
+        machine.StepCount = 0;
+        machine.CurrentStep = 0;
+        machine.EpisodeTicks = 0;
+        machine.PhaseTicksLeft = 0;
+
+        WeatherPhase peak = WeatherPhase::Clear;
+        if (kind == WeatherEpisodeKind::Rain)
+        {
+            bool thunder = rng(1, 100) <= data.ThunderChance;
+            if (thunder)
+                peak = WeatherPhase::ThunderHeavy;
+            else
+            {
+                uint32 roll = rng(1, 100);
+                if (roll <= 35)
+                    peak = WeatherPhase::LightRain;
+                else if (roll <= 75)
+                    peak = WeatherPhase::MediumRain;
+                else
+                    peak = WeatherPhase::HeavyRain;
+            }
+
+            uint8 const cap = WEATHER_OVERHAUL_RAIN_SNOW_TICK_CAP;
+            AppendOverhaulStep(machine, WeatherPhase::PreStorm, uint8(rng(1, 2)), cap);
+            AppendOverhaulStep(machine, WeatherPhase::LightRain, uint8(rng(1, 2)), cap);
+            switch (peak)
+            {
+                case WeatherPhase::LightRain:
+                    break;
+                case WeatherPhase::MediumRain:
+                    AppendOverhaulStep(machine, WeatherPhase::MediumRain, uint8(rng(1, 3)), cap);
+                    AppendOverhaulStep(machine, WeatherPhase::LightRain, 1, cap);
+                    break;
+                case WeatherPhase::HeavyRain:
+                    AppendOverhaulStep(machine, WeatherPhase::MediumRain, uint8(rng(1, 2)), cap);
+                    AppendOverhaulStep(machine, WeatherPhase::HeavyRain, uint8(rng(1, 2)), cap);
+                    AppendOverhaulStep(machine, WeatherPhase::MediumRain, 1, cap);
+                    AppendOverhaulStep(machine, WeatherPhase::LightRain, uint8(rng(0, 1)), cap);
+                    break;
+                case WeatherPhase::ThunderHeavy:
+                default:
+                    AppendOverhaulStep(machine, WeatherPhase::MediumRain, uint8(rng(1, 2)), cap);
+                    AppendOverhaulStep(machine, WeatherPhase::ThunderLight, 1, cap);
+                    AppendOverhaulStep(machine, WeatherPhase::ThunderHeavy, uint8(rng(1, 2)), cap);
+                    AppendOverhaulStep(machine, WeatherPhase::MediumRain, 1, cap);
+                    break;
+            }
+        }
+        else if (kind == WeatherEpisodeKind::Snow)
+        {
+            bool blizzard = rng(1, 100) <= data.BlizzardChance;
+            if (blizzard)
+                peak = WeatherPhase::Blizzard;
+            else
+            {
+                uint32 roll = rng(1, 100);
+                if (roll <= 40)
+                    peak = WeatherPhase::LightSnow;
+                else if (roll <= 75)
+                    peak = WeatherPhase::MediumSnow;
+                else
+                    peak = WeatherPhase::HeavySnow;
+            }
+
+            uint8 const cap = WEATHER_OVERHAUL_RAIN_SNOW_TICK_CAP;
+            AppendOverhaulStep(machine, WeatherPhase::LightSnow, uint8(rng(1, 2)), cap);
+            switch (peak)
+            {
+                case WeatherPhase::LightSnow:
+                    break;
+                case WeatherPhase::MediumSnow:
+                    AppendOverhaulStep(machine, WeatherPhase::MediumSnow, uint8(rng(1, 3)), cap);
+                    AppendOverhaulStep(machine, WeatherPhase::LightSnow, 1, cap);
+                    break;
+                case WeatherPhase::HeavySnow:
+                    AppendOverhaulStep(machine, WeatherPhase::MediumSnow, uint8(rng(1, 2)), cap);
+                    AppendOverhaulStep(machine, WeatherPhase::HeavySnow, uint8(rng(1, 2)), cap);
+                    AppendOverhaulStep(machine, WeatherPhase::MediumSnow, 1, cap);
+                    AppendOverhaulStep(machine, WeatherPhase::LightSnow, 1, cap);
+                    break;
+                case WeatherPhase::Blizzard:
+                default:
+                    AppendOverhaulStep(machine, WeatherPhase::MediumSnow, uint8(rng(1, 2)), cap);
+                    AppendOverhaulStep(machine, WeatherPhase::HeavySnow, 1, cap);
+                    AppendOverhaulStep(machine, WeatherPhase::Blizzard, uint8(rng(1, 2)), cap);
+                    AppendOverhaulStep(machine, WeatherPhase::HeavySnow, 1, cap);
+                    AppendOverhaulStep(machine, WeatherPhase::MediumSnow, 1, cap);
+                    AppendOverhaulStep(machine, WeatherPhase::LightSnow, 1, cap);
+                    break;
+            }
+        }
+        else if (kind == WeatherEpisodeKind::Sandstorm)
+        {
+            uint32 roll = rng(1, 100);
+            peak = roll <= 60 ? WeatherPhase::MediumSand : WeatherPhase::HeavySand;
+
+            uint8 const cap = WEATHER_OVERHAUL_SAND_TICK_CAP;
+            AppendOverhaulStep(machine, WeatherPhase::LightSand, 1, cap);
+            AppendOverhaulStep(machine, WeatherPhase::MediumSand, uint8(rng(1, 2)), cap);
+            if (peak == WeatherPhase::HeavySand)
+            {
+                AppendOverhaulStep(machine, WeatherPhase::HeavySand, uint8(rng(1, 2)), cap);
+                AppendOverhaulStep(machine, WeatherPhase::MediumSand, 1, cap);
+            }
+        }
+
+        machine.Kind = kind;
+        machine.Peak = peak;
+        return peak;
+    }
+
+    void EndOverhaulEpisode(WeatherOverhaulMachine& machine, std::function<uint32(uint32, uint32)> const& rng)
+    {
+        machine.Active = false;
+        machine.Kind = WeatherEpisodeKind::None;
+        machine.Peak = WeatherPhase::Clear;
+        machine.StepCount = 0;
+        machine.CurrentStep = 0;
+        machine.PhaseTicksLeft = 0;
+        machine.EpisodeTicks = 0;
+        machine.Phase = WeatherPhase::Clear;
+        machine.ClearCooldown = uint8(rng(3, 8));
+    }
+}
+
+WeatherState GetOverhaulWeatherState(WeatherPhase phase)
+{
+    switch (phase)
+    {
+        case WeatherPhase::Clear:        return WEATHER_STATE_FINE;
+        case WeatherPhase::PreStorm:     return WEATHER_STATE_PRE_STORM;
+        case WeatherPhase::LightRain:    return WEATHER_STATE_LIGHT_RAIN;
+        case WeatherPhase::MediumRain:   return WEATHER_STATE_MEDIUM_RAIN;
+        case WeatherPhase::HeavyRain:    return WEATHER_STATE_OVERHAUL_HEAVY_RAIN;
+        case WeatherPhase::ThunderLight: return WEATHER_STATE_THUNDER_LIGHT;
+        case WeatherPhase::ThunderHeavy: return WEATHER_STATE_THUNDER_HEAVY;
+        case WeatherPhase::LightSnow:    return WEATHER_STATE_LIGHT_SNOW;
+        case WeatherPhase::MediumSnow:   return WEATHER_STATE_MEDIUM_SNOW;
+        case WeatherPhase::HeavySnow:    return WEATHER_STATE_HEAVY_SNOW;
+        case WeatherPhase::Blizzard:     return WEATHER_STATE_BLIZZARD;
+        case WeatherPhase::LightSand:    return WEATHER_STATE_LIGHT_SANDSTORM;
+        case WeatherPhase::MediumSand:   return WEATHER_STATE_MEDIUM_SANDSTORM;
+        case WeatherPhase::HeavySand:    return WEATHER_STATE_HEAVY_SANDSTORM;
+        default:                         return WEATHER_STATE_FINE;
+    }
+}
+
+float GetOverhaulPhaseIntensity(WeatherPhase phase)
+{
+    switch (phase)
+    {
+        case WeatherPhase::PreStorm:     return 1.0f;
+        case WeatherPhase::LightRain:    return 0.40f;
+        case WeatherPhase::MediumRain:   return 0.65f;
+        case WeatherPhase::HeavyRain:    return 0.95f;
+        case WeatherPhase::ThunderLight: return 0.60f;
+        case WeatherPhase::ThunderHeavy: return 0.95f;
+        case WeatherPhase::LightSnow:    return 0.35f;
+        case WeatherPhase::MediumSnow:   return 0.60f;
+        case WeatherPhase::HeavySnow:    return 0.80f;
+        case WeatherPhase::Blizzard:     return 1.0f;
+        case WeatherPhase::LightSand:    return 0.35f;
+        case WeatherPhase::MediumSand:   return 0.55f;
+        case WeatherPhase::HeavySand:    return 0.85f;
+        case WeatherPhase::Clear:
+        default:                         return 0.0f;
+    }
+}
+
+WeatherPhase PhaseForLegacyWeather(WeatherType type, float intensity)
+{
+    if (type == WEATHER_TYPE_FINE || intensity < 0.27f)
+        return WeatherPhase::Clear;
+
+    switch (type)
+    {
+        case WEATHER_TYPE_RAIN:
+            if (intensity < 0.40f)
+                return WeatherPhase::LightRain;
+            if (intensity < 0.70f)
+                return WeatherPhase::MediumRain;
+            return WeatherPhase::HeavyRain;
+        case WEATHER_TYPE_SNOW:
+            if (intensity < 0.40f)
+                return WeatherPhase::LightSnow;
+            if (intensity < 0.70f)
+                return WeatherPhase::MediumSnow;
+            if (intensity < 0.85f)
+                return WeatherPhase::HeavySnow;
+            return WeatherPhase::Blizzard;
+        case WEATHER_TYPE_STORM:
+            if (intensity < 0.40f)
+                return WeatherPhase::LightSand;
+            if (intensity < 0.70f)
+                return WeatherPhase::MediumSand;
+            return WeatherPhase::HeavySand;
+        case WEATHER_TYPE_THUNDERS:
+            return WeatherPhase::ThunderHeavy;
+        case WEATHER_TYPE_BLACKRAIN:
+            return WeatherPhase::HeavyRain;
+        case WEATHER_TYPE_FINE:
+        default:
+            return WeatherPhase::Clear;
+    }
+}
+
+WeatherPhase AdvanceWeatherOverhaul(WeatherOverhaulMachine& machine, WeatherSeasonChances const& season, WeatherOverhaulData const& data, std::function<uint32(uint32, uint32)> const& rng)
+{
+    if (machine.Active)
+    {
+        uint8 const cap = machine.Kind == WeatherEpisodeKind::Sandstorm ? WEATHER_OVERHAUL_SAND_TICK_CAP : WEATHER_OVERHAUL_RAIN_SNOW_TICK_CAP;
+        if (machine.EpisodeTicks >= cap)
+        {
+            EndOverhaulEpisode(machine, rng);
+            return machine.Phase;
+        }
+
+        if (machine.PhaseTicksLeft > 0)
+            --machine.PhaseTicksLeft;
+
+        while (machine.PhaseTicksLeft == 0)
+        {
+            ++machine.CurrentStep;
+            if (machine.CurrentStep >= machine.StepCount)
+            {
+                EndOverhaulEpisode(machine, rng);
+                return machine.Phase;
+            }
+            machine.Phase = machine.Steps[machine.CurrentStep].Phase;
+            machine.PhaseTicksLeft = machine.Steps[machine.CurrentStep].Ticks;
+        }
+
+        ++machine.EpisodeTicks;
+        return machine.Phase;
+    }
+
+    if (machine.ClearCooldown > 0)
+    {
+        --machine.ClearCooldown;
+        machine.Phase = WeatherPhase::Clear;
+        return machine.Phase;
+    }
+
+    uint32 roll = rng(1, 100);
+    uint32 rain = season.rainChance;
+    uint32 snow = rain + season.snowChance;
+    uint32 storm = snow + season.stormChance;
+
+    WeatherEpisodeKind kind = WeatherEpisodeKind::None;
+    if (roll <= rain)
+        kind = WeatherEpisodeKind::Rain;
+    else if (roll <= snow)
+        kind = WeatherEpisodeKind::Snow;
+    else if (roll <= storm)
+        kind = WeatherEpisodeKind::Sandstorm;
+
+    if (kind == WeatherEpisodeKind::None)
+    {
+        machine.Phase = WeatherPhase::Clear;
+        machine.ClearCooldown = uint8(rng(3, 6));
+        return machine.Phase;
+    }
+
+    machine.Active = true;
+    machine.Kind = kind;
+    machine.StepCount = 0;
+    machine.CurrentStep = 0;
+    machine.EpisodeTicks = 0;
+    machine.PhaseTicksLeft = 0;
+    BuildOverhaulEpisode(machine, kind, data, rng);
+    if (!machine.StepCount)
+    {
+        EndOverhaulEpisode(machine, rng);
+        return machine.Phase;
+    }
+
+    machine.Phase = machine.Steps[0].Phase;
+    machine.PhaseTicksLeft = machine.Steps[0].Ticks;
+    machine.EpisodeTicks = 1;
+    return machine.Phase;
+}
+
+/// Create the Weather object
+Weather::Weather(Map* map, uint32 zoneId, WeatherData const* weatherChances, WeatherOverhaulData const* overhaulData)
+    : m_map(map), m_zone(zoneId), m_weatherChances(weatherChances), m_overhaul(sWorld->getBoolConfig(CONFIG_WEATHER_OVERHAUL))
+{
     m_type = WEATHER_TYPE_FINE;
     m_intensity = 0;
 
-    TC_LOG_INFO("misc", "WORLD: Starting weather system for zone {} (change every {} minutes).", m_zone, (uint32)(m_timer.GetInterval() / (MINUTE*IN_MILLISECONDS)));
+    if (m_overhaul)
+    {
+        if (overhaulData)
+            m_overhaulData = *overhaulData;
+        m_timer.SetInterval(WEATHER_OVERHAUL_TICK_INTERVAL);
+        m_machine.ClearCooldown = uint8(urand(0, 2));
+        TC_LOG_INFO("misc", "WORLD: Starting weather overhaul for zone {} (tick every 2 minutes, thunder {}%, blizzard {}%).", m_zone, uint32(m_overhaulData.ThunderChance), uint32(m_overhaulData.BlizzardChance));
+    }
+    else
+    {
+        m_timer.SetInterval(sWorld->getIntConfig(CONFIG_INTERVAL_CHANGEWEATHER));
+        TC_LOG_INFO("misc", "WORLD: Starting weather system for zone {} (change every {} minutes).", m_zone, (uint32)(m_timer.GetInterval() / (MINUTE*IN_MILLISECONDS)));
+    }
 }
 
 /// Launch a weather update
@@ -92,6 +481,34 @@ bool Weather::Update(uint32 diff)
 /// Calculate the new weather
 bool Weather::ReGenerate()
 {
+    if (m_overhaul)
+    {
+        if (!m_weatherChances)
+        {
+            m_machine = WeatherOverhaulMachine{};
+            m_type = WEATHER_TYPE_FINE;
+            m_intensity = 0.0f;
+            return false;
+        }
+
+        //78 days between January 1st and March 20nd; 365/4=91 days by season
+        // season source http://aa.usno.navy.mil/data/docs/EarthSeasons.html
+        time_t gtime = GameTime::GetGameTime();
+        struct tm ltime;
+        localtime_r(&gtime, &ltime);
+        uint32 season = ((ltime.tm_yday - 78 + 365) / 91) % 4;
+
+        WeatherPhase oldPhase = m_machine.Phase;
+        WeatherPhase newPhase = AdvanceWeatherOverhaul(m_machine, m_weatherChances->data[season], m_overhaulData,
+            [](uint32 lo, uint32 hi) { return urand(lo, hi); });
+        if (newPhase == oldPhase)
+            return false;
+
+        m_type = LegacyWeatherTypeForPhase(newPhase);
+        m_intensity = GetOverhaulPhaseIntensity(newPhase);
+        return true;
+    }
+
     if (!m_weatherChances)
     {
         m_type = WEATHER_TYPE_FINE;
@@ -283,6 +700,21 @@ bool Weather::UpdateWeather()
         case WEATHER_STATE_BLACKRAIN:
             wthstr = "blackrain";
             break;
+        case WEATHER_STATE_PRE_STORM:
+            wthstr = "overcast";
+            break;
+        case WEATHER_STATE_OVERHAUL_HEAVY_RAIN:
+            wthstr = "heavy rain";
+            break;
+        case WEATHER_STATE_THUNDER_LIGHT:
+            wthstr = "light thunderstorm";
+            break;
+        case WEATHER_STATE_THUNDER_HEAVY:
+            wthstr = "heavy thunderstorm";
+            break;
+        case WEATHER_STATE_BLIZZARD:
+            wthstr = "blizzard";
+            break;
         case WEATHER_STATE_FINE:
         default:
             wthstr = "fine";
@@ -297,6 +729,36 @@ bool Weather::UpdateWeather()
 /// Set the weather
 void Weather::SetWeather(WeatherType type, float intensity)
 {
+    if (m_overhaul)
+    {
+        WeatherPhase phase = PhaseForLegacyWeather(type, intensity);
+        float phaseIntensity = GetOverhaulPhaseIntensity(phase);
+        if (m_machine.Phase == phase && m_intensity == phaseIntensity)
+            return;
+
+        m_machine = WeatherOverhaulMachine{};
+        m_machine.Phase = phase;
+        if (phase == WeatherPhase::Clear)
+        {
+            m_machine.ClearCooldown = 3;
+        }
+        else
+        {
+            m_machine.Active = true;
+            m_machine.Kind = EpisodeKindForPhase(phase);
+            m_machine.Peak = phase;
+            m_machine.Steps[0] = { phase, 5 };
+            m_machine.StepCount = 1;
+            m_machine.CurrentStep = 0;
+            m_machine.PhaseTicksLeft = 5;
+            m_machine.EpisodeTicks = 0;
+        }
+        m_type = LegacyWeatherTypeForPhase(phase);
+        m_intensity = phaseIntensity;
+        UpdateWeather();
+        return;
+    }
+
     if (m_type == type && m_intensity == intensity)
         return;
 
@@ -308,6 +770,9 @@ void Weather::SetWeather(WeatherType type, float intensity)
 /// Get the sound number associated with the current weather
 WeatherState Weather::GetWeatherState() const
 {
+    if (m_overhaul)
+        return GetOverhaulWeatherState(m_machine.Phase);
+
     if (m_intensity < 0.27f)
         return WEATHER_STATE_FINE;
 

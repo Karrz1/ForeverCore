@@ -413,6 +413,21 @@ MapUpdateInterval = 10
 ChangeWeatherInterval = 600000
 
 #
+#    Weather.Overhaul
+#        Description: Use the staged weather overhaul instead of legacy weather.
+#                     Episodes are bounded: overcast lead-in, light to heavy rain
+#                     with a thunderstorm chance, snow with a blizzard chance, or
+#                     sandstorms, always followed by a clear cooldown. Fixed 2 minute
+#                     ticks. Needs ActivateWeather = 1 and a populated custom SQL
+#                     table game_weather_overhaul. In overhaul mode only zones with
+#                     an enabled = 1 row receive default weather; missing or disabled
+#                     rows stay clear.
+#        Default:     0 - (Legacy weather, unchanged)
+#                     1 - (Overhaul)
+
+Weather.Overhaul = 0
+
+#
 #    PlayerSaveInterval
 #        Description: Time (in milliseconds) for player save interval.
 #        Default:     90000 - (90 seconds)

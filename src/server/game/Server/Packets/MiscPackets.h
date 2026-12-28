@@ -427,13 +427,19 @@ namespace WorldPackets
         class TC_GAME_API Weather final : public ServerPacket
         {
         public:
+            struct RawWeatherTag { };
+
             explicit Weather() : ServerPacket(SMSG_WEATHER, 4 + 4 + 1) { }
             explicit Weather(WeatherState weatherID, float intensity = 0.0f, bool abrupt = false) : ServerPacket(SMSG_WEATHER, 4 + 4 + 1),
                 Abrupt(abrupt), Intensity(intensity), WeatherID(weatherID) { }
+            Weather(RawWeatherTag, uint32 rawWeatherId, float intensity = 0.0f) : ServerPacket(SMSG_WEATHER, 4 + 4 + 1),
+                Raw(true), RawWeatherId(rawWeatherId), Intensity(intensity) { }
 
             WorldPacket const* Write() override;
 
             bool Abrupt = false;
+            bool Raw = false;
+            uint32 RawWeatherId = 0;
             float Intensity = 0.0f;
             WeatherState WeatherID = WeatherState(0);
         };
