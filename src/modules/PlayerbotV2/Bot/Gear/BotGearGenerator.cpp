@@ -660,6 +660,10 @@ void Initialize()
             // AllowableClass (0 / -1 = anyone) and the class of the item's set: another class's tier 3 piece is open to all in the data.
             if (!::Playerbot::Gear::ClassMayWear(&tpl, cls))
                 continue;
+            // Hunter bots use bows / guns / crossbows only. Keep thrown items out of their pool even if
+            // the proficiency mask or item data changes; warriors and rogues keep their thrown weapons.
+            if (::Playerbot::Gear::IsForbiddenHunterRanged(&tpl, cls))
+                continue;
 
             // Weapon proficiency (mask table above).
             if (tpl.GetClass() == ITEM_CLASS_WEAPON)
@@ -1238,6 +1242,10 @@ ItemTemplate const* PickLivePiece(GearGenerationContext const& ctx, uint8 slot, 
     {
         ItemTemplate const* tpl = sObjectMgr->GetItemTemplate(piece.entry);
         if (!tpl || !GearQualityAllowed(tpl, ctx) || tpl->GetQuality() < ITEM_QUALITY_UNCOMMON || ::Playerbot::Gear::IsPvpItem(tpl))
+            continue;
+        // LiveGearPool is shared by every class. Its ranged slot contains thrown items seen on
+        // warriors/rogues; they must not enter a hunter bot's candidate options.
+        if (::Playerbot::Gear::IsForbiddenHunterRanged(tpl, ctx.cls))
             continue;
         if (!InventoryTypeFitsSlot(slot, tpl->GetInventoryType()) || !IsBotWearableItemId(piece.entry) || !InSeason(piece.entry))
             continue;

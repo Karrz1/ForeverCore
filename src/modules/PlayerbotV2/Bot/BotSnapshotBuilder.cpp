@@ -3859,6 +3859,11 @@ std::shared_ptr<BotSnapshot const> BotSnapshotBuilder::Build(Player* p, BotAI* b
         // from the upgrade rule. Audit 2026-05-22.
         ii.item_level = static_cast<uint16>(item->GetItemLevel(p));
         ii.equip_slot = const_cast<Player*>(p)->FindEquipSlot(item, NULL_SLOT, /*swap*/ true);
+        // Bot hunter ranged pool is bows/guns/crossbows only. A thrown weapon is class-equippable,
+        // so FindEquipSlot accepts it; clear its slot here so bag auto-upgrades (/upgrades,
+        // upgrades_pending, MaintainAutoEquipUpgrades, EquipUpgradeFire) cannot put it back on.
+        if (ii.equip_slot != 0xFF && ::Playerbot::Gear::IsForbiddenHunterRanged(item->GetTemplate(), p->GetClass()))
+            ii.equip_slot = 0xFF;
         // Clamp non-equipment destinations to "not equippable". FindEquipSlot
         // returns bag slots (30-33) for CONTAINERS and profession-tool slots
         // for tools — but snapshot equipped[] is sized EQUIPMENT_SLOT_END
