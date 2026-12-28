@@ -36,6 +36,7 @@ What is in this folder (repack\bot-bridge\)
   models.txt              the model behind each tier of the launcher's AI BOTS tab (you can change them)
   backup.txt              optional: a second service for when your PC is too slow or Ollama is off (empty = never used)
   api.txt                 optional: your own AI service INSTEAD of Ollama (empty = Ollama on this PC)
+  chat.txt                optional: bot chat voice settings (leave both values empty for classic bot chat)
   BOT_BRIDGE.md           the full technical guide: every file, field, action and limit
 
 What you need
@@ -173,6 +174,12 @@ In the launcher's AI BOTS tab, the AI service... button:
   read the events and write the replies (BOT_BRIDGE.md; bot_bridge_example.py is the starting point). Start your program
   yourself while the realm runs.
 By hand: api.txt here or in server\BotBridge\ (url, model, key) does the same as "My own AI service".
+
+Chat voice (optional): for clean, natural bot chat, put chat.txt in server\BotBridge\ with the line
+`chat_style = grounded`. Grounded chat also turns typos off by itself.
+To keep classic bot chat but stop injected typos, put `typos = off` in chat.txt and leave chat_style empty.
+Restart the bot bridge after editing chat.txt to apply the change. Remove chat.txt, or leave both values empty and restart,
+to go back to classic bot chat.
 
 To turn it off
 --------------

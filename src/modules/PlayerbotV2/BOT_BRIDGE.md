@@ -194,7 +194,8 @@ that API works too (LM Studio, Open WebUI, a model on a second PC; `--url`, `--m
   not in `spells` and quests nobody offers are left out.
 - Lines that give the bot away as a program, slurs, threats and sexual lines are never said. Swearing is kept only when the
   chat_in says `swearing`, otherwise it is masked the way the game's filter does (`f***`); `--no-swearing` masks it always.
-- An answer waits as long as a person needs to type it (`--no-typing-delay` turns that off), with now and then a small typo.
+- An answer waits as long as a person needs to type it (`--no-typing-delay` turns that off), with now and then a small typo
+  (set `typos = off` in `chat.txt` or run with `--no-typos` to turn injected typos off).
 - When the model isn't running or is too slow, the bot gets a short fixed answer.
 Which model fits which PC (Low lfm3:1.7b, Medium llama3.1:8b, High gemma4:12b, no graphics card llama3.2:1b, all free; Qwen
 3.5, more Gemma 4 and others in the launcher's Model list; each tier's pick and its chat test score are at the top of the list) is in the player guide (`BOT_BRIDGE_PLAYERS.txt`); the list is
@@ -202,8 +203,10 @@ Which model fits which PC (Low lfm3:1.7b, Medium llama3.1:8b, High gemma4:12b, n
 - Thinking models are asked to answer at once (`reasoning_effort: "none"`; a service that refuses the field is asked
   without it). Left to think, they spend the whole answer on hidden reasoning and the content comes back empty.
 Options: `--url`, `--model`, `--key`, `--workers` (model calls at once, default 2), `--timeout`, `--no-actions`, `--no-swearing`,
-`--no-typing-delay`, `--minds`, `--think` (let thinking models think), `--log FILE` (also write what it prints to a file),
-`--backup-url`, `--backup-model`, `--backup-key` (or `BOT_BRIDGE_BACKUP_KEY`).
+`--chat-style default|grounded` (grounded uses the clean natural preset and forces typos off), `--no-typos` (turn off injected
+letter-swap typos; with `default` style, existing writing styles still apply), `--no-typing-delay`, `--minds`, `--think` (let
+thinking models think), `--log FILE` (also write what it prints to a file), `--backup-url`, `--backup-model`, `--backup-key`
+(or `BOT_BRIDGE_BACKUP_KEY`).
 
 Chat test set: `tools/bot_bridge_eval.py` scores a model on `tools/bot_bridge_eval_cases.jsonl` (45 cases: talk, Russian,
 honest "what are you doing", orders, trades and full bags, refusals, group orders, guild asks, safety) through this program's
@@ -223,9 +226,19 @@ the program (`url = `, `model = `, `key = `; the repack ships it empty, from `to
 busy that the player would get the quick fixed line; then that line goes to that service, which may charge for it. Bots'
 talk with each other and channel posts never use it. program.log says "backup service answers (why; N so far)".
 
+Chat voice (optional, off by default): `chat.txt` in the same simple `key = value` format with `#` comments. `chat_style` is
+`default` (classic bot writing styles) or `grounded` (clean, natural player chat), and `typos` is `on` or `off`. CLI options
+`--chat-style` and `--no-typos` override the file. `server\BotBridge\chat.txt` takes priority over `chat.txt` next to the
+program, empty values fall through to the next source, invalid values log a warning and use the default, and unknown keys are
+ignored. `grounded` replaces the stored writing style at runtime, skips the lower/lazy capitalization and period transform,
+and forces typos off even when `typos = on`; the log prints the effective setting, for example
+`chat voice: grounded, typos off`. No saved persona files, memories, or opinions are rewritten, removing `chat.txt` restores
+classic behavior, and raid lines are unchanged because they already had no injected typos.
+
 In the repack both programs, this guide, the player guide (`BOT_BRIDGE_PLAYERS.txt`, as `README.txt`) and
-`tools/bot_bridge_models.txt` (as `models.txt`), `tools/bot_bridge_backup.txt` (as `backup.txt`) and `tools/bot_bridge_api.txt`
-(as `api.txt`) are in `repack\bot-bridge\`. The launcher's AI BOTS tab (`repack/launcher/AiBots.cs`,
+`tools/bot_bridge_models.txt` (as `models.txt`), `tools/bot_bridge_backup.txt` (as `backup.txt`),
+`tools/bot_bridge_api.txt` (as `api.txt`) and `tools/bot_bridge_chat.txt` (as `chat.txt`) are in `repack\bot-bridge\`. The
+launcher's AI BOTS tab (`repack/launcher/AiBots.cs`,
 `AiBotsTab.cs`) runs the program for players: it takes its tiers from `models.txt`, keeps its choice in `config\ai-bots.txt`,
 writes the bridge lines into the player's `zz-9-local.conf`, and starts the program with the launcher's own Python
 (`ai-bots\python`, python.org's embeddable package, SHA-256 checked against python.org's own list) whenever the realm runs;

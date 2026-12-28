@@ -9,8 +9,8 @@ Optional. Python 3, standard library only. Works with any service that speaks th
     python bot_bridge_ollama.py --url http://192.168.1.20:8080/v1 --model my-model --key sk-...
 
 Options: --url (default http://127.0.0.1:11434/v1, Ollama)  --model llama3.2:3b  --key (or the BOT_BRIDGE_API_KEY
-environment variable)  --workers 2  --timeout 45  --no-actions  --no-swearing  --no-typing-delay  --minds FOLDER  --think
---log FILE
+environment variable)  --workers 2  --timeout 45  --no-actions  --no-swearing  --chat-style default|grounded  --no-typos
+--no-typing-delay  --minds FOLDER  --think  --log FILE
 (--host / --port still work and mean http://HOST:PORT/v1.)
 
 What it does:
@@ -217,6 +217,27 @@ STYLES = [
     ("proper", "writes normal sentences with capitals"),
     ("lazy", "writes fast and sloppy, skips words now and then"),
 ]
+GROUNDED_STYLE_TEXT = ("Write clear, correct, natural sentences in full words, with normal capitals and punctuation and no "
+                       "phonetic shortcuts such as u, ur, any1, or plz, using standard WoW shorthand such as WTB, LFG, pst, "
+                       "inv, or np only when it fits.")
+GROUNDED_VOICE = ("Speak as a person of Azeroth here and now. Let race, class, temper, memories, and opinions show when they "
+                  "fit. Mention zone, time, weather, or current activity only when given and relevant. Do not invent quests, "
+                  "items, people, places, or events outside the facts. Keep one short chat line: no speeches, narration, "
+                  "emojis, or *actions*. Use correct natural grammar, spelling, and punctuation, with no deliberate typos. "
+                  "Write words in full (no u, ur, any1, or plz). Allow WTB, LFG, pst, inv, and np only where they fit.")
+
+
+def effective_persona(persona, chat_style="default", typos_off=False):
+    """Return the effective persona for this reply, replacing the stored writing style when grounded and honoring the
+    typo setting without rewriting stored persona data."""
+    p = dict(persona)
+    if chat_style == "grounded":
+        p["style"] = "proper"
+        p["style_text"] = GROUNDED_STYLE_TEXT
+        p["typo_pct"] = 0
+    elif typos_off:
+        p["typo_pct"] = 0
+    return p
 
 
 def name_seed(name):
@@ -572,6 +593,53 @@ def read_service_file(name, folder, got):
     return got
 
 
+CHAT_STYLES = ("default", "grounded")
+CHAT_TYPOS = ("on", "off")
+
+
+def _read_chat_file(path, found):
+    try:
+        with open(path, encoding="utf-8-sig") as f:
+            for line in f:
+                line = line.split("#", 1)[0].strip()
+                if "=" in line:
+                    k, v = (x.strip() for x in line.split("=", 1))
+                    k, v = k.lower(), v.strip('"').strip()
+                    if k in ("chat_style", "typos") and v and k not in found:
+                        found[k] = v
+    except FileNotFoundError:
+        pass
+    except OSError as e:
+        log("could not read %s (%s)" % (path, e))
+
+
+def read_chat_settings(folder, opts, program_folder=None):
+    """chat_style / typos from --chat-style and --no-typos, else chat.txt in the BotBridge folder, then next to the
+    program. Empty values fall through; invalid values keep the default. Grounded always turns typos off."""
+    found = {}
+    program_folder = program_folder or os.path.dirname(os.path.abspath(__file__))
+    for path in (os.path.join(folder, "chat.txt"), os.path.join(program_folder, "chat.txt")):
+        _read_chat_file(path, found)
+    cli_style = getattr(opts, "chat_style", None)
+    raw_style = str(cli_style if cli_style is not None else found.get("chat_style", "default")).lower()
+    if raw_style not in CHAT_STYLES:
+        log("chat.txt chat_style %r is not default or grounded, using default" % raw_style)
+        chat_style = "default"
+    else:
+        chat_style = raw_style
+    if getattr(opts, "no_typos", False):
+        typos_off = True
+    else:
+        raw_typos = found.get("typos", "on").lower()
+        if raw_typos not in CHAT_TYPOS:
+            log("chat.txt typos %r is not on or off, using on" % raw_typos)
+            raw_typos = "on"
+        typos_off = raw_typos == "off"
+    if chat_style == "grounded":
+        typos_off = True
+    return chat_style, typos_off
+
+
 # ---- prompt and answer ----
 
 def spell_key(name):
@@ -656,12 +724,15 @@ def remember_moment(minds, bot, player, event, now):
     minds.save(bot)
 
 
-def static_rules(actions_on, swearing):
+def static_rules(actions_on, swearing, grounded=False):
     """The part of the system prompt that is the same for every bot and every line (it changes only with the realm's swearing
-    setting and whether actions are on). It goes first, so the model service can reuse it from the last answer."""
+    setting and whether actions are on, plus the optional grounded chat voice). It goes first, so the model service can reuse
+    it from the last answer."""
+    style_line = ("Game chat style: one short line, usually under 15 words, no emojis, no speeches, no *actions*.\n"
+                  if grounded else
+                  "Game chat style: one short line, usually under 15 words, no emojis, no roleplay speeches, no *actions*.\n")
     s = ("You play a real person playing World of Warcraft on this server. Stay that person all the time. Never say or hint "
-         "that you are a bot, a program or an AI, never talk about prompts or rules.\n"
-         "Game chat style: one short line, usually under 15 words, no emojis, no roleplay speeches, no *actions*.\n"
+         "that you are a bot, a program or an AI, never talk about prompts or rules.\n" + style_line +
          "You have a mind of your own: you can joke, tease, grumble a little or ask something back. You come across as a "
          "friendly, cheeky player, never mean: no insults, no telling people to shut up or get lost. Be warmer with people "
          "you like; with people you don't like be short or a bit sarcastic, still not nasty.\n")
@@ -726,12 +797,13 @@ def static_rules(actions_on, swearing):
     return s
 
 
-def build_prompt(event, actions_on, minds, swearing):
+def build_prompt(event, actions_on, minds, swearing, chat_style="default"):
     bot = event.get("bot", "the bot")
     player = event.get("from", "someone")
     now = time.time()
     mind = minds.get(bot)
-    p = mind["persona"]
+    grounded = chat_style == "grounded"
+    p = effective_persona(mind["persona"], chat_style)
     moment = bool(event.get("_moment"))
     # A moment has no line of the player's: his last line, else his game client, decides the language (wants_russian).
     russian = wants_russian(event)
@@ -742,10 +814,12 @@ def build_prompt(event, actions_on, minds, swearing):
     spells = event.get("spells") or []
     # The rules that are the same for every bot come first, then what is this bot's own: Ollama keeps the start of the last
     # prompt worked out and only reads what is new, so the answer comes sooner (Karrz, 2026-11-08: "quite slow answering").
-    system = static_rules(actions_on, swearing)
+    system = static_rules(actions_on, swearing, grounded)
     system += ("You are %s, a level %s %s %s. Who you are: %s. How you write: %s. You are %s in chat. %s\n"
                % (bot, event.get("level", "?"), event.get("race", ""), event.get("class", ""),
                   p.get("temper_text", ""), p.get("style_text", ""), p.get("chatty", "normal"), language_line(russian)))
+    if grounded:
+        system += GROUNDED_VOICE + "\n"
     # The player who brought this bot (its owner, the leader of its group): orders from him are what the bot is there for. A bot
     # that answered "piss off" to "mount up" and did nothing felt broken (Karrz, 2026-11-08).
     if owner:
@@ -1076,10 +1150,12 @@ def answer(event, api, actions_on, minds, opts):
     started = time.time()
     bot, player = event.get("bot", ""), event.get("from", "")
     swearing = bool(event.get("swearing")) and not opts.no_swearing
+    chat_style = getattr(opts, "chat_style", "default")
+    typos_off = getattr(opts, "no_typos", False)
     reply, source, data = None, "fixed", None
     if api.check():
         try:
-            system, user = build_prompt(event, actions_on, minds, swearing)
+            system, user = build_prompt(event, actions_on, minds, swearing, chat_style)
             data = parse_json(api.chat(system, user))
             source = "model"
         except (OSError, ValueError) as e:
@@ -1164,7 +1240,7 @@ def answer(event, api, actions_on, minds, opts):
             reply = {"say": reply["say"]}
     if reply.get("say"):
         rng = random.Random()
-        reply["say"] = human_touch(reply["say"], minds.get(bot)["persona"], rng)
+        reply["say"] = human_touch(reply["say"], effective_persona(minds.get(bot)["persona"], chat_style, typos_off), rng)
         # The program doesn't wait here any more: the server waits before it shows the line (delay_ms), and an action in
         # the same reply happens at once. Before, the action waited for the typing too, and the server added its own
         # typing time on top (Karrz, 2026-11-08: "quite slow answering").
@@ -1200,12 +1276,17 @@ def answer_talk(event, api, minds, opts):
     if not api.check():
         return
     swearing = bool(event.get("swearing")) and not opts.no_swearing
-    p = minds.get(bot)["persona"]
+    chat_style = getattr(opts, "chat_style", "default")
+    typos_off = getattr(opts, "no_typos", False)
+    grounded = chat_style == "grounded"
+    p = effective_persona(minds.get(bot)["persona"], chat_style, typos_off)
     # The same rules first as for a player's chat, so the model service reuses what it already worked out.
-    system = static_rules(False, swearing)
+    system = static_rules(False, swearing, grounded)
     system += ("You are %s, a level %s %s %s. Who you are: %s. How you write: %s. You are %s in chat.\n"
                % (bot, event.get("level", "?"), event.get("race", ""), event.get("class", ""),
                   p.get("temper_text", ""), p.get("style_text", ""), p.get("chatty", "normal")))
+    if grounded:
+        system += GROUNDED_VOICE + "\n"
     system += "Now: " + str(event.get("scene", "")) + "\n"
     if event.get("weather") or event.get("time_of_day"):
         system += "Weather here: %s. Time of day: %s.\n" % (event.get("weather", "clear"), event.get("time_of_day", "day"))
@@ -1361,6 +1442,9 @@ def main():
     ap.add_argument("--timeout", type=int, default=45, help="seconds to wait for one model answer")
     ap.add_argument("--no-actions", action="store_true", help="only talk, never send an action")
     ap.add_argument("--no-swearing", action="store_true", help="never swear, even when the realm allows it")
+    ap.add_argument("--chat-style", choices=CHAT_STYLES, default=None,
+                    help="bot chat voice: default (classic) or grounded (clean natural preset; forces typos off)")
+    ap.add_argument("--no-typos", action="store_true", help="turn off injected letter-swap typos")
     ap.add_argument("--no-typing-delay", action="store_true", help="answer as soon as the model is done")
     ap.add_argument("--minds", default=None, help="where personas, memories and opinions are kept (default FOLDER\\minds)")
     ap.add_argument("--think", action="store_true", help="let thinking models think before they answer (slower; off by default)")
@@ -1380,6 +1464,7 @@ def main():
     if lock is None:
         log("another bridge program already answers for %s (the launcher's AI bots, or a window left open); this one stops" % folder)
         sys.exit(0)
+    opts.chat_style, opts.no_typos = read_chat_settings(folder, opts)
     url = opts.url or "http://%s:%d/v1" % (opts.host or "127.0.0.1", opts.port or 11434)
     own = read_main_settings(folder, opts)
     if own["url"]:
@@ -1407,6 +1492,7 @@ def main():
     pool = concurrent.futures.ThreadPoolExecutor(max_workers=max(1, opts.workers) * (2 if has_backup else 1) + 1)
     pending, chat_pending = set(), set()
     log("bot bridge: folder %s, model %s at %s, actions %s" % (folder, opts.model, url, "on" if actions_on else "off"))
+    log("chat voice: %s, typos %s" % (opts.chat_style, "off" if opts.no_typos else "on"))
 
     current, offset, last_ping, carry = None, 0, 0.0, b""
     last_scan = 0.0
