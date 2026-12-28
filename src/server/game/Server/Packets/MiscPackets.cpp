@@ -334,6 +334,12 @@ WorldPacket const* Weather::Write()
     return &_worldPacket;
 }
 
+WorldPacket const* StartLightningStorm::Write()
+{
+    _worldPacket << uint32(LightningStormId);
+    return &_worldPacket;
+}
+
 void StandStateChange::Read()
 {
     _worldPacket >> As<uint8>(StandState);

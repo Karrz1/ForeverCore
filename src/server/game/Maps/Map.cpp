@@ -4530,7 +4530,10 @@ void Map::SendZoneWeather(uint32 zoneId, Player* player) const
     {
         auto itr = _zoneDynamicInfo.find(zoneId);
         if (itr == _zoneDynamicInfo.end())
+        {
+            player->SendLightningStormUpdate(0);
             return;
+        }
 
         SendZoneWeather(itr->second, player);
     }
@@ -4542,6 +4545,7 @@ void Map::SendZoneWeather(ZoneDynamicInfo const& zoneDynamicInfo, Player* player
     {
         WorldPackets::Misc::Weather weather(weatherId, zoneDynamicInfo.Intensity);
         player->SendDirectMessage(weather.Write());
+        player->SendLightningStormUpdate(sWorld->getBoolConfig(CONFIG_WEATHER_OVERHAUL) ? GetLightningStormIdForWeatherState(weatherId) : 0);
     }
     else if (zoneDynamicInfo.DefaultWeather)
     {
@@ -4620,7 +4624,10 @@ void Map::SetZoneWeather(uint32 zoneId, WeatherState weatherId, float intensity)
         for (Map::PlayerList::const_iterator itr = players.begin(); itr != players.end(); ++itr)
             if (Player* player = itr->GetSource())
                 if (player->GetZoneId() == zoneId && !player->HasAuraType(SPELL_AURA_FORCE_WEATHER))
+                {
                     player->SendDirectMessage(weather.GetRawPacket());
+                    player->SendLightningStormUpdate(sWorld->getBoolConfig(CONFIG_WEATHER_OVERHAUL) ? GetLightningStormIdForWeatherState(weatherId) : 0);
+                }
     }
 }
 

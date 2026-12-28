@@ -318,6 +318,32 @@ float GetOverhaulPhaseIntensity(WeatherPhase phase)
     }
 }
 
+uint32 GetLightningStormIdForPhase(WeatherPhase phase)
+{
+    switch (phase)
+    {
+        case WeatherPhase::ThunderLight: return WEATHER_LIGHTNING_STORM_THUNDER_LIGHT;
+        case WeatherPhase::ThunderHeavy: return WEATHER_LIGHTNING_STORM_THUNDER_HEAVY;
+        default:                         return 0;
+    }
+}
+
+uint32 GetLightningStormIdForWeatherState(WeatherState state)
+{
+    switch (state)
+    {
+        case WEATHER_STATE_THUNDER_LIGHT: return WEATHER_LIGHTNING_STORM_THUNDER_LIGHT;
+        case WEATHER_STATE_THUNDER_HEAVY:
+        case WEATHER_STATE_THUNDERS:      return WEATHER_LIGHTNING_STORM_THUNDER_HEAVY;
+        default:                          return 0;
+    }
+}
+
+bool IsValidClientLightningStormId(uint32 lightningStormId)
+{
+    return lightningStormId >= 133 && lightningStormId <= 135;
+}
+
 WeatherPhase PhaseForLegacyWeather(WeatherType type, float intensity)
 {
     if (type == WEATHER_TYPE_FINE || intensity < 0.27f)
@@ -635,12 +661,14 @@ void Weather::SendWeatherUpdateToPlayer(Player* player)
 {
     WorldPackets::Misc::Weather weather(GetWeatherState(), m_intensity);
     player->SendDirectMessage(weather.Write());
+    player->SendLightningStormUpdate(GetLightningStormId());
 }
 
 void Weather::SendFineWeatherUpdateToPlayer(Player* player)
 {
     WorldPackets::Misc::Weather weather(WEATHER_STATE_FINE);
     player->SendDirectMessage(weather.Write());
+    player->SendLightningStormUpdate(0);
 }
 
 /// Send the new weather to all players in the zone
@@ -659,6 +687,17 @@ bool Weather::UpdateWeather()
     //- Returns false if there were no players found to update
     if (!m_map->SendZoneMessage(m_zone, weather.Write()))
         return false;
+
+    if (m_overhaul)
+    {
+        uint32 lightningStormId = GetLightningStormId();
+        for (MapReference const& ref : m_map->GetPlayers())
+        {
+            Player* player = ref.GetSource();
+            if (player->IsInWorld() && player->GetZoneId() == m_zone)
+                player->SendLightningStormUpdate(lightningStormId);
+        }
+    }
 
     ///- Log the event
     char const* wthstr;
@@ -722,6 +761,8 @@ bool Weather::UpdateWeather()
     }
 
     TC_LOG_INFO("misc", "Change the weather of zone {} to {}.", m_zone, wthstr);
+    if (m_overhaul)
+        TC_LOG_INFO("misc", "Weather lightning for zone {}: storm {} ({}).", m_zone, GetLightningStormId(), wthstr);
     sScriptMgr->OnWeatherChange(this, state, m_intensity);
     return true;
 }
@@ -765,6 +806,11 @@ void Weather::SetWeather(WeatherType type, float intensity)
     m_type = type;
     m_intensity = intensity;
     UpdateWeather();
+}
+
+uint32 Weather::GetLightningStormId() const
+{
+    return m_overhaul ? GetLightningStormIdForPhase(m_machine.Phase) : 0;
 }
 
 /// Get the sound number associated with the current weather

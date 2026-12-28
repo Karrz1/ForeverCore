@@ -135,6 +135,7 @@ public:
             { "unstuck",          HandleUnstuckCommand,          rbac::RBAC_PERM_COMMAND_UNSTUCK,          Console::Yes },
             { "wchange",          HandleChangeWeather,           rbac::RBAC_PERM_COMMAND_WCHANGE,          Console::No },
             { "wpreview",         HandleWeatherPreview,         rbac::RBAC_PERM_COMMAND_WCHANGE,          Console::No },
+            { "wlightning",       HandleLightningPreview,       rbac::RBAC_PERM_COMMAND_WCHANGE,          Console::No },
             { "mailbox",          HandleMailBoxCommand,          rbac::RBAC_PERM_COMMAND_MAILBOX,          Console::No },
         };
         return commandTable;
@@ -1766,7 +1767,43 @@ public:
 
         WorldPackets::Misc::Weather weather(WorldPackets::Misc::Weather::RawWeatherTag{}, rowId, intensity);
         player->SendDirectMessage(weather.Write());
+        player->SendLightningStormUpdate(sWorld->getBoolConfig(CONFIG_WEATHER_OVERHAUL) ? GetLightningStormIdForWeatherState(WeatherState(rowId)) : 0);
         handler->PSendSysMessage("Weather preview sent: row %u intensity %.2f", rowId, intensity);
+        return true;
+    }
+
+    static bool HandleLightningPreview(ChatHandler* handler, Optional<std::string_view> arg)
+    {
+        Player* player = handler->GetSession() ? handler->GetSession()->GetPlayer() : nullptr;
+        if (!player)
+            return false;
+
+        if (!arg)
+        {
+            handler->PSendSysMessage("Usage: .wlightning <133-135|off>");
+            handler->SetSentErrorMessage(true);
+            return false;
+        }
+
+        uint32 stormId = 0;
+        if (*arg != "off")
+        {
+            Optional<uint32> parsed = Trinity::StringTo<uint32>(*arg);
+            if (!parsed || !IsValidClientLightningStormId(*parsed))
+            {
+                handler->PSendSysMessage("Usage: .wlightning <133-135|off>");
+                handler->SetSentErrorMessage(true);
+                return false;
+            }
+            stormId = *parsed;
+        }
+
+        player->SendLightningStormUpdate(stormId);
+        TC_LOG_INFO("misc", "GM lightning preview for {} in zone {}: storm {}.", player->GetName(), player->GetZoneId(), stormId);
+        if (stormId)
+            handler->PSendSysMessage("Lightning storm preview: %u", stormId);
+        else
+            handler->PSendSysMessage("Lightning storm preview: off");
         return true;
     }
 

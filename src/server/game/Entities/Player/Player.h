@@ -1307,6 +1307,9 @@ class TC_GAME_API Player final : public Unit, public GridObject<Player>
         void SendSkyLights(bool restore = false);
         // the light this player's sky puts over an area light of the map they are on; 0: none
         int32 GetSkyOverrideLight(uint32 areaLightId) const;
+        // client Lightning.db2 storm currently active for this player, 0: none
+        uint32 GetActiveLightningStormId() const { return _activeLightningStormId; }
+        void SendLightningStormUpdate(uint32 desiredStormId);
         void SendSupercededSpell(uint32 oldSpell, uint32 newSpell) const;
         void SendTransferAborted(uint32 mapid, TransferAbortReason reason, uint8 arg = 0, int32 mapDifficultyXConditionID = 0) const;
 
@@ -3608,6 +3611,8 @@ class TC_GAME_API Player final : public Unit, public GridObject<Player>
         uint32 _pendingBindTimer;
 
         uint32 _activeCheats;
+
+        uint32 _activeLightningStormId = 0; // client Lightning.db2 storm currently active for this player, 0 = none; not persisted
 
         std::unique_ptr<Garrison> _garrison;
 

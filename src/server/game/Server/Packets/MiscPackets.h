@@ -444,6 +444,18 @@ namespace WorldPackets
             WeatherState WeatherID = WeatherState(0);
         };
 
+        class StartLightningStorm final : public ServerPacket
+        {
+        public:
+            explicit StartLightningStorm() : ServerPacket(SMSG_START_LIGHTNING_STORM, 4) { }
+            explicit StartLightningStorm(uint32 lightningStormId) : ServerPacket(SMSG_START_LIGHTNING_STORM, 4),
+                LightningStormId(lightningStormId) { }
+
+            WorldPacket const* Write() override;
+
+            uint32 LightningStormId = 0;
+        };
+
         class StandStateChange final : public ClientPacket
         {
         public:

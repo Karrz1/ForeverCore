@@ -27661,6 +27661,25 @@ int32 Player::GetSkyOverrideLight(uint32 areaLightId) const
     return skyLight;
 }
 
+void Player::SendLightningStormUpdate(uint32 desiredStormId)
+{
+    if (desiredStormId == _activeLightningStormId)
+        return;
+
+    uint32 previousStormId = _activeLightningStormId;
+
+    // Build 1.60.1.71542 answers SMSG_END_LIGHTNING_STORM with "End lightning storm." and
+    // then "Start Weather Lightning ID <invalid>." while strikes keep firing. A zero id on
+    // SMSG_START_LIGHTNING_STORM reaches the clean end path without that weather restart.
+    if (previousStormId)
+        SendDirectMessage(WorldPackets::Misc::StartLightningStorm(0).Write());
+
+    if (desiredStormId)
+        SendDirectMessage(WorldPackets::Misc::StartLightningStorm(desiredStormId).Write());
+
+    _activeLightningStormId = desiredStormId;
+}
+
 void Player::SendSkyLights(bool restore /*= false*/)
 {
     if (!IsInWorld() || GetMap()->Instanceable())

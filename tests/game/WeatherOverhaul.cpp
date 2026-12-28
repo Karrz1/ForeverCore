@@ -393,3 +393,35 @@ TEST_CASE("Overhaul raw weather rows normalize to legacy states for server consu
     CHECK(ToLegacyWeatherState(WEATHER_STATE_THUNDER_LIGHT) == WeatherState(86));
     CHECK(ToLegacyWeatherState(WEATHER_STATE_THUNDER_HEAVY) == WeatherState(86));
 }
+
+TEST_CASE("Overhaul lightning storm ids map only thunder phases and states", "[WeatherOverhaul]")
+{
+    CHECK(GetLightningStormIdForPhase(WeatherPhase::ThunderLight) == WEATHER_LIGHTNING_STORM_THUNDER_LIGHT);
+    CHECK(GetLightningStormIdForPhase(WeatherPhase::ThunderHeavy) == WEATHER_LIGHTNING_STORM_THUNDER_HEAVY);
+    CHECK(WEATHER_LIGHTNING_STORM_THUNDER_LIGHT == 133);
+    CHECK(WEATHER_LIGHTNING_STORM_THUNDER_HEAVY == 134);
+
+    WeatherPhase const nonThunderPhases[] = {
+        WeatherPhase::Clear, WeatherPhase::PreStorm,
+        WeatherPhase::LightRain, WeatherPhase::MediumRain, WeatherPhase::HeavyRain,
+        WeatherPhase::LightSnow, WeatherPhase::MediumSnow, WeatherPhase::HeavySnow, WeatherPhase::Blizzard,
+        WeatherPhase::LightSand, WeatherPhase::MediumSand, WeatherPhase::HeavySand
+    };
+    for (WeatherPhase phase : nonThunderPhases)
+        CHECK(GetLightningStormIdForPhase(phase) == 0);
+
+    CHECK(GetLightningStormIdForWeatherState(WEATHER_STATE_THUNDER_LIGHT) == 133);
+    CHECK(GetLightningStormIdForWeatherState(WEATHER_STATE_THUNDER_HEAVY) == 134);
+    CHECK(GetLightningStormIdForWeatherState(WEATHER_STATE_THUNDERS) == 134);
+    CHECK(GetLightningStormIdForWeatherState(WEATHER_STATE_PRE_STORM) == 0);
+    CHECK(GetLightningStormIdForWeatherState(WEATHER_STATE_FINE) == 0);
+    CHECK(GetLightningStormIdForWeatherState(WEATHER_STATE_HEAVY_RAIN) == 0);
+    CHECK(GetLightningStormIdForWeatherState(WEATHER_STATE_BLIZZARD) == 0);
+
+    CHECK(IsValidClientLightningStormId(133));
+    CHECK(IsValidClientLightningStormId(134));
+    CHECK(IsValidClientLightningStormId(135));
+    CHECK_FALSE(IsValidClientLightningStormId(0));
+    CHECK_FALSE(IsValidClientLightningStormId(132));
+    CHECK_FALSE(IsValidClientLightningStormId(136));
+}

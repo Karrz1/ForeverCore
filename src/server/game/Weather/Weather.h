@@ -55,6 +55,9 @@ inline constexpr uint32 WEATHER_OVERHAUL_TICK_INTERVAL = 2 * MINUTE * IN_MILLISE
 inline constexpr uint8 WEATHER_OVERHAUL_RAIN_SNOW_TICK_CAP = 12;
 inline constexpr uint8 WEATHER_OVERHAUL_SAND_TICK_CAP = 8;
 inline constexpr uint32 WEATHER_OVERHAUL_HEAVY_RAIN_ROW = 569;
+// Client Lightning.db2 ids (build 1.60.1.71542): 133 for light thunder, 134 for heavy thunder.
+inline constexpr uint32 WEATHER_LIGHTNING_STORM_THUNDER_LIGHT = 133;
+inline constexpr uint32 WEATHER_LIGHTNING_STORM_THUNDER_HEAVY = 134;
 
 enum WeatherState : uint32
 {
@@ -140,6 +143,9 @@ TC_GAME_API WeatherState ToLegacyWeatherState(WeatherState state);
 
 TC_GAME_API WeatherState GetOverhaulWeatherState(WeatherPhase phase);
 TC_GAME_API float GetOverhaulPhaseIntensity(WeatherPhase phase);
+TC_GAME_API uint32 GetLightningStormIdForPhase(WeatherPhase phase);
+TC_GAME_API uint32 GetLightningStormIdForWeatherState(WeatherState state);
+TC_GAME_API bool IsValidClientLightningStormId(uint32 lightningStormId);
 TC_GAME_API WeatherPhase PhaseForLegacyWeather(WeatherType type, float intensity);
 TC_GAME_API WeatherPhase AdvanceWeatherOverhaul(WeatherOverhaulMachine& machine, WeatherSeasonChances const& season, WeatherOverhaulData const& data, std::function<uint32(uint32, uint32)> const& rng);
 
@@ -160,6 +166,7 @@ class TC_GAME_API Weather
         void SetWeather(WeatherType type, float intensity);
 
         WeatherState GetWeatherState() const;
+        uint32 GetLightningStormId() const;
         bool IsOverhaulEnabled() const { return m_overhaul; }
         /// For which zone is this weather?
         uint32 GetZone() const { return m_zone; }
