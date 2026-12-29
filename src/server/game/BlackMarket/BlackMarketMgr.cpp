@@ -495,6 +495,7 @@ void BlackMarketEntry::PlaceBid(uint64 bid, Player* player, CharacterDatabaseTra
     _bidder = player->GetGUID().GetCounter();
 
     player->ModifyMoney(-static_cast<int64>(bid));
+    player->SaveSoon();
 
     CharacterDatabasePreparedStatement* stmt = CharacterDatabase.GetPreparedStatement(CHAR_UPD_BLACKMARKET_AUCTIONS);
 
