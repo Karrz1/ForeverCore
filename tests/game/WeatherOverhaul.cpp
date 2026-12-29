@@ -7,6 +7,8 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <iterator>
+#include <memory>
 #include <regex>
 #include <set>
 #include <string>
@@ -100,6 +102,26 @@ int FirstRowIndex(StartedEpisode const& episode, uint32 rowId)
         if (episode.Steps[i].RowId == rowId)
             return int(i);
     return -1;
+}
+
+bool HasStep(StartedEpisode const& episode, uint32 rowId, float intensity)
+{
+    for (WeatherOverhaulStep const& step : episode.Steps)
+        if (step.RowId == rowId && std::fabs(step.Intensity - intensity) <= 0.001f)
+            return true;
+    return false;
+}
+
+std::function<uint32(uint32, uint32)> SequenceRng(std::vector<uint32> values)
+{
+    auto next = std::make_shared<size_t>(0);
+    auto const sequence = std::make_shared<std::vector<uint32>>(std::move(values));
+    return [sequence, next](uint32 lo, uint32 hi)
+    {
+        if (*next >= sequence->size())
+            return lo;
+        return std::clamp((*sequence)[(*next)++], lo, hi);
+    };
 }
 
 uint32 TotalTicks(StartedEpisode const& episode)
@@ -250,21 +272,23 @@ TEST_CASE("Overhaul snow ladder reaches blizzard only when its cap and chance al
     StartedEpisode blizzard = StartOne(alpine, Season(0, 100, 0), 30, 12);
     REQUIRE(blizzard.Kind == WeatherEpisodeKind::Snow);
     REQUIRE(blizzard.Variant == WeatherEpisodeVariant::SnowBlizzard);
-    int r592 = FirstRowIndex(blizzard, 592);
     int r628 = FirstRowIndex(blizzard, 628);
     int r590 = FirstRowIndex(blizzard, 590);
     int r629 = FirstRowIndex(blizzard, 629);
     int r630 = FirstRowIndex(blizzard, 630);
     int r631 = FirstRowIndex(blizzard, 631);
     int r567 = FirstRowIndex(blizzard, 567);
-    CHECK(r592 >= 0);
-    CHECK(r592 < r628);
+    CHECK(r628 >= 0);
     CHECK(r628 < r590);
     CHECK(r590 < r629);
     CHECK(r629 < r630);
     CHECK(r630 < r631);
     CHECK(r631 < r567);
+    CHECK(blizzard.Steps.front().RowId == 628);
+    CHECK(blizzard.Steps.front().Intensity == 0.30f);
+    CHECK(HasStep(blizzard, 628, 0.50f));
     CHECK(blizzard.Steps.back().RowId == 628);
+    CHECK_FALSE(HasRow(blizzard, 592));
     CHECK(TotalTicks(blizzard) >= 11);
     CHECK(TotalTicks(blizzard) <= 18);
     for (WeatherOverhaulStep const& step : blizzard.Steps)
@@ -293,7 +317,8 @@ TEST_CASE("Overhaul snow ladder reaches blizzard only when its cap and chance al
         REQUIRE(light.Variant == WeatherEpisodeVariant::SnowLight);
         CHECK_FALSE(HasRow(light, 631));
         CHECK_FALSE(HasRow(light, 567));
-        CHECK(HasRow(light, 592));
+        CHECK_FALSE(HasRow(light, 592));
+        CHECK(HasStep(light, 628, 0.30f));
         CHECK(HasRow(light, 628));
         CHECK(TotalTicks(light) <= 7);
     }
@@ -400,9 +425,12 @@ TEST_CASE("Overhaul dry thunder uses overcast or clear bases with zero-storm end
 
 TEST_CASE("Overhaul templates never overlay storms on baked thunder rows and end clear of storm", "[WeatherOverhaul]")
 {
-    uint32 const bakedRows[] = { 487, 511, 589, 612, 613, 626, 635 };
+    uint32 const bakedRows[] = { 487, 589, 613, 626, 635 };
     for (uint32 row : bakedRows)
         CHECK(IsBakedThunderRow(row));
+    uint32 const retiredRows[] = { 511, 527, 592, 597, 612 };
+    for (uint32 row : retiredRows)
+        CHECK_FALSE(IsBakedThunderRow(row));
     uint32 const clearRows[] = { 538, 560, 567, 569, 585, 598, 603, 624, 632 };
     for (uint32 row : clearRows)
         CHECK_FALSE(IsBakedThunderRow(row));
@@ -431,6 +459,8 @@ TEST_CASE("Overhaul templates never overlay storms on baked thunder rows and end
                     for (uint8 s = 0; s < machine.StepCount; ++s)
                     {
                         WeatherOverhaulStep const& step = machine.Steps[s];
+                        bool const retired = std::find(std::begin(retiredRows), std::end(retiredRows), step.RowId) != std::end(retiredRows);
+                        CHECK_FALSE(retired);
                         if (IsBakedThunderRow(step.RowId))
                             CHECK(step.LightningStormId == 0);
                         CHECK(step.LightningStormId != 135);
@@ -442,6 +472,134 @@ TEST_CASE("Overhaul templates never overlay storms on baked thunder rows and end
         }
     }
     CHECK(episodeCount > 1000);
+}
+
+TEST_CASE("Overhaul fog and snow variants avoid addon-contradictory retired rows", "[WeatherOverhaul]")
+{
+    auto startWith = [](WeatherOverhaulData const& data, WeatherSeasonChances const& season, std::vector<uint32> sequence, int8 hour)
+    {
+        WeatherOverhaulMachine machine;
+        machine.ClearCooldown = 0;
+        AdvanceWeatherOverhaul(machine, season, data, SequenceRng(std::move(sequence)), hour);
+        REQUIRE(machine.Active);
+        return Snapshot(machine);
+    };
+
+    {
+        WeatherOverhaulData autumn = IsolatedProfile(WeatherProfileId::AutumnCoast);
+        autumn.FogChance = 100;
+        StartedEpisode squall = StartOne(autumn, Season(0, 0, 0), 45, 12);
+        REQUIRE(squall.Kind == WeatherEpisodeKind::Fog);
+        REQUIRE(squall.Variant == WeatherEpisodeVariant::FogDarkSquall);
+        CHECK(squall.PeakRowId == 569);
+        REQUIRE(squall.Steps.size() == 3);
+        CHECK(squall.Steps[0].RowId == 581);
+        CHECK(squall.Steps[0].LightningStormId == 0);
+        CHECK(squall.Steps[1].RowId == 569);
+        CHECK(squall.Steps[1].Intensity == 0.95f);
+        CHECK(squall.Steps[1].Ticks == 2);
+        CHECK(squall.Steps[1].LightningStormId == WEATHER_LIGHTNING_STORM_THUNDER_HEAVY);
+        CHECK(squall.Steps[2].RowId == 538);
+        CHECK_FALSE(HasRow(squall, 612));
+    }
+    {
+        WeatherOverhaulData mountain = IsolatedProfile(WeatherProfileId::MountainWild);
+        mountain.FogChance = 100;
+        StartedEpisode wind = StartOne(mountain, Season(0, 0, 0), 60, 12);
+        REQUIRE(wind.Kind == WeatherEpisodeKind::Fog);
+        REQUIRE(wind.Variant == WeatherEpisodeVariant::FogWind);
+        CHECK(wind.PeakRowId == 525);
+        REQUIRE(wind.Steps.size() == 3);
+        CHECK(wind.Steps[0].RowId == 538);
+        CHECK(wind.Steps[1].RowId == 525);
+        CHECK(wind.Steps[1].Intensity == 1.00f);
+        CHECK(wind.Steps[1].Ticks == 2);
+        CHECK(wind.Steps[2].RowId == 538);
+        CHECK_FALSE(HasRow(wind, 527));
+    }
+    {
+        WeatherOverhaulData marsh = IsolatedProfile(WeatherProfileId::ElvenMarsh);
+        marsh.FogChance = 100;
+        StartedEpisode sheltered = StartOne(marsh, Season(0, 0, 0), 36, 12);
+        REQUIRE(sheltered.Kind == WeatherEpisodeKind::Fog);
+        REQUIRE(sheltered.Variant == WeatherEpisodeVariant::FogSheltered);
+        CHECK(sheltered.PeakRowId == 525);
+        REQUIRE(sheltered.Steps.size() == 3);
+        CHECK(sheltered.Steps[0].RowId == 538);
+        CHECK(sheltered.Steps[1].RowId == 525);
+        CHECK(sheltered.Steps[1].Intensity == 1.00f);
+        CHECK(sheltered.Steps[1].Ticks == 3);
+        CHECK(sheltered.Steps[2].RowId == 538);
+        CHECK_FALSE(HasRow(sheltered, 511));
+    }
+    {
+        WeatherOverhaulData elven = IsolatedProfile(WeatherProfileId::GentleElven);
+        elven.FogChance = 100;
+        StartedEpisode creeping = startWith(elven, Season(0, 0, 0), { 22, 22, 2, 1 }, 12);
+        REQUIRE(creeping.Kind == WeatherEpisodeKind::Fog);
+        REQUIRE(creeping.Variant == WeatherEpisodeVariant::FogCreeping);
+        CHECK(creeping.PeakRowId == 525);
+        REQUIRE(creeping.Steps.size() == 3);
+        CHECK(creeping.Steps[0].RowId == 525);
+        CHECK(creeping.Steps[0].Ticks == 2);
+        CHECK(creeping.Steps[1].RowId == 538);
+        CHECK(creeping.Steps[1].Intensity == 0.85f);
+        CHECK(creeping.Steps[1].Ticks == 1);
+        CHECK(creeping.Steps[2].RowId == 525);
+        CHECK(creeping.Steps[2].Ticks == 1);
+        CHECK_FALSE(HasRow(creeping, 597));
+
+        StartedEpisode plain = startWith(elven, Season(0, 0, 0), { 22, 22, 2, 2 }, 12);
+        REQUIRE(plain.Variant == WeatherEpisodeVariant::FogCreeping);
+        REQUIRE(plain.Steps.size() == 2);
+        CHECK(plain.Steps[0].RowId == 525);
+        CHECK(plain.Steps[0].Ticks == 2);
+        CHECK(plain.Steps[1].RowId == 525);
+        CHECK(plain.Steps[1].Ticks == 1);
+        CHECK_FALSE(HasRow(plain, 597));
+        CHECK_FALSE(HasRow(plain, 538));
+    }
+    {
+        WeatherOverhaulData alpine = IsolatedProfile(WeatherProfileId::AlpineSnow);
+        alpine.SnowChance = 100;
+        alpine.ThundersnowChance = 100;
+        alpine.MaxSnowPeak = 3;
+        StartedEpisode baked = StartOne(alpine, Season(0, 100, 0), 1, 12);
+        REQUIRE(baked.Kind == WeatherEpisodeKind::Thundersnow);
+        REQUIRE(baked.Variant == WeatherEpisodeVariant::ThundersnowBaked);
+        CHECK(baked.PeakRowId == 589);
+        REQUIRE(baked.Steps.size() == 5);
+        CHECK(baked.Steps[0].RowId == 628);
+        CHECK(baked.Steps[0].Intensity == 0.30f);
+        CHECK(baked.Steps[0].Ticks == 1);
+        CHECK(baked.Steps[1].RowId == 635);
+        CHECK(baked.Steps[2].RowId == 589);
+        CHECK(baked.Steps[3].RowId == 590);
+        CHECK(baked.Steps[4].RowId == 628);
+        CHECK(baked.Steps[4].Intensity == 0.30f);
+        CHECK_FALSE(HasRow(baked, 592));
+
+        StartedEpisode overlay = startWith(alpine, Season(0, 100, 0), { 1, 1, 2, 1, 1, 1, 1, 1 }, 12);
+        REQUIRE(overlay.Kind == WeatherEpisodeKind::Thundersnow);
+        REQUIRE(overlay.Variant == WeatherEpisodeVariant::ThundersnowOverlay);
+        CHECK(overlay.PeakRowId == 567);
+        REQUIRE(overlay.Steps.size() == 11);
+        CHECK(overlay.Steps.front().RowId == 628);
+        CHECK(overlay.Steps.front().Intensity == 0.30f);
+        CHECK(overlay.Steps.front().Ticks == 1);
+        CHECK(overlay.Steps.back().RowId == 628);
+        CHECK(overlay.Steps.back().Intensity == 0.30f);
+        CHECK(overlay.Steps.back().Ticks == 1);
+        bool sawStorm = false;
+        for (WeatherOverhaulStep const& step : overlay.Steps)
+            if (step.RowId == 567)
+            {
+                sawStorm = true;
+                CHECK(step.LightningStormId == WEATHER_LIGHTNING_STORM_THUNDER_LIGHT);
+            }
+        CHECK(sawStorm);
+        CHECK_FALSE(HasRow(overlay, 592));
+    }
 }
 
 TEST_CASE("Overhaul night gating allows fireflies and sparkles only where approved", "[WeatherOverhaul]")
@@ -611,10 +769,8 @@ TEST_CASE("Overhaul legacy mappings and adapters cover every new row", "[Weather
     CHECK(ToLegacyWeatherState(WeatherState(625)) == WEATHER_STATE_LIGHT_RAIN);
     CHECK(ToLegacyWeatherState(WeatherState(579)) == WEATHER_STATE_MEDIUM_RAIN);
     CHECK(ToLegacyWeatherState(WeatherState(569)) == WEATHER_STATE_HEAVY_RAIN);
-    CHECK(ToLegacyWeatherState(WeatherState(612)) == WEATHER_STATE_HEAVY_RAIN);
     CHECK(ToLegacyWeatherState(WeatherState(585)) == WEATHER_STATE_THUNDERS);
     CHECK(ToLegacyWeatherState(WeatherState(586)) == WEATHER_STATE_THUNDERS);
-    CHECK(ToLegacyWeatherState(WeatherState(592)) == WEATHER_STATE_LIGHT_SNOW);
     CHECK(ToLegacyWeatherState(WeatherState(628)) == WEATHER_STATE_LIGHT_SNOW);
     CHECK(ToLegacyWeatherState(WeatherState(590)) == WEATHER_STATE_MEDIUM_SNOW);
     CHECK(ToLegacyWeatherState(WeatherState(629)) == WEATHER_STATE_MEDIUM_SNOW);
@@ -623,7 +779,7 @@ TEST_CASE("Overhaul legacy mappings and adapters cover every new row", "[Weather
     CHECK(ToLegacyWeatherState(WeatherState(567)) == WEATHER_STATE_HEAVY_SNOW);
     CHECK(ToLegacyWeatherState(WeatherState(589)) == WEATHER_STATE_LIGHT_SNOW);
     CHECK(ToLegacyWeatherState(WeatherState(635)) == WEATHER_STATE_LIGHT_SNOW);
-    for (uint32 fogRow : { 634u, 511u, 538u, 525u, 597u, 527u, 613u, 626u, 620u })
+    for (uint32 fogRow : { 634u, 538u, 525u, 613u, 626u, 620u })
         CHECK(ToLegacyWeatherState(WeatherState(fogRow)) == WEATHER_STATE_FOG);
     CHECK(ToLegacyWeatherState(WeatherState(599)) == WEATHER_STATE_LIGHT_SANDSTORM);
     CHECK(ToLegacyWeatherState(WeatherState(600)) == WEATHER_STATE_LIGHT_SANDSTORM);

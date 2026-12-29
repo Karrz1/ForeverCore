@@ -24,9 +24,10 @@
 -- 21 ScarredBadland, 22 JungleCoast, 23 JungleBasin, 24 SkyIsle, 25 CapitalTemperate, 26 CapitalArid.
 --
 -- Live-tested row notes for addon mismatches:
---   599, 600 are very light sand rows that stock addons do not recognize; 597 is fast fog an addon calls rain;
---   527 is windblown fog an addon calls sand (never used in deserts); 511 is sheltered fog with thunder/rain
---   sound and no visuals that an addon calls snow; 634 is pure freezing fog an addon calls snow.
+--   511, 527, 592, 597, 612 are retired from overhaul templates: client Weather.db2 types them
+--   as snow, sandstorm, sandstorm, rain, and clear, so installed addons showed snow, sand, sand,
+--   rain, and clear/fog instead of fog, fog, snow, fog, and heavy rain.
+--   634 is freezing fog that addons show as snow; it remains only as an optional lead-in to light snow.
 -- Rows 614-618 have zero intensity and no particles and are not used. Row 572 is excluded (far thunder only).
 
 SET @sql := IF((SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'game_weather_overhaul' AND COLUMN_NAME = 'profile_id') = 0,

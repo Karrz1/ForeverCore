@@ -80,11 +80,9 @@ namespace
     constexpr OverhaulRowInfo OverhaulRowTable[] =
     {
         { 487, 0.50f, true,  WEATHER_STATE_FINE,             WEATHER_TYPE_FINE,     "ashfall" },
-        { 511, 1.00f, true,  WEATHER_STATE_FOG,              WEATHER_TYPE_FINE,     "sheltered fog" },
         { 523, 1.00f, false, WEATHER_STATE_FINE,             WEATHER_TYPE_FINE,     "sparkles" },
         { 524, 0.50f, false, WEATHER_STATE_FINE,             WEATHER_TYPE_FINE,     "coastal breeze" },
         { 525, 1.00f, false, WEATHER_STATE_FOG,              WEATHER_TYPE_FINE,     "creeping mist" },
-        { 527, 0.50f, false, WEATHER_STATE_FOG,              WEATHER_TYPE_FINE,     "windblown fog" },
         { 528, 0.60f, false, WEATHER_STATE_FINE,             WEATHER_TYPE_FINE,     "ember wind" },
         { 529, 0.50f, false, WEATHER_STATE_FINE,             WEATHER_TYPE_FINE,     "rising wind" },
         { 538, 0.85f, false, WEATHER_STATE_FOG,              WEATHER_TYPE_FINE,     "fog" },
@@ -97,15 +95,12 @@ namespace
         { 586, 0.95f, false, WEATHER_STATE_THUNDERS,         WEATHER_TYPE_THUNDERS, "heavy thunderstorm" },
         { 589, 0.75f, true,  WEATHER_STATE_LIGHT_SNOW,       WEATHER_TYPE_SNOW,     "thundersnow mist" },
         { 590, 1.00f, false, WEATHER_STATE_MEDIUM_SNOW,      WEATHER_TYPE_SNOW,     "medium snow" },
-        { 592, 0.30f, false, WEATHER_STATE_LIGHT_SNOW,       WEATHER_TYPE_SNOW,     "light snow mist" },
-        { 597, 0.30f, false, WEATHER_STATE_FOG,              WEATHER_TYPE_FINE,     "fast fog" },
         { 598, 0.55f, false, WEATHER_STATE_MEDIUM_SANDSTORM, WEATHER_TYPE_STORM,    "sandstorm" },
         { 599, 0.30f, false, WEATHER_STATE_LIGHT_SANDSTORM,  WEATHER_TYPE_STORM,    "very light sandstorm" },
         { 600, 0.50f, false, WEATHER_STATE_LIGHT_SANDSTORM,  WEATHER_TYPE_STORM,    "light sandstorm" },
         { 601, 0.75f, false, WEATHER_STATE_MEDIUM_SANDSTORM, WEATHER_TYPE_STORM,    "sandstorm" },
         { 602, 1.00f, false, WEATHER_STATE_HEAVY_SANDSTORM,  WEATHER_TYPE_STORM,    "extreme sandstorm" },
         { 603, 0.75f, false, WEATHER_STATE_MEDIUM_SANDSTORM, WEATHER_TYPE_STORM,    "dust wall" },
-        { 612, 1.00f, true,  WEATHER_STATE_HEAVY_RAIN,       WEATHER_TYPE_RAIN,     "dark squall" },
         { 613, 1.00f, true,  WEATHER_STATE_FOG,              WEATHER_TYPE_FINE,     "storm mist" },
         { 620, 1.00f, false, WEATHER_STATE_FOG,              WEATHER_TYPE_FINE,     "firefly mist" },
         { 624, 1.00f, false, WEATHER_STATE_FINE,             WEATHER_TYPE_FINE,     "fireflies" },
@@ -905,7 +900,7 @@ namespace
                 machine.PeakRowId = 525;
                 AppendOverhaulStep(machine, 525, 1.00f, rng(2, 3), 0, cap);
                 if (rng(1, 2) == 1)
-                    AppendOverhaulStep(machine, 597, 0.30f, 1, 0, cap);
+                    AppendOverhaulStep(machine, 538, 0.85f, 1, 0, cap);
                 AppendOverhaulStep(machine, 525, 1.00f, 1, 0, cap);
                 break;
             case WeatherEpisodeVariant::FogStormMist:
@@ -918,21 +913,21 @@ namespace
                 AppendOverhaulStep(machine, 626, 1.00f, rng(2, 3), 0, cap);
                 break;
             case WeatherEpisodeVariant::FogWind:
-                machine.PeakRowId = 527;
+                machine.PeakRowId = 525;
                 AppendOverhaulStep(machine, 538, 0.85f, 1, 0, cap);
-                AppendOverhaulStep(machine, 527, 0.50f, rng(1, 2), 0, cap);
+                AppendOverhaulStep(machine, 525, 1.00f, rng(1, 2), 0, cap);
                 AppendOverhaulStep(machine, 538, 0.85f, 1, 0, cap);
                 break;
             case WeatherEpisodeVariant::FogDarkSquall:
-                machine.PeakRowId = 612;
+                machine.PeakRowId = 569;
                 AppendOverhaulStep(machine, 581, 1.00f, 1, 0, cap);
-                AppendOverhaulStep(machine, 612, 1.00f, rng(1, 2), 0, cap);
+                AppendOverhaulStep(machine, 569, 0.95f, rng(1, 2), WEATHER_LIGHTNING_STORM_THUNDER_HEAVY, cap);
                 AppendOverhaulStep(machine, 538, 0.85f, 1, 0, cap);
                 break;
             case WeatherEpisodeVariant::FogSheltered:
-                machine.PeakRowId = 511;
+                machine.PeakRowId = 525;
                 AppendOverhaulStep(machine, 538, 0.85f, 1, 0, cap);
-                AppendOverhaulStep(machine, 511, 1.00f, rng(1, 2), 0, cap);
+                AppendOverhaulStep(machine, 525, 1.00f, rng(2, 3), 0, cap);
                 AppendOverhaulStep(machine, 538, 0.85f, 1, 0, cap);
                 break;
             case WeatherEpisodeVariant::FogFireflyMist:
@@ -1026,17 +1021,17 @@ namespace
         {
             machine.Variant = WeatherEpisodeVariant::ThundersnowBaked;
             machine.PeakRowId = 589;
-            AppendOverhaulStep(machine, 592, 0.30f, 1, 0, cap);
+            AppendOverhaulStep(machine, 628, 0.30f, 1, 0, cap);
             AppendOverhaulStep(machine, 635, 0.85f, 1, 0, cap);
             AppendOverhaulStep(machine, 589, 0.75f, rng(1, 2), 0, cap);
             AppendOverhaulStep(machine, 590, 1.00f, 1, 0, cap);
-            AppendOverhaulStep(machine, 592, 0.30f, 1, 0, cap);
+            AppendOverhaulStep(machine, 628, 0.30f, 1, 0, cap);
             return;
         }
 
         machine.Variant = WeatherEpisodeVariant::ThundersnowOverlay;
         machine.PeakRowId = 567;
-        AppendOverhaulStep(machine, 592, 0.30f, rng(1, 2), 0, cap);
+        AppendOverhaulStep(machine, 628, 0.30f, rng(1, 2), 0, cap);
         AppendOverhaulStep(machine, 628, 0.50f, rng(1, 2), 0, cap);
         AppendOverhaulStep(machine, 590, 1.00f, rng(1, 2), 0, cap);
         AppendOverhaulStep(machine, 629, 0.75f, rng(1, 2), 0, cap);
@@ -1046,7 +1041,7 @@ namespace
         AppendOverhaulStep(machine, 629, 0.75f, 1, 0, cap);
         AppendOverhaulStep(machine, 590, 1.00f, 1, 0, cap);
         AppendOverhaulStep(machine, 628, 0.50f, 1, 0, cap);
-        AppendOverhaulStep(machine, 592, 0.30f, 1, 0, cap);
+        AppendOverhaulStep(machine, 628, 0.30f, 1, 0, cap);
     }
 
     void BuildSnowEpisode(WeatherOverhaulMachine& machine, WeatherOverhaulData const& data, std::function<uint32(uint32, uint32)> const& rng)
@@ -1067,12 +1062,12 @@ namespace
         {
             machine.Variant = WeatherEpisodeVariant::SnowLight;
             bool const lead = rng(1, 2) == 1;
-            uint8 const first592 = uint8(rng(1, 2));
+            uint8 const firstLight = uint8(rng(1, 2));
             uint8 const first628 = uint8(rng(1, 2));
             bool const after590 = rng(1, 100) <= 50;
             if (lead)
                 AppendOverhaulStep(machine, 634, 0.85f, 1, 0, cap);
-            AppendOverhaulStep(machine, 592, 0.30f, first592, 0, cap);
+            AppendOverhaulStep(machine, 628, 0.30f, firstLight, 0, cap);
             AppendOverhaulStep(machine, 628, 0.50f, first628, 0, cap);
             if (after590)
             {
@@ -1083,7 +1078,7 @@ namespace
             else
             {
                 machine.PeakRowId = 628;
-                AppendOverhaulStep(machine, 592, 0.30f, 1, 0, cap);
+                AppendOverhaulStep(machine, 628, 0.30f, 1, 0, cap);
             }
             return;
         }
@@ -1093,7 +1088,7 @@ namespace
         {
             machine.Variant = WeatherEpisodeVariant::SnowBlizzard;
             machine.PeakRowId = 631;
-            AppendOverhaulStep(machine, 592, 0.30f, rng(1, 2), 0, cap);
+            AppendOverhaulStep(machine, 628, 0.30f, rng(1, 2), 0, cap);
             AppendOverhaulStep(machine, 628, 0.50f, rng(1, 2), 0, cap);
             AppendOverhaulStep(machine, 590, 1.00f, rng(1, 2), 0, cap);
             AppendOverhaulStep(machine, 629, 0.75f, rng(1, 2), 0, cap);
@@ -1115,7 +1110,7 @@ namespace
             bool const lead = rng(1, 2) == 1;
             if (lead)
                 AppendOverhaulStep(machine, 634, 0.85f, 1, 0, cap);
-            AppendOverhaulStep(machine, 592, 0.30f, rng(1, 2), 0, cap);
+            AppendOverhaulStep(machine, 628, 0.30f, rng(1, 2), 0, cap);
             AppendOverhaulStep(machine, 628, 0.50f, rng(1, 2), 0, cap);
             AppendOverhaulStep(machine, 590, 1.00f, 1, 0, cap);
             AppendOverhaulStep(machine, 628, 0.50f, 1, 0, cap);
@@ -1124,19 +1119,19 @@ namespace
         {
             machine.Variant = WeatherEpisodeVariant::SnowMedium;
             machine.PeakRowId = 629;
-            AppendOverhaulStep(machine, 592, 0.30f, rng(1, 2), 0, cap);
+            AppendOverhaulStep(machine, 628, 0.30f, rng(1, 2), 0, cap);
             AppendOverhaulStep(machine, 628, 0.50f, rng(1, 2), 0, cap);
             AppendOverhaulStep(machine, 590, 1.00f, rng(1, 2), 0, cap);
             AppendOverhaulStep(machine, 629, 0.75f, rng(1, 2), 0, cap);
             AppendOverhaulStep(machine, 590, 1.00f, 1, 0, cap);
             AppendOverhaulStep(machine, 628, 0.50f, 1, 0, cap);
-            AppendOverhaulStep(machine, 592, 0.30f, 1, 0, cap);
+            AppendOverhaulStep(machine, 628, 0.30f, 1, 0, cap);
         }
         else
         {
             machine.Variant = WeatherEpisodeVariant::SnowHeavy;
             machine.PeakRowId = 567;
-            AppendOverhaulStep(machine, 592, 0.30f, rng(1, 2), 0, cap);
+            AppendOverhaulStep(machine, 628, 0.30f, rng(1, 2), 0, cap);
             AppendOverhaulStep(machine, 628, 0.50f, rng(1, 2), 0, cap);
             AppendOverhaulStep(machine, 590, 1.00f, rng(1, 2), 0, cap);
             AppendOverhaulStep(machine, 629, 0.75f, rng(1, 2), 0, cap);
@@ -1145,7 +1140,7 @@ namespace
             AppendOverhaulStep(machine, 630, 1.00f, 1, 0, cap);
             AppendOverhaulStep(machine, 590, 1.00f, 1, 0, cap);
             AppendOverhaulStep(machine, 628, 0.50f, 1, 0, cap);
-            AppendOverhaulStep(machine, 592, 0.30f, 1, 0, cap);
+            AppendOverhaulStep(machine, 628, 0.30f, 1, 0, cap);
         }
     }
 
