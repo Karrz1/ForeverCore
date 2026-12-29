@@ -4022,10 +4022,12 @@ void LogPlayerDeath(Player* vp, Unit* killer, BotAI const* vai)
     CountGroupAlive(vp->GetGroup(), vp, grp_alive, grp_total);
     Playerbot::V2::DeathCause::Note(vp->GetGUID().GetCounter(), fmt::format("{} by {} ({} dmg)", spell_txt, killer_txt, hit.amount));
     TC_LOG_INFO("playerbot.v2",
-        "[bot_death] ts={} {} ({}) map={} pos={:.1f},{:.1f},{:.1f} killer={} spell={} dmg={} overkill={} rule={} killer_at={} spell_data={} env={} class={} grp_alive={}/{}",
+        "[bot_death] ts={} {} ({}) map={} pos={:.1f},{:.1f},{:.1f} killer={} spell={} dmg={} overkill={} "
+        "rule={} killer_at={} spell_data={} env={} class={} grp_alive={}/{} level={} zone={} enemy_level={}",
         uint64(GameTime::GetGameTime()), vp->GetName(), vai ? "bot" : "player", vp->GetMapId(),
         vp->GetPositionX(), vp->GetPositionY(), vp->GetPositionZ(), killer_txt, spell_txt, hit.amount, hit.overkill,
-        rule ? rule : "-", killer_at, spell_data, env, uint32(vp->GetClass()), grp_alive, grp_total);
+        rule ? rule : "-", killer_at, spell_data, env, uint32(vp->GetClass()), grp_alive, grp_total,
+        vp->GetLevel(), vp->GetZoneId(), killer && killer != vp ? killer->GetLevelForTarget(vp) : 0u);
 
     if (vai)
     {
