@@ -3979,7 +3979,8 @@ std::shared_ptr<BotSnapshot const> BotSnapshotBuilder::Build(Player* p, BotAI* b
             // item only re-triggers the dialog for QUEST_STATUS_NONE.
             if (uint32 start_qid = tmpl->GetStartQuest())
             {
-                if (p->GetQuestStatus(start_qid) == QUEST_STATUS_NONE)
+                // CanTakeQuest checks eligibility. CanAddQuest also needs a free slot, just as for NPC offers.
+                if (p->GetQuestStatus(start_qid) == QUEST_STATUS_NONE && p->SatisfyQuestLog(false))
                 {
                     if (Quest const* q = sObjectMgr->GetQuestTemplate(start_qid))
                     {
