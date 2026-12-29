@@ -198,7 +198,9 @@ bool LootDrainFire(BotSnapshotView const& s, BotAI& ai, GroupSnapshotView const&
                 const float dy = c->GetPositionY() - by;
                 const float dz = c->GetPositionZ() - bz;
                 const float dist = std::sqrt(dx*dx + dy*dy + dz*dz);
-                if (dist <= kLootRange)
+                // A corpse on the other side of a wall can still be within loot range.
+                if (dist <= kLootRange && (!s.is_in_instance() ||
+                    p->IsWithinLOS(c->GetPositionX(), c->GetPositionY(), c->GetPositionZ())))
                 {
                     // First-in-chain hesitation: when we're in range but
                     // haven't yet emitted a loot for this drain sequence,
@@ -457,6 +459,17 @@ bool LootDrainFire(BotSnapshotView const& s, BotAI& ai, GroupSnapshotView const&
                             "[loot_walk_give_up] {} corpse={} entry={} dist={:.0f}y unreachable",
                             s.name(), corpse_walk_low, c->GetEntry(), dist);
                         ai.clear_loot_corpse_walk(corpse_walk_low);
+                        q.pop_front();
+                        continue;
+                    }
+                    // Keep the walk deadline running, but give the next corpse a turn while this destination is on cooldown.
+                    if (s.is_in_instance() && ai.move_refused_recently(c->GetPositionX(), c->GetPositionY(), c->GetPositionZ(), s.published_at_ms()))
+                    {
+                        if (rotate_sentinel == c->GetGUID())
+                            return;
+                        if (rotate_sentinel.IsEmpty())
+                            rotate_sentinel = c->GetGUID();
+                        q.push_back(q.front());
                         q.pop_front();
                         continue;
                     }
