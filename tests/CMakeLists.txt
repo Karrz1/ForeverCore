@@ -78,6 +78,8 @@ if(NOT BUILD_PLAYERBOT_V2)
     ClassicWorldPvp.cpp
     ClassicTownErrand.cpp
     ClassicAhLive.cpp
+    ClassicRecipeRequirement.cpp
+    ClassicPetTrainingBudget.cpp
     AiWorkerPoolUnregister.cpp)
   foreach(_test_source ${TESTS_MODULE_ONLY_SOURCES})
     set_source_files_properties(${CMAKE_CURRENT_SOURCE_DIR}/game/${_test_source} PROPERTIES HEADER_FILE_ONLY TRUE)

@@ -106,8 +106,37 @@ namespace PathBudget
     bool Refused();
 }
 
+// What a trainer pass actually did, for exact replies: hunter spells learned, pet training spells bought, and pet
+// abilities the active hunter pet learned (plus why it learned none when training spells were bought for it).
+struct TrainerTrainReport
+{
+    bool valid_trainer = false;
+    std::string trainer_name;
+    std::vector<std::string> hunter_spells;
+    std::vector<std::string> pet_train_spells;
+    std::vector<std::string> pet_spells;
+    uint32 already_known = 0;
+    uint32 skipped = 0;
+    uint32 pet_skipped = 0;
+    bool has_live_pet = false;
+    std::string pet_name;
+    uint8 pet_level = 0;
+    bool offers_pet_training = false;
+    // 0 = none, 1 = pet level too low, 2 = not enough training points, 3 = wrong pet family.
+    uint8 pet_block_reason = 0;
+};
+
+// What a vendor recipe pass actually bought, for exact replies.
+struct VendorRecipeReport
+{
+    bool valid_vendor = false;
+    std::string vendor_name;
+    std::vector<std::string> bought_items;
+    uint32 bought_count = 0;
+};
+
 // API: thin facade over Player and friends. Constructed transiently per call
-// (cheap — just a pointer wrapper). All methods run on the world thread; calling
+// (cheap - just a pointer wrapper). All methods run on the world thread; calling
 // from any other thread is a programming error and asserts in debug builds.
 class API
 {
@@ -757,9 +786,11 @@ public:
     // Returns OutOfRange when the vendor doesn't sell that item; otherwise
     // same Result envelope as vendor_buy_by_slot.
     Result vendor_buy_by_entry(ObjectGuid npc, uint32 item_entry, uint32 count = 1);
-    // Buys every profession recipe the vendor sells that this bot can learn (skill line trained, skill value reaches the recipe's
-    // minimum, recipe unknown yet, affordable). World bots idling at a vendor (idle:buy_recipes) and the "buy recipes" order.
-    Result vendor_buy_recipes(ObjectGuid npc);
+    // Buys every profession recipe the vendor sells that this bot can learn (the recipe item's own skill requirement met, recipe
+    // unknown yet, not already carried, affordable). Playerbot.World idlers at a vendor (idle:buy_recipes) and the "buy recipes" order.
+    Result vendor_buy_recipes(ObjectGuid npc, VendorRecipeReport* out = nullptr);
+    // True when the vendor's list includes a recipe this bot can learn right now (no purchase).
+    bool vendor_sells_learnable_recipe(ObjectGuid npc);
     // Equip an item from `from_bag/from_slot` into the equipment slot
     // `to_slot` (0=Head, 1=Neck, ..., 17=Ranged etc — see EquipmentSlots).
     // The item already at the destination is swapped back into the source.
@@ -1147,10 +1178,9 @@ public:
     // slot destroyed just before; a piece that cannot be worn leaves the old one on. The slots the outfit does not use are cleared only when
     // every piece went on (`complete`). Returns the number of equipped items removed. For a world bot under level 10 that wears a generated set.
     uint32 reset_to_starter_gear(bool& complete);
-    Result trainer_buy_all_available(ObjectGuid trainer_npc,
-                                     uint32* out_learned = nullptr,
-                                     uint32* out_already = nullptr,
-                                     uint32* out_skipped = nullptr);
+    // Learns every trainer spell the bot is eligible for, buys pet training spells for the active hunter pet, and teaches the
+    // pet the abilities it can take within pet level, family and training-point budget. Fills `out` with the real result.
+    Result trainer_buy_all_available(ObjectGuid trainer_npc, TrainerTrainReport* out = nullptr);
 
     // ---- Mail --------------------------------------------------------
     // All four mail commands take the mailbox guid (a GameObject of type

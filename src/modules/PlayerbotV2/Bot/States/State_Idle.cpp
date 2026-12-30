@@ -20120,40 +20120,29 @@ bool AutoactDispatch(BotSnapshotView const& s, BotAI& ai,
             const bool sparse_recipes = s.raw().spellbook.known_recipes.size() < 12;
             if (has_any_prof && sparse_recipes)
             {
-                if (auto const* tr = s.nearest_npc_with_flag(UNIT_NPC_FLAG_TRAINER))
+                const uint32 now_ms_tt = GameTime::GetGameTimeMS();
+                const float kAttract = _prof_mode ? 200.0f : 40.0f;
+                for (NearbyUnit const* tr : s.npcs_with_flag_within(UNIT_NPC_FLAG_TRAINER, kAttract))
                 {
-                    // Skip the walk-attract if the nearest trainer is
-                    // already failed-locked by idle:trainer (15min). The
-                    // nearest_npc_with_flag returns a SINGLE NPC; without
-                    // this guard the bot would walk back to a trainer that
-                    // can teach it nothing, idle there until something
-                    // else moves it, then walk back again. Lockout expires
-                    // naturally — by then the bot has typically leveled or
-                    // travelled and re-evaluates against a different
-                    // nearest NPC.
-                    const uint32 now_ms_tt = GameTime::GetGameTimeMS();
+                    if (!tr) continue;
+                    // Skip trainers already locked out by idle:trainer. Every trainer in attract range is considered (nearest
+                    // first) so one locked profession trainer does not hide the class or pet trainer beside it. Lockout expires
+                    // naturally - by then the bot has typically leveled or travelled and re-evaluates.
                     if (ai.action_recently_tried(BotAI::ActionKind::TrainerLearn,
                                                  tr->guid.GetCounter(), now_ms_tt))
+                        continue;
+                    const float dx = tr->x - bx, dy = tr->y - by, dz = tr->z - bz;
+                    const float dsq = dx*dx + dy*dy + dz*dz;
+                    const float interact = BotSnapshotView::npc_interact_dist(*tr);
+                    if (dsq > interact * interact)
                     {
-                        // fall through — other rules below may still fire
-                    }
-                    else
-                    {
-                        const float kAttract = _prof_mode ? 200.0f : 40.0f;
-                        const float kAttractSq = kAttract * kAttract;
-                        constexpr float kNoActSq = 25.0f;       // 5y² — already in interact range
-                        const float dx = tr->x - bx, dy = tr->y - by, dz = tr->z - bz;
-                        const float dsq = dx*dx + dy*dy + dz*dz;
-                        if (dsq <= kAttractSq && dsq > kNoActSq)
-                        {
-                            const float dist = std::sqrt(dsq);
-                            const float scale = (dist - 4.0f) / dist;
-                            const float tx = bx + (tr->x - bx) * scale;
-                            const float ty = by + (tr->y - by) * scale;
-                            emit.move_to(tx, ty, tr->z, /*run*/ true);
-                            ai.set_last_rule_fired("idle:travel_to_trainer");
-                            return true;
-                        }
+                        const float dist = std::sqrt(dsq);
+                        const float scale = (dist - interact) / dist;
+                        const float tx = bx + (tr->x - bx) * scale;
+                        const float ty = by + (tr->y - by) * scale;
+                        emit.move_to(tx, ty, tr->z, /*run*/ true);
+                        ai.set_last_rule_fired("idle:travel_to_trainer");
+                        return true;
                     }
                 }
             }

@@ -585,6 +585,10 @@ public:
     void       set_trainer_state_stamp(uint32 v) { trainer_state_stamp_ = v; }
     uint32     trainer_state_ms() const { return trainer_state_ms_; }
     void       set_trainer_state_ms(uint32 v) { trainer_state_ms_ = v; }
+    uint32     buy_recipe_state_stamp() const { return buy_recipe_state_stamp_; }
+    void       set_buy_recipe_state_stamp(uint32 v) { buy_recipe_state_stamp_ = v; }
+    uint32     buy_recipe_state_ms() const { return buy_recipe_state_ms_; }
+    void       set_buy_recipe_state_ms(uint32 v) { buy_recipe_state_ms_ = v; }
 
     // Owner-pinned AOE preference. When true, spec rotations should bias
     // toward AoE abilities (Multi-Shot, Whirlwind, Consecration) even on
@@ -3057,6 +3061,8 @@ public:
                                // every tick.
         QuestAreaTrigger = 64, // target = the AreaTrigger id. idle:quest_areatrigger:in: the bot inside an exploration trigger says so as a
                                // client does (CMSG_AREA_TRIGGER), once per trigger per 5 s while the objective stays open.
+        BuyRecipes      = 65,  // target = vendor NPC guid_low. One recipe-buy pass per vendor per 5 min, waived when the bot's
+                               // learning state (level, skills, pet) changes so reaching a recipe's skill rank rechecks at once.
     };
     static constexpr uint32 kActionRetryLockoutMs = 5u * 60u * 1000u;
     // Per-kind cooldown override — most actions use the 5 min default, but
@@ -3936,6 +3942,8 @@ private:
     ObjectGuid     last_trained_trainer_;
     uint32         trainer_state_stamp_ = 0;
     uint32         trainer_state_ms_ = 0;
+    uint32         buy_recipe_state_stamp_ = 0;
+    uint32         buy_recipe_state_ms_ = 0;
     uint8          last_train_level_ = 0;
     bool           aoe_preference_   = false;
     bool           aoe_denied_       = false;

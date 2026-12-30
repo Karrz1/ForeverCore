@@ -96,8 +96,11 @@
 #include <string_view>
 #include <deque>
 #include <mutex>
+#include <map>
 #include <unordered_map>
+#include <unordered_set>
 #include <limits>
+#include "../Api/PlayerbotAPI.h"
 
 
 namespace
@@ -1640,119 +1643,6 @@ static bool OrderSellItem(Player* sender, Player* bot, std::string const& arg)
     return true;
 }
 
-// ---- cook order -------------------------------------------------------------------------------------------------
-// "cook", "cook what you have", "cook it": the companion cooks every cooking recipe whose reagents are in its bags;
-// idle:cook_order does the casts and says the dishes in party chat. When the fire it needs is out of spell-focus reach, the bot
-// walks to the nearest one first and stops 2.5 yd off the flames (clear of a flame trap).
-static bool CookOrder(Player* sender, Player* bot)
-{
-    BotId const cid = bot->GetGUID().GetCounter();
-    auto csnap = Services::Snapshots().latest(cid);
-    BotAI* cai = Services::Registry().ai(cid);
-    if (!csnap || !cai)
-    {
-        Push(bot, WhisperIntent{sender->GetName(), "Cook: nothing to cook with here."});
-        return true;
-    }
-    BotSnapshotView cv{*csnap};
-    if (!cv.has_skill(185))
-    {
-        Push(bot, WhisperIntent{sender->GetName(), "I don't know Cooking."});
-        return true;
-    }
-    bool any = false;
-    uint32 focus = 0;
-    for (uint32 spell_id : csnap->spellbook.known_recipes)
-    {
-        Playerbot::RecipeMeta const* meta = Playerbot::FindRecipeMeta(spell_id);
-        if (!meta || meta->skill_line_id != 185) continue;
-        if (!cv.is_ready(spell_id) || !cv.has_reagents(spell_id)) continue;
-        any = true;
-        if (SpellInfo const* si = sSpellMgr->GetSpellInfo(spell_id, DIFFICULTY_NONE))
-            focus = si->RequiresSpellFocus;
-        break;
-    }
-    if (!any)
-    {
-        Push(bot, WhisperIntent{sender->GetName(), "nothing to cook, my bags have no ingredients for any recipe"});
-        return true;
-    }
-    // A fire spell the bot never got (Cooking learned without the trainer's cast): teach it, so it can also make its own fire.
-    for (uint32 const campfire : { 1307227u, 818u })
-        if (sSpellMgr->GetSpellInfo(campfire, DIFFICULTY_NONE) && !bot->HasSpell(campfire))
-            Push(bot, LearnSpellIntent{campfire});
-    bool walking = false;
-    if (focus && !bot->HasAuraTypeWithMiscvalue(SPELL_AURA_PROVIDE_SPELL_FOCUS, focus))
-    {
-        GameObject* fgo = nullptr;
-        Trinity::GameObjectFocusCheck check(bot, focus);
-        Trinity::GameObjectSearcher<Trinity::GameObjectFocusCheck> searcher(bot, fgo, check);
-        Cell::VisitGridObjects(bot, searcher, 40.0f);
-        if (!fgo)
-        {
-            // Out of reach: the nearest fire of that focus within 60 yd, and a spot 2.5 yd off it that is not in a flame trap.
-            std::list<GameObject*> gos;
-            Trinity::GameObjectInRangeCheck rcheck(bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(), 60.0f);
-            Trinity::GameObjectListSearcher<Trinity::GameObjectInRangeCheck> lsearcher(bot, gos, rcheck);
-            Cell::VisitGridObjects(bot, lsearcher, 60.0f);
-            GameObject* fire = nullptr;
-            float best_d = 61.0f;
-            for (GameObject* go : gos)
-            {
-                if (!go || !go->isSpawned() || go->GetGoType() != GAMEOBJECT_TYPE_SPELL_FOCUS) continue;
-                GameObjectTemplate const* info = go->GetGOInfo();
-                if (!info || uint32(info->GetSpellFocusType()) != focus) continue;
-                float const d = bot->GetDistance(go);
-                if (d < best_d) { best_d = d; fire = go; }
-            }
-            if (!fire)
-            {
-                Push(bot, WhisperIntent{sender->GetName(), "I need a cooking fire for that"});
-                return true;
-            }
-            std::list<GameObject*> traps;
-            Trinity::GameObjectInRangeCheck tcheck(fire->GetPositionX(), fire->GetPositionY(), fire->GetPositionZ(), 12.0f);
-            Trinity::GameObjectListSearcher<Trinity::GameObjectInRangeCheck> tsearcher(bot, traps, tcheck);
-            Cell::VisitGridObjects(bot, tsearcher, 12.0f);
-            float const fx = fire->GetPositionX(), fy = fire->GetPositionY(), fz = fire->GetPositionZ();
-            float base = std::atan2(bot->GetPositionY() - fy, bot->GetPositionX() - fx);
-            if (std::hypot(bot->GetPositionX() - fx, bot->GetPositionY() - fy) < 0.5f) base = 0.0f;
-            float sx = fx, sy = fy, sz = fz;
-            for (int k = 0; k < 12; ++k)
-            {
-                float const a = base + float(k) * (float(M_PI) / 6.0f);
-                float const px = fx + 2.5f * std::cos(a), py = fy + 2.5f * std::sin(a);
-                bool bad = false;
-                for (GameObject const* t : traps)
-                {
-                    if (!t || t->GetGoType() != GAMEOBJECT_TYPE_TRAP) continue;
-                    GameObjectTemplate const* ti = t->GetGOInfo();
-                    if (!ti || !ti->trap.spell || !ti->trap.radius) continue;
-                    SpellInfo const* tsi = sSpellMgr->GetSpellInfo(ti->trap.spell, DIFFICULTY_NONE);
-                    if (!tsi || tsi->IsPositive()) continue;
-                    float const r = t->GetOwnerGUID().IsEmpty() ? float(ti->trap.radius) : ti->trap.radius / 2.0f;
-                    if (std::hypot(px - t->GetPositionX(), py - t->GetPositionY()) < r + 1.0f) { bad = true; break; }
-                }
-                if (bad) continue;
-                float const z = fire->GetMapHeight(px, py, fz + 2.0f);
-                sx = px; sy = py; sz = (z > INVALID_HEIGHT && std::fabs(z - fz) < 2.5f) ? z : fz;
-                break;
-            }
-            Push(bot, MoveToIntent{sx, sy, sz, true});
-            Push(bot, WhisperIntent{sender->GetName(), fmt::format("walking to the fire ({:.0f} yards), then cooking what I have", best_d)});
-            walking = true;
-        }
-    }
-    if (!walking)
-        Push(bot, WhisperIntent{sender->GetName(), "cooking what I have"});
-    BotAI::CookScan& cs = cai->cook_scan();
-    cs.order_ms = GameTime::GetGameTimeMS();
-    cs.order_started = false;
-    cs.order_base.clear();
-    cs.walk_ms = 0;
-    return true;
-}
-
 // Returns true when `n` (the normalized order) was one of the owner words and has been dealt with.
 // ---------- "buy <thing>": a vendor's item spoken by name (bridge order "buy fishing pole") ------------------------------
 // The nearest vendor on the bot's map (within 300 y) that sells an item whose name holds every word asked for, in the
@@ -1850,6 +1740,260 @@ static BuyMatch FindBuyVendor(Player* sender, Player* bot, std::vector<std::stri
     return out;
 }
 
+// ---- cook order (owner 2026-12-21) -------------------------------------------------------------------------------
+// "cook", "cook what you have", "cook it", "gave you some raw material, cook it": the companion cooks every cooking recipe whose
+// reagents are in its bags; idle:cook_order does the casts and says the dishes in party chat. When the fire it needs is out of
+// spell-focus reach, the bot walks to the nearest one first and stops 2.5 yd off the flames (clear of a flame trap): the owner
+// asked that they go to the fire themselves, "a bit close to fire, not too close to get damaged".
+static bool CookOrder(Player* sender, Player* bot)
+{
+    BotId const cid = bot->GetGUID().GetCounter();
+    auto csnap = Services::Snapshots().latest(cid);
+    BotAI* cai = Services::Registry().ai(cid);
+    if (!csnap || !cai)
+    {
+        Push(bot, WhisperIntent{sender->GetName(), "Cook: nothing to cook with here."});
+        return true;
+    }
+    BotSnapshotView cv{*csnap};
+    if (!cv.has_skill(185))
+    {
+        Push(bot, WhisperIntent{sender->GetName(), "I don't know Cooking."});
+        return true;
+    }
+    bool any = false;
+    uint32 focus = 0;
+    for (uint32 spell_id : csnap->spellbook.known_recipes)
+    {
+        Playerbot::RecipeMeta const* meta = Playerbot::FindRecipeMeta(spell_id);
+        if (!meta || meta->skill_line_id != 185) continue;
+        if (!cv.is_ready(spell_id) || !cv.has_reagents(spell_id)) continue;
+        any = true;
+        if (SpellInfo const* si = sSpellMgr->GetSpellInfo(spell_id, DIFFICULTY_NONE))
+            focus = si->RequiresSpellFocus;
+        break;
+    }
+    if (!any)
+    {
+        Push(bot, WhisperIntent{sender->GetName(), "nothing to cook, my bags have no ingredients for any recipe"});
+        return true;
+    }
+    // A fire spell the bot never got (Cooking learned without the trainer's cast): teach it, so it can also make its own fire.
+    for (uint32 const campfire : { 1307227u, 818u })
+        if (sSpellMgr->GetSpellInfo(campfire, DIFFICULTY_NONE) && !bot->HasSpell(campfire))
+            Push(bot, LearnSpellIntent{campfire});
+    bool walking = false;
+    if (focus && !bot->HasAuraTypeWithMiscvalue(SPELL_AURA_PROVIDE_SPELL_FOCUS, focus))
+    {
+        GameObject* fgo = nullptr;
+        Trinity::GameObjectFocusCheck check(bot, focus);
+        Trinity::GameObjectSearcher<Trinity::GameObjectFocusCheck> searcher(bot, fgo, check);
+        Cell::VisitGridObjects(bot, searcher, 40.0f);
+        if (!fgo)
+        {
+            // Out of reach: the nearest fire of that focus within 60 yd, and a spot 2.5 yd off it that is not in a flame trap.
+            std::list<GameObject*> gos;
+            Trinity::GameObjectInRangeCheck rcheck(bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(), 60.0f);
+            Trinity::GameObjectListSearcher<Trinity::GameObjectInRangeCheck> lsearcher(bot, gos, rcheck);
+            Cell::VisitGridObjects(bot, lsearcher, 60.0f);
+            GameObject* fire = nullptr;
+            float best_d = 61.0f;
+            for (GameObject* go : gos)
+            {
+                if (!go || !go->isSpawned() || go->GetGoType() != GAMEOBJECT_TYPE_SPELL_FOCUS) continue;
+                GameObjectTemplate const* info = go->GetGOInfo();
+                if (!info || uint32(info->GetSpellFocusType()) != focus) continue;
+                float const d = bot->GetDistance(go);
+                if (d < best_d) { best_d = d; fire = go; }
+            }
+            if (!fire)
+            {
+                Push(bot, WhisperIntent{sender->GetName(), "I need a cooking fire for that"});
+                return true;
+            }
+            std::list<GameObject*> traps;
+            Trinity::GameObjectInRangeCheck tcheck(fire->GetPositionX(), fire->GetPositionY(), fire->GetPositionZ(), 12.0f);
+            Trinity::GameObjectListSearcher<Trinity::GameObjectInRangeCheck> tsearcher(bot, traps, tcheck);
+            Cell::VisitGridObjects(bot, tsearcher, 12.0f);
+            float const fx = fire->GetPositionX(), fy = fire->GetPositionY(), fz = fire->GetPositionZ();
+            float base = std::atan2(bot->GetPositionY() - fy, bot->GetPositionX() - fx);
+            if (std::hypot(bot->GetPositionX() - fire->GetPositionX(), bot->GetPositionY() - fire->GetPositionY()) < 0.5f) base = 0.0f;
+            float sx = fx, sy = fy, sz = fz;
+            for (int k = 0; k < 12; ++k)
+            {
+                float const a = base + float(k) * (float(M_PI) / 6.0f);
+                float const px = fx + 2.5f * std::cos(a), py = fy + 2.5f * std::sin(a);
+                bool bad = false;
+                for (GameObject const* t : traps)
+                {
+                    if (!t || t->GetGoType() != GAMEOBJECT_TYPE_TRAP) continue;
+                    GameObjectTemplate const* ti = t->GetGOInfo();
+                    if (!ti || !ti->trap.spell || !ti->trap.radius) continue;
+                    SpellInfo const* tsi = sSpellMgr->GetSpellInfo(ti->trap.spell, DIFFICULTY_NONE);
+                    if (!tsi || tsi->IsPositive()) continue;
+                    float const r = t->GetOwnerGUID().IsEmpty() ? float(ti->trap.radius) : ti->trap.radius / 2.0f;
+                    if (std::hypot(px - t->GetPositionX(), py - t->GetPositionY()) < r + 1.0f) { bad = true; break; }
+                }
+                if (bad) continue;
+                float const z = fire->GetMapHeight(px, py, fz + 2.0f);
+                sx = px; sy = py; sz = (z > INVALID_HEIGHT && std::fabs(z - fz) < 2.5f) ? z : fz;
+                break;
+            }
+            Push(bot, MoveToIntent{sx, sy, sz, true});
+            Push(bot, WhisperIntent{sender->GetName(), fmt::format("walking to the fire ({:.0f} yards), then cooking what I have", best_d)});
+            walking = true;
+        }
+    }
+    if (!walking)
+        Push(bot, WhisperIntent{sender->GetName(), "cooking what I have"});
+    BotAI::CookScan& cs = cai->cook_scan();
+    cs.order_ms = GameTime::GetGameTimeMS();
+    cs.order_started = false;
+    cs.order_base.clear();
+    cs.walk_ms = 0;
+    return true;
+}
+
+// The bot's known spells, recipes, active pet's abilities and bought pet training spells, deduped by name (highest rank kept).
+// `filter` is an optional case-insensitive name substring; each section is packed into lines of about 180 characters, capped
+// at 12 whisper lines with a "+N more" hint.
+static void WhisperSpellList(Player* sender, Player* bot, std::string const& filter)
+{
+    LocaleConstant const loc = sWorld->GetDefaultDbcLocale();
+    std::string needle = filter;
+    std::transform(needle.begin(), needle.end(), needle.begin(), [](unsigned char c) { return char(std::tolower(c)); });
+    auto matches = [&needle](std::string const& name)
+    {
+        if (needle.empty()) return true;
+        std::string lower = name;
+        std::transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char c) { return char(std::tolower(c)); });
+        return lower.find(needle) != std::string::npos;
+    };
+    auto name_of = [loc](uint32 id) -> std::string
+    {
+        SpellInfo const* si = sSpellMgr->GetSpellInfo(id, DIFFICULTY_NONE);
+        return si && si->SpellName ? std::string((*si->SpellName)[loc]) : std::string();
+    };
+    auto pack = [&](std::vector<std::string> const& names, std::vector<std::string>& out, std::string const& header, bool always_show)
+    {
+        if (names.empty())
+        {
+            if (always_show && needle.empty())
+                out.push_back(fmt::format("{} (0): none yet.", header));
+            return;
+        }
+        std::string cur = fmt::format("{} ({}):", header, names.size());
+        bool any = false;
+        for (std::string const& nm : names)
+        {
+            std::string const add = (any ? ", " : " ") + nm;
+            if (any && cur.size() + add.size() > 180)
+            {
+                out.push_back(cur);
+                cur = "  " + nm;
+            }
+            else
+                cur += add;
+            any = true;
+        }
+        out.push_back(cur);
+    };
+
+    // Dedupe by name, keeping the highest spell level then highest id.
+    auto collect = [&](auto&& for_each, bool apply_filter, std::vector<std::string>& names)
+    {
+        struct Best { uint32 level = 0; uint32 id = 0; };
+        std::map<std::string, Best> best;
+        for_each([&](uint32 id, uint32 level)
+        {
+            std::string const nm = name_of(id);
+            if (nm.empty() || (apply_filter && !matches(nm))) return;
+            Best& b = best[nm];
+            if (b.id == 0 || level > b.level || (level == b.level && id > b.id))
+            {
+                b.level = level;
+                b.id = id;
+            }
+        });
+        for (auto const& [nm, b] : best)
+            names.push_back(nm);
+    };
+
+    std::unordered_set<uint32> recipe_ids;
+    std::vector<std::string> recipe_names, spell_names, pet_names, training_names;
+    if (auto snap = Services::Snapshots().latest(bot->GetGUID().GetCounter()))
+    {
+        for (uint32 sid : snap->spellbook.known_recipes)
+        {
+            recipe_ids.insert(sid);
+            std::string const nm = name_of(sid);
+            if (!nm.empty() && matches(nm))
+                recipe_names.push_back(nm);
+        }
+    }
+    std::sort(recipe_names.begin(), recipe_names.end());
+    recipe_names.erase(std::unique(recipe_names.begin(), recipe_names.end()), recipe_names.end());
+
+    std::vector<std::pair<uint32, uint32>> player_spells, training_spells;
+    for (auto const& [sid, ps] : bot->GetSpellMap())
+    {
+        if (ps.state == PLAYERSPELL_REMOVED || !ps.active || ps.disabled) continue;
+        SpellInfo const* si = sSpellMgr->GetSpellInfo(sid, DIFFICULTY_NONE);
+        if (!si) continue;
+        if (Pet::GetTrainerTaughtPetSpell(sid))
+            training_spells.emplace_back(sid, uint32(si->SpellLevel));
+        else if (!recipe_ids.count(sid))
+            player_spells.emplace_back(sid, uint32(si->SpellLevel));
+    }
+    collect([&](auto&& fn) { for (auto const& [id, lvl] : player_spells) fn(id, lvl); }, true, spell_names);
+    collect([&](auto&& fn) { for (auto const& [id, lvl] : training_spells) fn(id, lvl); }, true, training_names);
+
+    Pet* pet = bot->GetPet();
+    if (pet && pet->getPetType() == HUNTER_PET)
+    {
+        std::vector<std::pair<uint32, uint32>> pet_spells;
+        for (auto const& [sid, ps] : pet->m_spells)
+        {
+            if (ps.state == PETSPELL_REMOVED) continue;
+            SpellInfo const* si = sSpellMgr->GetSpellInfo(sid, DIFFICULTY_NONE);
+            if (si) pet_spells.emplace_back(sid, uint32(si->SpellLevel));
+        }
+        collect([&](auto&& fn) { for (auto const& [id, lvl] : pet_spells) fn(id, lvl); }, true, pet_names);
+    }
+
+    std::vector<std::string> lines;
+    if (!spell_names.empty() || needle.empty())
+        pack(spell_names, lines, "Spells", true);
+    if (!recipe_names.empty() || needle.empty())
+        pack(recipe_names, lines, "Recipes", true);
+    if (needle.empty() || !pet_names.empty())
+    {
+        if (pet && pet->getPetType() == HUNTER_PET)
+        {
+            if (pet_names.empty())
+                lines.push_back(fmt::format("Pet {} (level {}): none yet.", pet->GetName(), pet->GetLevel()));
+            else
+                pack(pet_names, lines, fmt::format("Pet {} (level {})", pet->GetName(), pet->GetLevel()), true);
+        }
+        else if (needle.empty())
+            lines.push_back("Pet: no pet active.");
+    }
+    if (!training_names.empty())
+        pack(training_names, lines, "Pet training bought", false);
+
+    if (lines.empty())
+        lines.push_back(fmt::format("No spells match \"{}\".", filter));
+    constexpr std::size_t kMaxLines = 12;
+    if (lines.size() > kMaxLines)
+    {
+        uint32 const extra = uint32(lines.size() - (kMaxLines - 1));
+        lines.resize(kMaxLines - 1);
+        lines.push_back(fmt::format("... and {} more. Try spells <word> to narrow the list.", extra));
+    }
+    for (std::string const& line : lines)
+        Push(bot, WhisperIntent{ sender->GetName(), line });
+}
+
 bool OwnerWordOrder(Player* sender, Player* bot, std::string const& n)
 {
     std::string const me = bot->GetName();
@@ -1943,7 +2087,7 @@ bool OwnerWordOrder(Player* sender, Player* bot, std::string const& n)
                 return true;
         }
         say("Orders (whisper me, or say it in party / raid chat): follow, stay, come, summon, attack, flee, hold, resume, passive, aggressive.");
-        say("Ask: who, stats, gear, quests, inv, money. Quests: accept [all], drop <quest>, turn in, share.");
+        say("Ask: who, stats, gear, quests, inv, money, spells. Also: train, buy recipes, learn all. Quests: accept [all], drop <quest>, turn in, share.");
         say("Town and loot: sell grey, repair, loot / loot all. Raid: pull, pull back, fall back, rally here, formation <x>, spacing <x>, distance <n>, assign, rti.");
         say("The whole verb index: 'commands'. Address several bots: all: / tank: / healer: / dps: / <class>: / <Name>: before the order.");
         return true;
@@ -2018,57 +2162,138 @@ bool OwnerWordOrder(Player* sender, Player* bot, std::string const& n)
         return true;
     }
 
-    // ---- buy recipes ---------------------------------------------------------------------------------------------------
-    // "buy recipes": the nearest vendor beside the bot; API::vendor_buy_recipes buys every recipe there it can learn (its skill
-    // line trained, its skill value reaching the recipe's minimum, the recipe unknown, the money) and announces each one.
-    if (n.rfind("buy ", 0) == 0)
+    // ---- spells --------------------------------------------------------------------------------------------------------
+    if (n == "spells" || n == "your spells" || n == "spell list" || n == "list spells" || n == "what spells do you know")
     {
-        bool asks_recipes = false;
-        std::string word;
-        for (size_t i = 4; i <= n.size(); ++i)
+        if (!MayAnswerGroupQuestion(bot))
+            return true;
+        WhisperSpellList(sender, bot, std::string());
+        return true;
+    }
+
+    // ---- pet switch / revert and pet questions ----------------------------------------------------------------------
+    {
+        std::vector<std::string> const words = BuyWords(n);
+        bool const switch_order = IsPetSwitchOrder(words);
+        bool const revert_order = IsPetRevertOrder(order_words) || IsPetRevertOrder(n);
+        if (switch_order || revert_order)
         {
-            char const c = i < n.size() ? n[i] : ' ';
-            if (std::isalnum(static_cast<unsigned char>(c)))
-                word += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-            else if (!word.empty())
+            if (bot->GetClass() != CLASS_HUNTER)
             {
-                if (word == "recipe" || word == "recipes") asks_recipes = true;
-                word.clear();
+                if (t_direct_whisper)
+                    say(me + ": I am no hunter, I cannot tame a new beast.");
+                TC_LOG_INFO("playerbot.v2", "[owner_order] {} <- {}: {} -> not a hunter", me, sender->GetName(),
+                            switch_order ? "pet switch" : "pet revert");
+                return true;
             }
+            if (switch_order)
+                Push(bot, PetSwitchIntent{sender->GetTarget(), sender->GetGUID()});
+            else
+                Push(bot, PetRevertIntent{sender->GetGUID()});
+            ++t_whisper_replies;   // the executor whispers the real result
+            TC_LOG_INFO("playerbot.v2", "[owner_order] {} <- {}: {} (target {})", me, sender->GetName(),
+                        switch_order ? "pet switch" : "pet revert",
+                        switch_order ? (sender->GetTarget().IsEmpty() ? std::string("none") : sender->GetTarget().ToString()) : std::string("-"));
+            return true;
         }
-        if (asks_recipes)
+    }
+    {
+        std::vector<std::string> const words = BuyWords(n);
+        auto has = [&words](char const* w) { return std::find(words.begin(), words.end(), w) != words.end(); };
+        bool const pet_word = has("pet") || has("pets");
+        bool const feeding = has("feed") || has("feeds") || has("feeding") || has("fed") || has("food") || has("hungry") ||
+                             has("happiness") || has("happy") || has("diet") || has("eat") || has("eats") || has("eaten") ||
+                             has("need") || has("needs");
+        bool const status = has("dead") || has("died") || has("alive") || has("die") || n == "pet" || n == "your pet" || n == "pet status";
+        if (pet_word && (feeding || status))
         {
-            Creature* v = nullptr;
-            float best = 15.0f;
+            if (!MayAnswerGroupQuestion(bot))
+                return true;
+            if (bot->GetClass() != CLASS_HUNTER)
+            {
+                say(me + (feeding ? ": I have no pet to feed, only hunters keep beasts." : ": I have no pet, only hunters keep beasts."));
+                return true;
+            }
+            Pet* pet = bot->GetPet();
+            if (!pet)
+            {
+                PetStable const* stable = bot->GetPetStable();
+                if (!bot->GetPetGUID().IsEmpty() || bot->GetTemporaryUnsummonedPetNumber() || (stable && stable->GetCurrentPet()))
+                {
+                    say(me + ": still waking up");
+                    return true;
+                }
+                say(me + (feeding ? ": no pet out right now, and pets stay happy on their own." : ": no pet out right now."));
+                return true;
+            }
+            if (pet->getPetType() != HUNTER_PET)
+            {
+                say(me + (feeding ? ": I have no pet to feed, only hunters keep beasts." : ": I have no pet, only hunters keep beasts."));
+                return true;
+            }
+            CreatureTemplate const* tpl = sObjectMgr->GetCreatureTemplate(pet->GetEntry());
+            CreatureFamilyEntry const* family = tpl && tpl->family ? sCreatureFamilyStore.LookupEntry(tpl->family) : nullptr;
+            std::string const family_name = family && family->Name[DEFAULT_LOCALE] && family->Name[DEFAULT_LOCALE][0]
+                ? std::string(family->Name[DEFAULT_LOCALE]) : std::string("beast");
+            if (!pet->IsAlive())
+            {
+                say(fmt::format("{}: {} is dead, not hungry. It needs Revive Pet.", me, pet->GetName()));
+                return true;
+            }
+            if (feeding)
+                say(fmt::format("{}: {} is happy and does not need feeding, pets stay happy on their own.", me, pet->GetName()));
+            else
+                say(fmt::format("{}: {} is level {} {}, {}/{} health. Happy, no feeding needed.", me, pet->GetName(),
+                                uint32(pet->GetLevel()), family_name, pet->GetHealth(), pet->GetMaxHealth()));
+            return true;
+        }
+    }
+
+    // ---- train (selected trainer, else the nearest trainer within 15 yards) --------------------------------------------
+    if (n == "train")
+    {
+        ObjectGuid selection = sender->GetTarget();
+        bool selection_is_trainer = false;
+        if (!selection.IsEmpty() && selection.IsAnyTypeCreature())
+            if (Creature* tc = ObjectAccessor::GetCreature(*bot, selection))
+                selection_is_trainer = tc->HasNpcFlag(UNIT_NPC_FLAG_TRAINER);
+        if (!selection_is_trainer)
+        {
+            selection = ObjectGuid::Empty;
+            Creature* best = nullptr;
+            float best_d = 15.0f;
             std::list<Creature*> found;
             FindCreatureOptions opt;
             opt.IgnorePhases = false;
             bot->GetCreatureListWithOptionsInGrid(found, 40.0f, opt);
             for (Creature* c : found)
             {
-                if (!c || !c->IsAlive() || !c->HasNpcFlag(UNIT_NPC_FLAG_VENDOR) || c->IsHostileTo(bot)) continue;
+                if (!c || !c->IsAlive() || !c->HasNpcFlag(UNIT_NPC_FLAG_TRAINER) || c->IsHostileTo(bot)) continue;
                 float const d = bot->GetDistance(c);
-                if (d < best) { best = d; v = c; }
+                if (d <= best_d) { best_d = d; best = c; }
             }
-            if (!v)
-            {
-                say(me + ": no vendor near enough to buy recipes from");
-                return true;
-            }
-            Push(bot, VendorBuyRecipesIntent{v->GetGUID()});
-            say(fmt::format("{}: buying the recipes {} can teach me", me, v->GetName()));
+            if (best) selection = best->GetGUID();
+        }
+        if (selection.IsEmpty())
+        {
+            if (MayAnswerGroupQuestion(bot))
+                say("Train: no trainer within 15 yards. Select a trainer or stand closer.");
             return true;
         }
+        Push(bot, TrainerBuyAllIntent{selection, sender->GetGUID()});
+        TC_LOG_INFO("playerbot.v2", "[owner_order] {} <- {}: train at {}", me, sender->GetName(), selection.ToString());
+        return true;
     }
 
     // ---- buy <thing> (a vendor's item by name) -----------------------------------------------------------------------
-    // "buy fishing pole": the bridge order or the player's words; the bot walks to the nearest vendor that sells it and buys
-    // one on arrival (TickVendorRuns). A numeric "buy <entry> [n]" keeps its old meaning (the selected vendor, the command below).
+    // "buy fishing pole": the bridge order ("the bridge order buy fishing pole", 2026-12-20) or the player's words; the bot
+    // walks to the nearest vendor that sells it and buys one on arrival (TickVendorRuns). A numeric "buy <entry> [n]" keeps
+    // its old meaning (the selected vendor, the command below).
     if (n.rfind("buy ", 0) == 0 && !std::all_of(n.begin() + 4, n.end(), [](char c) { return c == ' ' || (c >= '0' && c <= '9'); }))
     {
         std::vector<std::string> words = BuyWords(n.substr(4));
         // "buy 10 simple wood" / "buy simple wood 10" / "buy 10x simple wood": a number word is how many to buy, not part of
-        // the item's name.
+        // the item's name (owner 2026-12-21: the bot bought one whatever number was asked).
         uint32 buy_count = 1;
         for (size_t wi = 0; wi < words.size();)
         {
@@ -2091,8 +2316,41 @@ bool OwnerWordOrder(Player* sender, Player* bot, std::string const& n)
             say(me + ": buy what? say 'buy <thing>', like 'buy fishing pole'");
             return true;
         }
-        // A pole is bought only when the bot carries none (any pole: Strong, Darkwood, Big Iron, Arcanite, Nat Pagle's): a bot
-        // with a better pole never goes to buy the basic one again.
+        // "buy recipes": pick the nearest vendor within 15 yards that actually sells a recipe this bot can learn, then let
+        // API::vendor_buy_recipes buy every such recipe there and report the real result to the sender.
+        if (std::find(words.begin(), words.end(), "recipe") != words.end() || std::find(words.begin(), words.end(), "recipes") != words.end())
+        {
+            std::vector<Creature*> vendors;
+            std::list<Creature*> found;
+            FindCreatureOptions opt;
+            opt.IgnorePhases = false;
+            bot->GetCreatureListWithOptionsInGrid(found, 40.0f, opt);
+            for (Creature* c : found)
+            {
+                if (!c || !c->IsAlive() || !c->HasNpcFlag(UNIT_NPC_FLAG_VENDOR) || c->IsHostileTo(bot)) continue;
+                if (bot->GetDistance(c) <= 15.0f) vendors.push_back(c);
+            }
+            std::sort(vendors.begin(), vendors.end(), [bot](Creature* a, Creature* b) { return bot->GetDistance(a) < bot->GetDistance(b); });
+            if (vendors.empty())
+            {
+                say("Recipes: no vendor within 15 yards to buy recipes from.");
+                return true;
+            }
+            Creature* picked = nullptr;
+            API api(bot);
+            for (Creature* c : vendors)
+                if (api.vendor_sells_learnable_recipe(c->GetGUID())) { picked = c; break; }
+            if (!picked)
+            {
+                say("Recipes: nearby vendors sell no new recipes I can learn at my current skills.");
+                return true;
+            }
+            Push(bot, VendorBuyRecipesIntent{picked->GetGUID(), sender->GetGUID()});
+            TC_LOG_INFO("playerbot.v2", "[owner_order] {} -> {}: buy recipes at {}", me, sender->GetName(), picked->GetName());
+            return true;
+        }
+        // A pole is bought only when the bot carries none (any pole: Strong, Darkwood, Big Iron, Arcanite, Nat Pagle's): the owner
+        // asked that a bot with a better pole never goes to buy the basic one again.
         if (std::find(words.begin(), words.end(), "pole") != words.end())
         {
             Item* held = nullptr;
@@ -2136,8 +2394,7 @@ bool OwnerWordOrder(Player* sender, Player* bot, std::string const& n)
         }
         Push(bot, VendorBuyByEntryIntent{m.vendor, m.entry, buy_count});
         say(fmt::format("{}: buying {} x{} from {}", me, m.item_name, buy_count, m.vendor_name));
-        TC_LOG_INFO("playerbot.v2", "[owner_order] {} -> {}: buy {} x{} ({}c) from {}", me, sender->GetName(), m.item_name, buy_count,
-                    m.price, m.vendor_name);
+        TC_LOG_INFO("playerbot.v2", "[owner_order] {} -> {}: buy {} x{} ({}c) from {}", me, sender->GetName(), m.item_name, buy_count, m.price, m.vendor_name);
         return true;
     }
 
@@ -5787,7 +6044,8 @@ bool BotCommandParser::DispatchSingleImpl(Player* sender, Player* bot, std::stri
         }
         const uint32 n = BroadcastToGroup(bot, TrainerBuyAllIntent{target->GetGUID()});
         Push(bot, WhisperIntent{sender->GetName(),
-            fmt::format("Train_all: queued bulk-train on {} bot(s).", n)});
+            fmt::format("Train_all: asked {} to train at {}; each will report what it learns.",
+                        n == 1 ? std::string("1 bot") : fmt::format("{} bots", n), target->GetName())});
         return true;
     }
     if (cmd == "queue")
@@ -8399,8 +8657,7 @@ bool BotCommandParser::DispatchSingleImpl(Player* sender, Player* bot, std::stri
                                     "Train: select a trainer NPC first."});
             return true;
         }
-        Push(bot, TrainerBuyAllIntent{selection});
-        Push(bot, WhisperIntent{sender->GetName(), "Trainer: queued bulk-train."});
+        Push(bot, TrainerBuyAllIntent{selection, sender->GetGUID()});
         return true;
     }
     if (cmd == "bank")
@@ -10500,6 +10757,11 @@ done_dispel:
                 fmt::format("... +{} more", snap->progression.skills.size() - shown)});
         return true;
     }
+    if (cmd == "spells" || cmd == "spelllist")
+    {
+        WhisperSpellList(sender, bot, parsed.tail);
+        return true;
+    }
     if (cmd == "recipes")
     {
         // Whisper-back known recipes with names from SpellInfo. Capped at 15
@@ -10899,31 +11161,52 @@ done_dispel:
         want = lb == std::string::npos ? std::string() : want.substr(lb);
         if (want == "all" || want == "all recipes" || want == "recipes" || want == "recipes all" || want == "every recipe")
         {
-            // "learn all": the first recipe item in the bags now; idle:learn_recipe_any takes the rest one after another.
-            uint32 entry = 0;
-            bot->ForEachItem(ItemSearchLocation::Inventory, [&entry](Item* it) {
+            // "learn all": use every recipe item in the bags this bot can learn now, each reporting its real result.
+            std::vector<uint32> entries;
+            uint32 total_recipe_items = 0;
+            bot->ForEachItem(ItemSearchLocation::Inventory, [&](Item* it) {
                 ItemTemplate const* t = it ? it->GetTemplate() : nullptr;
-                if (t && t->GetClass() == ITEM_CLASS_RECIPE) { entry = it->GetEntry(); return ItemSearchCallbackResult::Stop; }
+                if (!t || t->GetClass() != ITEM_CLASS_RECIPE) return ItemSearchCallbackResult::Continue;
+                ++total_recipe_items;
+                uint32 recipe = 0;
+                RecipeRequirement req;
+                if (!ItemRecipeRequirement(it->GetEntry(), req, &recipe)) return ItemSearchCallbackResult::Continue;
+                bool const has_skill = req.skill_line_id && bot->HasSkill(req.skill_line_id);
+                uint16 const skill_value = has_skill ? bot->GetSkillValue(req.skill_line_id) : 0;
+                if (!RecipeRequirementSatisfied(req, has_skill, skill_value, bot->HasSpell(recipe), /*fail_open_unknown*/ true))
+                    return ItemSearchCallbackResult::Continue;
+                if (std::find(entries.begin(), entries.end(), it->GetEntry()) == entries.end())
+                    entries.push_back(it->GetEntry());
                 return ItemSearchCallbackResult::Continue;
             });
-            if (!entry)
-                Push(bot, WhisperIntent{ sender->GetName(), "no recipe items in my bags" });
+            if (total_recipe_items == 0)
+                Push(bot, WhisperIntent{ sender->GetName(), "No recipe items in my bags." });
+            else if (entries.empty())
+                Push(bot, WhisperIntent{ sender->GetName(), fmt::format(
+                    "I have {} in my bags, but none can be learned yet (skill too low, profession not trained, or already known).",
+                    total_recipe_items == 1 ? std::string("1 recipe item") : fmt::format("{} recipe items", total_recipe_items)) });
             else
             {
-                Push(bot, UseItemByEntryIntent{ entry, ObjectGuid::Empty });
-                Push(bot, WhisperIntent{ sender->GetName(), "learning my recipes" });
+                std::size_t const cap = std::min<std::size_t>(entries.size(), 8);
+                for (std::size_t i = 0; i < cap; ++i)
+                    Push(bot, UseItemByEntryIntent{ entries[i], ObjectGuid::Empty, sender->GetGUID() });
             }
             return true;
         }
         Item* it = want.empty() ? nullptr : FindEnchantPiece(bot, want);
         if (!it)
-            Push(bot, WhisperIntent{ sender->GetName(), "i have no such item in my bags" });
+            Push(bot, WhisperIntent{ sender->GetName(), "I do not have " + (want.empty() ? std::string("that") : want) + " in my bags." });
         else
         {
             std::string const ln = it->GetTemplate()->GetName(DEFAULT_LOCALE);
-            Push(bot, UseItemByEntryIntent{ it->GetEntry(), ObjectGuid::Empty });
-            Push(bot, WhisperIntent{ sender->GetName(), "using " + ln + " to learn it" });
-            TC_LOG_INFO("playerbot.v2", "[owner_order] {} -> {}: learn item {} ({})", bot->GetName(), sender->GetName(), it->GetEntry(), ln);
+            uint32 const entry = it->GetEntry();
+            if (!RecipeTeachesSpellFromItem(entry))
+                Push(bot, WhisperIntent{ sender->GetName(), fmt::format("Could not learn {}: it is not a recipe item.", ln) });
+            else
+            {
+                Push(bot, UseItemByEntryIntent{ entry, ObjectGuid::Empty, sender->GetGUID() });
+                TC_LOG_INFO("playerbot.v2", "[owner_order] {} -> {}: learn item {} ({})", bot->GetName(), sender->GetName(), entry, ln);
+            }
         }
         return true;
     }
@@ -11450,7 +11733,7 @@ done_dispel:
         Push(bot, WhisperIntent{sender->GetName(),
             "pet ctrl: petstance/petstate <passive|defensive|aggressive|assist|stay|follow>, petname/renamepet <name>, petauto <spell> [on|off]"});
         Push(bot, WhisperIntent{sender->GetName(),
-            "questing: bind (innkeeper), train (trainer), talents, abandon <quest_id>, abandonall"});
+            "questing: bind (innkeeper), train (trainer), buy recipes, learn all, talents, abandon <quest_id>, abandonall"});
         Push(bot, WhisperIntent{sender->GetName(),
             "queues: bg <type>, unbg, lfg <id>, unlfg, fly <node>, flyto, queues"});
         Push(bot, WhisperIntent{sender->GetName(),
@@ -11458,7 +11741,7 @@ done_dispel:
         Push(bot, WhisperIntent{sender->GetName(),
             "death: release, revive ; misc: mail, stats, inspect, where, aggro, auras"});
         Push(bot, WhisperIntent{sender->GetName(),
-            "introspection: quests/ql, skills, recipes, cooldowns/cd, find <entry>, level/lvl, money/gold, dur, whois"});
+            "introspection: quests/ql, skills, spells/spelllist [word], recipes, cooldowns/cd, find <entry>, level/lvl, money/gold, dur, whois"});
         Push(bot, WhisperIntent{sender->GetName(),
             "manual: useitem <entry>, equip <entry>, cancelaura <id>, teach <id>"});
         Push(bot, WhisperIntent{sender->GetName(),

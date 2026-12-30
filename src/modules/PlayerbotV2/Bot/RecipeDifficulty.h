@@ -31,6 +31,43 @@ struct RecipeMeta
 // repeatedly. Returns nullptr when the spell is not a profession recipe.
 RecipeMeta const* FindRecipeMeta(uint32 spell_id);
 
+// What a recipe item actually requires: the item's own RequiredSkill / RequiredSkillRank (what Player::CanUseItem checks)
+// first, with RecipeMeta (SkillLineAbility) only as the fallback when the item carries no requirement of its own.
+struct RecipeRequirement
+{
+    uint16 skill_line_id = 0;
+    int32  min_rank      = 0;
+    bool   from_item     = false;
+};
+
+inline RecipeRequirement ResolveRecipeRequirement(uint32 item_skill, uint32 item_rank, RecipeMeta const* meta)
+{
+    if (item_skill != 0)
+        return RecipeRequirement{ uint16(item_skill), int32(item_rank), true };
+    if (meta && meta->skill_line_id != 0)
+        return RecipeRequirement{ meta->skill_line_id, int32(meta->min_skill_line_rank), false };
+    return RecipeRequirement{};
+}
+
+// Unknown requirement: fail closed for vendor buying, fail open for bag learning (one try per lockout).
+inline bool RecipeRequirementSatisfied(RecipeRequirement const& req, bool has_skill_line, uint16 skill_value,
+                                       bool knows_recipe, bool fail_open_unknown)
+{
+    if (knows_recipe)
+        return false;
+    if (req.skill_line_id == 0)
+        return fail_open_unknown;
+    if (!has_skill_line)
+        return false;
+    return int32(skill_value) >= req.min_rank;
+}
+
+// The recipe spell a recipe item teaches (the SPELL_EFFECT_LEARN_SPELL of its on-use spell); 0 = none known. Cached per item entry.
+uint32 RecipeTeachesSpellFromItem(uint32 item_entry);
+
+// Resolves the recipe a recipe item teaches and its requirement. False when the item teaches no recipe.
+bool ItemRecipeRequirement(uint32 item_entry, RecipeRequirement& out_req, uint32* out_recipe = nullptr);
+
 // Returns the recipe's color relative to the bot's current skill level. The
 // thresholds in SkillLineAbility.dbc work like:
 //   skill < min_skill_line_rank      → Unknown (recipe not yet learnable)

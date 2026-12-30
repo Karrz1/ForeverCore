@@ -6125,6 +6125,18 @@ std::shared_ptr<BotSnapshot const> BotSnapshotBuilder::Build(Player* p, BotAI* b
         std::sort(by_dist.begin(), by_dist.end(),
                   [](auto const& a, auto const& b) { return a.first < b.first; });
 
+        // Service NPCs (trainers and vendors) within 25 yd are pinned ahead of the 12-cap so a closer passer-by in a crowded hub
+        // cannot evict the trainer or recipe vendor the bot is standing beside. The quest-objective partition below runs after
+        // this and stays in front of them.
+        std::stable_partition(by_dist.begin(), by_dist.end(),
+            [p](std::pair<float, Unit*> const& pr) {
+                Unit* u = pr.second;
+                if (!u || !u->IsCreature() || u->IsHostileTo(p)) return false;
+                if (pr.first > 25.0f * 25.0f) return false;
+                uint32 const flags = uint32(u->ToCreature()->GetNpcFlags());
+                return (flags & (uint32(UNIT_NPC_FLAG_TRAINER) | uint32(UNIT_NPC_FLAG_VENDOR))) != 0;
+            });
+
         // CombatLoop FIX A1: a friendly-MONSTER / TALKTO objective's target
         // (e.g. q29082 "Injured Infant" 50047, friendly faction 12) is a
         // FRIEND, so it lives in nearby_friends — and the distance-sorted 12-cap
@@ -6409,6 +6421,7 @@ std::shared_ptr<BotSnapshot const> BotSnapshotBuilder::Build(Player* p, BotAI* b
                     u.y         = c->GetPositionY();
                     u.z         = c->GetPositionZ();
                     u.o         = c->GetOrientation();
+                    u.combat_reach = c->GetCombatReach();
                     u.npc_flags = uint32(c->GetNpcFlags());
                     snap->combat.nearby_friends.push_back(u);
                     seen.insert(c->GetGUID());

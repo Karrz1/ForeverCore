@@ -3309,6 +3309,118 @@ bool PartyFollowFire(BotSnapshotView const& s, BotAI& ai, GroupSnapshotView cons
 
 } // anonymous namespace
 
+
+// ---------- idle:buy_recipes ----------
+// Beside a vendor that sells profession recipes: buy the ones this bot can learn (API::vendor_buy_recipes checks the recipe item's
+// own skill requirement, whether it is known or already carried, and the money) - owner 2026-12-21: "the moment we get close to
+// npc with recipes, they should buy them". Every vendor within 15 yd is tried (nearest first), each once per 5 min, and a skill
+// or level milestone waives the lockout after 10 s so reaching a recipe's rank beside the vendor rechecks at once.
+constexpr float kBuyRecipesApproachYd = 15.0f;
+constexpr uint32 kBuyRecipeMilestoneFloorMs = 10000u;
+
+static bool BuyRecipeVendorUsable(BotSnapshotView const& s, BotAI& ai, NearbyUnit const& vendor, uint32 now_ms)
+{
+    if (!ai.action_recently_tried(BotAI::ActionKind::BuyRecipes, vendor.guid.GetCounter(), now_ms))
+        return true;
+    if (s.learning_state_stamp() == ai.buy_recipe_state_stamp())
+        return false;
+    return now_ms - ai.buy_recipe_state_ms() >= kBuyRecipeMilestoneFloorMs;
+}
+
+bool BuyRecipesGate(BotSnapshotView const& s, BotAI& ai, GroupSnapshotView const&, uint32)
+{
+    if (!Services::Config().companion_cooking()) return false;
+    if (!s.is_alive() || s.in_combat() || s.is_casting() || s.raw().movement.is_mounted) return false;
+    if (s.is_in_instance() || s.in_battleground()) return false;
+    const uint32 now_ms = GameTime::GetGameTimeMS();
+    for (NearbyUnit const* vendor : s.npcs_with_flag_within(UNIT_NPC_FLAG_VENDOR, kBuyRecipesApproachYd))
+        if (vendor && BuyRecipeVendorUsable(s, ai, *vendor, now_ms))
+            return true;
+    return false;
+}
+
+bool BuyRecipesFire(BotSnapshotView const& s, BotAI& ai, GroupSnapshotView const&, BotIntentEmitter& emit, uint32)
+{
+    float bx, by, bz; s.position(bx, by, bz);
+    const uint32 now_ms = GameTime::GetGameTimeMS();
+    for (NearbyUnit const* vendor : s.npcs_with_flag_within(UNIT_NPC_FLAG_VENDOR, kBuyRecipesApproachYd))
+    {
+        if (!vendor || !BuyRecipeVendorUsable(s, ai, *vendor, now_ms))
+            continue;
+        const float d2 = BotSnapshotView::npc_dist_sq(bx, by, bz, *vendor);
+        const float interact = BotSnapshotView::npc_interact_dist(*vendor);
+        if (d2 <= interact * interact)
+        {
+            emit.vendor_buy_recipes(vendor->guid);
+            ai.note_action_retry(BotAI::ActionKind::BuyRecipes, vendor->guid.GetCounter(), now_ms);
+            ai.set_buy_recipe_state_stamp(s.learning_state_stamp());
+            ai.set_buy_recipe_state_ms(now_ms);
+            ai.walk_stall_reset();
+            ai.set_last_rule_fired("idle:buy_recipes");
+            return true;
+        }
+        const uint8 strikes = ai.walk_stall_note(bx, by, now_ms);
+        if (strikes >= 3)
+        {
+            ai.note_action_retry(BotAI::ActionKind::BuyRecipes, vendor->guid.GetCounter(), now_ms);
+            ai.set_buy_recipe_state_stamp(s.learning_state_stamp());
+            ai.set_buy_recipe_state_ms(now_ms);
+            ai.walk_stall_reset();
+            continue;
+        }
+        emit.move_to(vendor->x, vendor->y, vendor->z, true);
+        ai.set_last_rule_fired("idle:buy_recipes_approach");
+        return true;
+    }
+    return false;
+}
+
+// ---------- idle:learn_recipe_any ----------
+// A recipe item in the bags (looted, traded, bought): use it at once, wherever the bot stands. The item's use spell teaches the
+// recipe; a refused use (skill too low yet, not for this class) backs off five minutes per item.
+// A recipe item this bot could actually learn: the recipe item's own skill requirement met (RecipeMeta fallback), its profession
+// trained, the recipe unknown. No retry loop on a recipe the bot can never use (owner 2026-12-21: no spamming a recipe it can't
+// learn or already learned). A recipe with no resolvable requirement is left to the one-try-an-hour retry.
+static bool RecipeItemLearnable(BotSnapshotView const& s, uint32 item_entry)
+{
+    uint32 recipe = 0;
+    RecipeRequirement req;
+    if (!ItemRecipeRequirement(item_entry, req, &recipe)) return true;
+    bool const has_skill = req.skill_line_id && s.has_skill(req.skill_line_id);
+    uint16 const skill_value = has_skill ? s.skill_value(req.skill_line_id) : 0;
+    return RecipeRequirementSatisfied(req, has_skill, skill_value, s.knows_spell(recipe), /*fail_open_unknown*/ true);
+}
+
+bool LearnRecipeAnyGate(BotSnapshotView const& s, BotAI& ai, GroupSnapshotView const&, uint32)
+{
+    if (!s.is_alive() || s.in_combat() || s.is_casting() || s.is_moving() || s.is_mounted() || s.is_stunned() || s.is_rooted()) return false;
+    if (s.is_in_instance() || s.in_battleground()) return false;
+    uint32 const now = GameTime::GetGameTimeMS();
+    for (auto const& it : s.raw().inventory.bag_items)
+    {
+        if (it.guid.IsEmpty() || it.is_quest_item || it.item_class != 9) continue;   // ITEM_CLASS_RECIPE
+        if (!RecipeItemLearnable(s, it.entry)) continue;
+        if (!ai.action_recently_tried(BotAI::ActionKind::LearnRecipe, uint64(it.entry), now)) return true;
+    }
+    return false;
+}
+
+bool LearnRecipeAnyFire(BotSnapshotView const& s, BotAI& ai, GroupSnapshotView const&, BotIntentEmitter& emit, uint32)
+{
+    uint32 const now = GameTime::GetGameTimeMS();
+    for (auto const& it : s.raw().inventory.bag_items)
+    {
+        if (it.guid.IsEmpty() || it.is_quest_item || it.item_class != 9) continue;
+        if (!RecipeItemLearnable(s, it.entry)) continue;
+        if (ai.action_recently_tried(BotAI::ActionKind::LearnRecipe, uint64(it.entry), now)) continue;
+        emit.emit(UseItemByEntryIntent{ it.entry, ObjectGuid::Empty });
+        ai.note_action_retry(BotAI::ActionKind::LearnRecipe, uint64(it.entry), now);
+        ai.set_last_rule_fired("idle:learn_recipe_any");
+        return true;
+    }
+    return false;
+}
+
 // ---------- idle:cook_with_party ----------
 // A companion whose real party member is cooking (casting a Cooking recipe) at a fire: it cooks its own recipe too, whatever its
 // bags hold the ingredients for — the cooking mirror of party fishing. Nothing to cook: it says so once per session, the line
@@ -3528,100 +3640,6 @@ bool CookOrderFire(BotSnapshotView const& s, BotAI& ai, GroupSnapshotView const&
     return false;
 }
 
-// ---------- idle:buy_recipes ----------
-// Beside a vendor that sells profession recipes: buy the ones this bot can learn (API::vendor_buy_recipes checks the skill line, the
-// skill value against the recipe's minimum, whether it is known and the money). The vendor is asked again every few minutes only.
-bool BuyRecipesGate(BotSnapshotView const& s, BotAI& ai, GroupSnapshotView const&, uint32)
-{
-    if (!s.is_alive() || s.in_combat() || s.is_casting() || s.raw().movement.is_mounted) return false;
-    if (s.is_in_instance() || s.in_battleground()) return false;
-    auto const* npc = s.nearest_npc_with_flag(UNIT_NPC_FLAG_VENDOR);
-    if (!npc) return false;
-    float bx, by, bz; s.position(bx, by, bz);
-    if (std::hypot(npc->x - bx, npc->y - by) > 5.0f) return false;
-    return !ai.action_recently_tried(BotAI::ActionKind::ReagentBuy, npc->guid.GetCounter(), GameTime::GetGameTimeMS());
-}
-
-bool BuyRecipesFire(BotSnapshotView const& s, BotAI& ai, GroupSnapshotView const&, BotIntentEmitter& emit, uint32)
-{
-    auto const* npc = s.nearest_npc_with_flag(UNIT_NPC_FLAG_VENDOR);
-    if (!npc) return false;
-    emit.emit(VendorBuyRecipesIntent{ npc->guid });
-    ai.note_action_retry(BotAI::ActionKind::ReagentBuy, npc->guid.GetCounter(), GameTime::GetGameTimeMS());
-    ai.set_last_rule_fired("idle:buy_recipes");
-    return true;
-}
-
-// ---------- idle:learn_recipe_any ----------
-// A recipe item in the bags (looted, traded, bought): use it at once, wherever the bot stands. The item's use spell teaches the
-// recipe; a refused use (skill too low yet, not for this class) backs off five minutes per item.
-// The recipe a recipe item teaches (the SPELL_EFFECT_LEARN_SPELL of its on-use spell); 0 = none known. Cached per item entry.
-static uint32 RecipeTeachesFromItem(uint32 item_entry)
-{
-    static std::mutex mx;
-    static std::unordered_map<uint32, uint32> cache;
-    std::lock_guard lk(mx);
-    auto it = cache.find(item_entry);
-    if (it != cache.end()) return it->second;
-    uint32 recipe = 0;
-    if (ItemTemplate const* tmpl = sObjectMgr->GetItemTemplate(item_entry))
-        for (ItemEffectEntry const* eff : tmpl->Effects)
-        {
-            if (!eff || eff->TriggerType != ITEM_SPELLTRIGGER_ON_USE || !eff->SpellID) continue;
-            if (SpellInfo const* use = sSpellMgr->GetSpellInfo(eff->SpellID, DIFFICULTY_NONE))
-                for (SpellEffectInfo const& se : use->GetEffects())
-                    if (se.IsEffect(SPELL_EFFECT_LEARN_SPELL) && se.TriggerSpell) { recipe = uint32(se.TriggerSpell); break; }
-            if (!recipe) recipe = uint32(eff->SpellID);
-            break;
-        }
-    cache.emplace(item_entry, recipe);
-    return recipe;
-}
-
-// A recipe item this bot could actually learn: its profession trained, its skill value at the recipe's minimum, the recipe
-// unknown. No retry loop on a recipe the bot can never use: a recipe it can't learn or already learned is skipped, not spammed.
-// A recipe not indexed here is left to the one-try-an-hour retry.
-static bool RecipeItemLearnable(BotSnapshotView const& s, uint32 item_entry)
-{
-    uint32 const recipe = RecipeTeachesFromItem(item_entry);
-    if (!recipe) return true;
-    RecipeMeta const* meta = FindRecipeMeta(recipe);
-    if (!meta || !meta->skill_line_id) return true;
-    if (s.knows_spell(recipe)) return false;
-    if (!s.has_skill(meta->skill_line_id)) return false;
-    if (int32(s.skill_value(meta->skill_line_id)) < meta->min_skill_line_rank) return false;
-    return true;
-}
-
-bool LearnRecipeAnyGate(BotSnapshotView const& s, BotAI& ai, GroupSnapshotView const&, uint32)
-{
-    if (!s.is_alive() || s.in_combat() || s.is_casting() || s.is_moving() || s.is_mounted() || s.is_stunned() || s.is_rooted()) return false;
-    if (s.is_in_instance() || s.in_battleground()) return false;
-    uint32 const now = GameTime::GetGameTimeMS();
-    for (auto const& it : s.raw().inventory.bag_items)
-    {
-        if (it.guid.IsEmpty() || it.is_quest_item || it.item_class != 9) continue;   // ITEM_CLASS_RECIPE
-        if (!RecipeItemLearnable(s, it.entry)) continue;
-        if (!ai.action_recently_tried(BotAI::ActionKind::LearnRecipe, uint64(it.entry), now)) return true;
-    }
-    return false;
-}
-
-bool LearnRecipeAnyFire(BotSnapshotView const& s, BotAI& ai, GroupSnapshotView const&, BotIntentEmitter& emit, uint32)
-{
-    uint32 const now = GameTime::GetGameTimeMS();
-    for (auto const& it : s.raw().inventory.bag_items)
-    {
-        if (it.guid.IsEmpty() || it.is_quest_item || it.item_class != 9) continue;
-        if (!RecipeItemLearnable(s, it.entry)) continue;
-        if (ai.action_recently_tried(BotAI::ActionKind::LearnRecipe, uint64(it.entry), now)) continue;
-        emit.emit(UseItemByEntryIntent{ it.entry, ObjectGuid::Empty });
-        ai.note_action_retry(BotAI::ActionKind::LearnRecipe, uint64(it.entry), now);
-        ai.set_last_rule_fired("idle:learn_recipe_any");
-        return true;
-    }
-    return false;
-}
 
 void RegisterAmbientRules(IdleRuleRegistry& r)
 {

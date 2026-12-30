@@ -17,6 +17,7 @@
 #include "Bot/Quest/CompanionQuest.h"
 #include "Bot/BotBridge.h"
 #include "ClassicBotSkills.h"
+#include "PetTrainingBudget.h"
 #include "Travel/ReachMemory.h"
 #include "ClassicSpec.h"
 #include "TalentCode.h"
@@ -7641,9 +7642,7 @@ static Result UseItemImpl(Player* p, Item* item, ObjectGuid target)
     uint32 recipe_taught = 0;
     bool recipe_known_before = true;
     if (item->GetTemplate()->GetClass() == ITEM_CLASS_RECIPE)
-        if (SpellInfo const* use = sSpellMgr->GetSpellInfo(useSpellId, DIFFICULTY_NONE))
-            for (SpellEffectInfo const& se : use->GetEffects())
-                if (se.IsEffect(SPELL_EFFECT_LEARN_SPELL) && se.TriggerSpell) { recipe_taught = uint32(se.TriggerSpell); break; }
+        recipe_taught = ::Playerbot::RecipeTeachesSpellFromItem(item->GetEntry());
     if (recipe_taught)
         recipe_known_before = p->HasSpell(recipe_taught);
     p->CastItemUseSpell(item, useSpellId, targets, ObjectGuid::Empty, /*misc*/ {});
@@ -9504,17 +9503,25 @@ Result API::vendor_buy_by_entry(ObjectGuid npc, uint32 item_entry, uint32 count)
     return Result::OutOfRange;
 }
 
-// Vendor recipes: at a vendor that sells profession recipes, buy the ones this bot can learn — its skill line
-// trained, its skill value reaching the recipe's minimum, the recipe not known yet, the money in its purse. One per recipe; the
-// recipe item is then used from the bags (idle:learn_recipe_any) and teaches it.
-Result API::vendor_buy_recipes(ObjectGuid npc)
+// Vendor recipes (owner 2026-12-21): at a vendor that sells profession recipes, buy the ones this bot can learn - its skill line
+// trained, its skill value reaching the recipe item's own requirement rank (with RecipeMeta as fallback), the recipe not known yet,
+// not already carrying the item, the money in its purse. One per recipe; the recipe item is then used from the bags
+// (idle:learn_recipe_any) and teaches it. The caller reports the result from `out`.
+Result API::vendor_buy_recipes(ObjectGuid npc, VendorRecipeReport* out)
 {
+    if (out) *out = VendorRecipeReport{};
     if (!p_) return Result::Other;
     Creature* vendor = p_->GetNPCIfCanInteractWith(npc, UNIT_NPC_FLAG_VENDOR, UNIT_NPC_FLAG_2_NONE);
     if (!vendor) return Result::InvalidTarget;
+    if (out)
+    {
+        out->valid_vendor = true;
+        out->vendor_name = vendor->GetName();
+    }
     VendorItemData const* goods = vendor->GetVendorItems();
-    if (!goods || goods->Empty()) return Result::InvalidTarget;
+    if (!goods || goods->Empty()) return Result::Ok;
     uint32 bought = 0;
+    bool any_failed = false;
     for (uint32 slot = 0; slot < goods->GetItemCount(); ++slot)
     {
         VendorItem const* vi = goods->GetItem(slot);
@@ -9522,20 +9529,13 @@ Result API::vendor_buy_recipes(ObjectGuid npc)
         ItemTemplate const* tmpl = sObjectMgr->GetItemTemplate(vi->item);
         if (!tmpl || tmpl->GetClass() != ITEM_CLASS_RECIPE) continue;
         uint32 recipe = 0;
-        for (ItemEffectEntry const* eff : tmpl->Effects)
-        {
-            if (!eff || eff->TriggerType != ITEM_SPELLTRIGGER_ON_USE || !eff->SpellID) continue;
-            if (SpellInfo const* use = sSpellMgr->GetSpellInfo(eff->SpellID, DIFFICULTY_NONE))
-                for (SpellEffectInfo const& se : use->GetEffects())
-                    if (se.IsEffect(SPELL_EFFECT_LEARN_SPELL) && se.TriggerSpell) { recipe = uint32(se.TriggerSpell); break; }
-            if (!recipe) recipe = uint32(eff->SpellID);
-            break;
-        }
-        if (!recipe) continue;
-        ::Playerbot::RecipeMeta const* meta = ::Playerbot::FindRecipeMeta(recipe);
-        if (!meta || !meta->skill_line_id || !p_->HasSkill(meta->skill_line_id)) continue;
-        if (int32(p_->GetSkillValue(meta->skill_line_id)) < meta->min_skill_line_rank) continue;
-        if (p_->HasSpell(recipe)) continue;
+        ::Playerbot::RecipeRequirement req;
+        if (!::Playerbot::ItemRecipeRequirement(vi->item, req, &recipe)) continue;
+        bool const has_skill = req.skill_line_id && p_->HasSkill(req.skill_line_id);
+        uint16 const skill_value = has_skill ? p_->GetSkillValue(req.skill_line_id) : 0;
+        if (!::Playerbot::RecipeRequirementSatisfied(req, has_skill, skill_value, p_->HasSpell(recipe), /*fail_open_unknown*/ false))
+            continue;
+        if (p_->GetItemCount(vi->item, false) > 0) continue;
         uint32 const price = tmpl->GetBuyPrice();
         if (!price || p_->GetMoney() < price) continue;
         // BuyItemFromVendorSlot returns whether the caller should refresh the vendor window (crItem->maxcount != 0), not
@@ -9546,19 +9546,47 @@ Result API::vendor_buy_recipes(ObjectGuid npc)
         p_->BuyItemFromVendorSlot(npc, slot, vi->item, 1, NULL_BAG, NULL_SLOT);
         if (!(p_->GetMoney() < recipe_money || p_->GetItemCount(vi->item, false) > recipe_had))
         {
+            any_failed = true;
             TC_LOG_INFO("playerbot.v2", "[vendor_buy] {}: could not buy recipe {} ({}) from {} (money {}c, free slots {})", p_->GetName(),
                         vi->item, recipe, vendor->GetName(), p_->GetMoney(), p_->GetFreeInventorySlotCount());
             continue;
         }
         std::string const nm = tmpl->GetName(sWorld->GetDefaultDbcLocale());
-        BotChatter::OnAction(p_, "recipe", fmt::format("you bought the recipe {} for {} at {}", nm, BotTrade::FormatMoney(price), vendor->GetName()),
-                             fmt::format("bought the recipe {}", nm));
+        if (out) out->bought_items.push_back(nm);
         TC_LOG_INFO("playerbot.v2", "[vendor_buy] {}: bought recipe {} ({}, teaches {} for skill line {}) from {} for {}c", p_->GetName(), nm,
-                    vi->item, recipe, meta->skill_line_id, vendor->GetName(), price);
+                    vi->item, recipe, req.skill_line_id, vendor->GetName(), price);
         ++bought;
         if (bought >= 8) break;
     }
-    return bought ? Result::Ok : Result::ServerRefused;
+    if (out) out->bought_count = bought;
+    if (bought) return Result::Ok;
+    if (any_failed) return Result::ServerRefused;
+    return Result::Ok;
+}
+
+bool API::vendor_sells_learnable_recipe(ObjectGuid npc)
+{
+    if (!p_) return false;
+    Creature* vendor = ObjectAccessor::GetCreature(*p_, npc);
+    if (!vendor || !vendor->IsAlive() || !vendor->HasNpcFlag(UNIT_NPC_FLAG_VENDOR)) return false;
+    VendorItemData const* goods = vendor->GetVendorItems();
+    if (!goods || goods->Empty()) return false;
+    for (uint32 slot = 0; slot < goods->GetItemCount(); ++slot)
+    {
+        VendorItem const* vi = goods->GetItem(slot);
+        if (!vi || !vi->item || vi->ExtendedCost || vi->PlayerConditionId) continue;
+        ItemTemplate const* tmpl = sObjectMgr->GetItemTemplate(vi->item);
+        if (!tmpl || tmpl->GetClass() != ITEM_CLASS_RECIPE) continue;
+        uint32 recipe = 0;
+        ::Playerbot::RecipeRequirement req;
+        if (!::Playerbot::ItemRecipeRequirement(vi->item, req, &recipe)) continue;
+        bool const has_skill = req.skill_line_id && p_->HasSkill(req.skill_line_id);
+        uint16 const skill_value = has_skill ? p_->GetSkillValue(req.skill_line_id) : 0;
+        if (!::Playerbot::RecipeRequirementSatisfied(req, has_skill, skill_value, p_->HasSpell(recipe), false)) continue;
+        if (p_->GetItemCount(vi->item, false) > 0) continue;
+        return true;
+    }
+    return false;
 }
 
 Result API::vendor_buy_by_slot(ObjectGuid npc, uint32 vendor_slot, uint32 count)
@@ -12315,14 +12343,42 @@ Result API::guild_bank_withdraw_item(ObjectGuid banker, uint8 tab, uint8 bank_sl
     return Result::Ok;
 }
 
-Result API::trainer_buy_all_available(ObjectGuid trainer_npc,
-                                      uint32* out_learned,
-                                      uint32* out_already,
-                                      uint32* out_skipped)
+namespace
 {
-    if (out_learned) *out_learned = 0;
-    if (out_already) *out_already = 0;
-    if (out_skipped) *out_skipped = 0;
+uint32 PetKnownChainTrainingCost(Pet const* pet, uint32 pet_spell)
+{
+    uint32 const first = sSpellMgr->GetFirstSpellInChain(pet_spell);
+    uint32 known = 0;
+    for (auto const& [sid, ps] : pet->m_spells)
+    {
+        if (ps.state == PETSPELL_REMOVED) continue;
+        if (sSpellMgr->GetFirstSpellInChain(sid) != first) continue;
+        known = std::max(known, Pet::GetSpellTrainingPoints(sid));
+    }
+    return known;
+}
+
+bool PetFamilyAllowsSpell(Pet const* pet, uint32 pet_spell)
+{
+    CreatureTemplate const* tpl = pet->GetCreatureTemplate();
+    CreatureFamilyEntry const* family = tpl && tpl->family ? sCreatureFamilyStore.LookupEntry(tpl->family) : nullptr;
+    if (!family)
+        return true;   // mirrors Spell::CheckCast: no family entry means no family gate
+    for (int16 skill_line : family->SkillLine)
+    {
+        if (!skill_line) continue;
+        if (std::vector<SkillLineAbilityEntry const*> const* abilities = sDB2Manager.GetSkillLineAbilitiesBySkill(skill_line))
+            for (SkillLineAbilityEntry const* ability : *abilities)
+                if (ability->Spell == int32(pet_spell))
+                    return true;
+    }
+    return false;
+}
+} // anonymous namespace
+
+Result API::trainer_buy_all_available(ObjectGuid trainer_npc, TrainerTrainReport* out)
+{
+    if (out) *out = TrainerTrainReport{};
     if (!p_) return Result::Other;
     Creature* npc = p_->GetNPCIfCanInteractWith(trainer_npc, UNIT_NPC_FLAG_TRAINER, UNIT_NPC_FLAG_2_NONE);
     if (!npc) return Result::InvalidTarget;
@@ -12330,60 +12386,185 @@ Result API::trainer_buy_all_available(ObjectGuid trainer_npc,
     if (!trainer_id) return Result::NotKnown;
     Trainer::Trainer const* trainer = sObjectMgr->GetTrainer(trainer_id);
     if (!trainer) return Result::NotKnown;
-
-    // TeachSpell internally re-checks CanTeachSpell Ã¢Â€Â” we don't need to
-    // pre-filter. Bots may carry insufficient gold partway through the
-    // batch; that surfaces as a NotEnoughMoney teach-failure for that
-    // spell only and the loop continues with the next.
-    auto const& spells = trainer->GetSpells();
-    bool any_learned = false;
-    std::vector<std::string> learned_names;   // party chat: what this trainer taught
+    if (out)
+    {
+        out->valid_trainer = true;
+        out->trainer_name = npc->GetName();
+    }
     LocaleConstant const loc = sWorld->GetDefaultDbcLocale();
     auto nameOf = [loc](uint32 spell_id) -> std::string
     {
         SpellInfo const* si = sSpellMgr->GetSpellInfo(spell_id, DIFFICULTY_NONE);
         return si && si->SpellName ? std::string((*si->SpellName)[loc]) : std::string();
     };
+    Pet* pet = p_->GetPet();
+    bool const hpet = pet && pet->getPetType() == HUNTER_PET && pet->IsAlive();
+    if (out)
+    {
+        out->has_live_pet = hpet;
+        if (pet) { out->pet_name = pet->GetName(); out->pet_level = pet->GetLevel(); }
+    }
+
+    // Pass 1: the trainer's own spells. TeachSpell re-checks CanTeachSpell, level, cost and class/race. A pet trainer spell
+    // that the pet already knows (or a higher rank of) is skipped here: teaching it would only log a refusal and charge the
+    // hunter for a training spell the pet cannot use. Pet training spells bought now are cast on the pet in pass 2.
+    auto const& spells = trainer->GetSpells();
+    std::vector<std::string> hunter_names, pet_train_names, pet_ability_names;
+    uint32 already = 0, skipped = 0, pet_skipped = 0;
+    bool offers_pet_training = false;
     for (auto const& s : spells)
     {
+        uint32 const pet_spell = Pet::GetTrainerTaughtPetSpell(s.SpellId);
+        if (pet_spell) offers_pet_training = true;
+        if (pet_spell)
+        {
+            if (!hpet)
+            {
+                ++skipped;
+                ++pet_skipped;
+                continue;
+            }
+            if (pet->KnowsSpellOrHigherRank(pet_spell))
+            {
+                ++already;
+                continue;
+            }
+            // Filter the pet trainer's level, class and prerequisite gates here too so ineligible pet spells do not call
+            // TeachSpell and log a refusal on every visit.
+            if (s.ReqLevel > p_->GetLevel() || s.ReqLevel > pet->GetLevel() || !p_->IsSpellFitByClassAndRace(s.SpellId))
+            {
+                ++skipped;
+                ++pet_skipped;
+                continue;
+            }
+            bool reqs_met = true;
+            for (int32 req : s.ReqAbility)
+            {
+                if (!req) continue;
+                if (uint32 const req_pet = Pet::GetTrainerTaughtPetSpell(uint32(req)))
+                {
+                    if (!pet->KnowsSpellOrHigherRank(req_pet)) { reqs_met = false; break; }
+                }
+                else if (!p_->HasSpell(uint32(req))) { reqs_met = false; break; }
+            }
+            if (!reqs_met)
+            {
+                ++skipped;
+                ++pet_skipped;
+                continue;
+            }
+        }
         if (p_->HasSpell(s.SpellId))
         {
-            if (out_already) ++*out_already;
+            ++already;
             continue;
         }
-        // A pet trainer spell teaches the bot's pet (Pet::GetTrainerTaughtPetSpell): judge the learn on the pet too.
-        uint32 const pet_spell = Pet::GetTrainerTaughtPetSpell(s.SpellId);
-        Pet* pet = pet_spell ? p_->GetPet() : nullptr;
-        bool const pet_knew = pet && pet->KnowsSpellOrHigherRank(pet_spell);
         trainer->TeachSpell(npc, p_, s.SpellId);
-        bool const pet_learned = pet && pet_spell && !pet_knew && pet->KnowsSpellOrHigherRank(pet_spell);
-        if (p_->HasSpell(s.SpellId) || pet_learned)
+        if (p_->HasSpell(s.SpellId))
         {
-            any_learned = true;
-            if (out_learned) ++*out_learned;
-            if (std::string nm = nameOf(pet_learned ? pet_spell : s.SpellId); !nm.empty())
-                learned_names.push_back(std::move(nm));
+            std::string nm = nameOf(s.SpellId);
+            if (pet_spell)
+            {
+                if (!nm.empty()) pet_train_names.push_back(std::move(nm));
+            }
+            else if (!nm.empty())
+                hunter_names.push_back(std::move(nm));
         }
-        else if (out_skipped) ++*out_skipped;
+        else
+        {
+            ++skipped;
+            if (pet_spell) ++pet_skipped;
+        }
     }
-    // The trainer line in party chat: the spell names (profession ranks like "Journeyman Cook" are spell names too).
-    if (!learned_names.empty())
+
+    // Pass 2: teach the active hunter pet every ability its known training spells cover, within pet level, family and the
+    // training-point budget (the cast path Spell::EffectLearnPetSpell does not check points). Mirrors the cast checks and
+    // RaiseGrantedHunterPet's direct learnSpell + save + autocast.
+    bool pet_taught_any = false;
+    uint8 block_reason = 0;
+    if (hpet)
     {
-        std::string list;
-        for (std::size_t i = 0; i < learned_names.size(); ++i)
+        struct PetTeachCandidate { uint32 level; uint32 pet_spell; uint32 teach_spell; };
+        std::vector<PetTeachCandidate> candidates;
+        std::set<uint32> seen_pet_spells;
+        for (auto const& [sid, ps] : p_->GetSpellMap())
         {
-            if (i) list += (i + 1 == learned_names.size() ? " and " : ", ");
-            list += learned_names[i];
+            if (ps.state == PLAYERSPELL_REMOVED) continue;
+            uint32 const pet_spell = Pet::GetTrainerTaughtPetSpell(sid);
+            if (!pet_spell) continue;
+            if (!seen_pet_spells.insert(pet_spell).second) continue;
+            if (pet->KnowsSpellOrHigherRank(pet_spell)) continue;
+            SpellInfo const* petInfo = sSpellMgr->GetSpellInfo(pet_spell, DIFFICULTY_NONE);
+            if (!petInfo) continue;
+            candidates.push_back({ uint32(petInfo->SpellLevel), pet_spell, sid });
         }
-        std::string const text = learned_names.size() == 1 ? fmt::format("learned {}", list)
-                                                            : fmt::format("learned {} new spells: {}", learned_names.size(), list);
-        BotChatter::OnAction(p_, "train", fmt::format("you trained at {}: {}", npc->GetName(), text), text);
+        std::sort(candidates.begin(), candidates.end(), [](PetTeachCandidate const& a, PetTeachCandidate const& b) {
+            return a.level != b.level ? a.level < b.level : a.pet_spell < b.pet_spell;
+        });
+        for (auto const& c : candidates)
+        {
+            SpellInfo const* teachInfo = sSpellMgr->GetSpellInfo(c.teach_spell, DIFFICULTY_NONE);
+            SpellInfo const* petInfo = sSpellMgr->GetSpellInfo(c.pet_spell, DIFFICULTY_NONE);
+            if (!teachInfo || !petInfo) continue;
+            if (teachInfo->SpellLevel > pet->GetLevel() || petInfo->SpellLevel > pet->GetLevel())
+            {
+                if (!block_reason) block_reason = 1;   // pet level too low
+                continue;
+            }
+            if (!PetFamilyAllowsSpell(pet, c.pet_spell))
+            {
+                if (!block_reason) block_reason = 3;   // wrong pet family
+                continue;
+            }
+            uint32 const incremental = ::Playerbot::PetTrainingIncrementalCost(
+                Pet::GetSpellTrainingPoints(c.pet_spell), PetKnownChainTrainingCost(pet, c.pet_spell));
+            if (!::Playerbot::PetTrainingFits(pet->GetTrainingPointsUsed(), pet->GetTrainingPointsTotal(), incremental))
+            {
+                if (!block_reason) block_reason = 2;   // not enough training points
+                continue;
+            }
+            if (!pet->learnSpell(c.pet_spell))
+            {
+                ++pet_skipped;
+                continue;
+            }
+            if (petInfo->IsAutocastable())
+            {
+                pet->ToggleAutocast(petInfo, true);
+                if (CharmInfo* ci = pet->GetCharmInfo())
+                    ci->SetSpellAutocast(petInfo, true);
+            }
+            pet_taught_any = true;
+            if (std::string nm = nameOf(c.pet_spell); !nm.empty())
+                pet_ability_names.push_back(std::move(nm));
+        }
+        if (pet_taught_any)
+        {
+            pet->UpdateTrainingPoints();
+            pet->SavePetToDB(PET_SAVE_AS_CURRENT);
+            p_->PetSpellInitialize();
+        }
     }
+
+    bool const any_learned = !hunter_names.empty() || !pet_train_names.empty() || !pet_ability_names.empty();
+    if (out)
+    {
+        out->hunter_spells = std::move(hunter_names);
+        out->pet_train_spells = std::move(pet_train_names);
+        out->pet_spells = std::move(pet_ability_names);
+        out->already_known = already;
+        out->skipped = skipped;
+        out->pet_skipped = pet_skipped;
+        out->offers_pet_training = offers_pet_training;
+        out->pet_block_reason = block_reason;
+    }
+    TC_LOG_INFO("playerbot.v2", "[trainer_buy_all] {} at {}: learned {} hunter spell(s), bought {} pet training spell(s), pet learned {} ability(ies); already {} skipped {}",
+                p_->GetName(), npc->GetName(), out ? out->hunter_spells.size() : 0, out ? out->pet_train_spells.size() : 0,
+                out ? out->pet_spells.size() : 0, already, skipped);
     // "Nothing learned + nothing already known + nothing offered" is
-    // unusual Ã¢Â€Â” surface as Ok (trainer simply has no spells for the bot).
-    if (!any_learned && spells.empty()) return Result::Ok;
-    if (!any_learned && out_already && *out_already == 0) return Result::ServerRefused;
-    return Result::Ok;
+    // unusual - surface as Ok (trainer simply has no spells for the bot).
+    if (any_learned || already > 0 || spells.empty()) return Result::Ok;
+    return Result::ServerRefused;
 }
 
 // The top vanilla ranks (Shadow Bolt 25307, Greater Heal 25314, ...) are Ahn'Qiraj book ranks: no trainer sells them, so the trainer pass never

@@ -119,7 +119,7 @@ struct FollowIntent          { ObjectGuid leader; float distance; float angle_ra
 
 // ---- Items / loot ----
 struct UseItemIntent         { uint8 bag, slot; ObjectGuid target; };
-struct UseItemByEntryIntent  { uint32 item_entry; ObjectGuid target; };
+struct UseItemByEntryIntent  { uint32 item_entry; ObjectGuid target; ObjectGuid tell = ObjectGuid::Empty; };
 struct EquipItemIntent       { uint8 from_bag, from_slot; uint8 to_slot; };
 struct GiveItemIntent        { uint32 item_entry; uint16 count; };                        // conjure-to-bags (profession tool at its station)
 struct LearnSpellIntent      { uint32 spell_id; };                                        // teach a spell (starter recipe at a craft station)
@@ -248,9 +248,10 @@ struct BankWithdrawItemIntent { ObjectGuid banker; uint8 bag, slot; };
 // trainer-spell list (passed in via config / level-up trigger); execution
 // resolves the trainer template via the creature entry.
 struct TrainerBuySpellIntent { ObjectGuid trainer_npc; uint32 spell_id; };
-// Buy every spell on the trainer the bot is currently eligible for —
+// Buy every spell on the trainer the bot is currently eligible for -
 // drives the "train" whisper command without per-spell scripting.
-struct TrainerBuyAllIntent   { ObjectGuid trainer_npc; };
+// tell: the player who asked; the executor whispers them the real result. Empty for autonomous idle visits.
+struct TrainerBuyAllIntent   { ObjectGuid trainer_npc; ObjectGuid tell = ObjectGuid::Empty; };
 
 // ---- Mail ----
 // All three carry the mailbox guid (GO or NPC) so the API can re-validate
@@ -288,7 +289,8 @@ struct PerformEmoteIntent { uint32 emote_id; ObjectGuid target; };
 struct FaceTargetIntent { ObjectGuid target; bool combat = false; };
 struct VendorBuyByEntryIntent { ObjectGuid npc; uint32 item_entry; uint32 count; };
 // Vendor recipes this bot can learn: API::vendor_buy_recipes (idle:buy_recipes, "buy recipes").
-struct VendorBuyRecipesIntent { ObjectGuid npc; };
+// tell: the player who asked; the executor whispers them the real result. Empty for autonomous idle visits.
+struct VendorBuyRecipesIntent { ObjectGuid npc; ObjectGuid tell = ObjectGuid::Empty; };
 struct TogglePvpIntent {};
 // Set the explicit PvP flag on or off (as the client's PvP button; API::set_pvp): the world PvP flag rule (Fleet/WorldPvp.h).
 struct SetPvpIntent { bool on = false; };

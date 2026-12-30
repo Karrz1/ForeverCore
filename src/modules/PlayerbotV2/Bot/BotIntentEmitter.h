@@ -244,6 +244,8 @@ public:
     { return emit(FaceTargetIntent{target, true}); }
     bool vendor_buy_by_entry(ObjectGuid npc, uint32 item_entry, uint32 count = 1)
     { return emit(VendorIntent{VendorBuyByEntryIntent{npc, item_entry, count}}); }
+    bool vendor_buy_recipes(ObjectGuid npc, ObjectGuid tell = ObjectGuid::Empty)
+    { return emit(VendorIntent{VendorBuyRecipesIntent{npc, tell}}); }
     bool toggle_pvp() { return emit(TogglePvpIntent{}); }
     bool set_pvp(bool on) { return emit(SetPvpIntent{ on }); }
     bool add_friend(std::string name, std::string note = {})
@@ -373,8 +375,8 @@ public:
     // Trainer. Bot must be in interact range with the trainer NPC.
     bool trainer_buy_spell(ObjectGuid trainer, uint32 spell_id)
     { return emit(TrainerBuySpellIntent{trainer, spell_id}); }
-    bool trainer_buy_all(ObjectGuid trainer)
-    { return emit(TrainerBuyAllIntent{trainer}); }
+    bool trainer_buy_all(ObjectGuid trainer, ObjectGuid tell = ObjectGuid::Empty)
+    { return emit(TrainerBuyAllIntent{trainer, tell}); }
 
     // Bank. Source slot is in inventory for deposit, in bank for withdraw.
     bool bank_deposit_item(ObjectGuid banker, uint8 bag, uint8 slot)
