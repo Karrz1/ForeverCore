@@ -423,6 +423,7 @@ void WorldSession::HandleCharEnum(CharacterDatabaseQueryHolder const& holder)
     WorldPackets::Character::EnumCharactersResult charEnum;
     charEnum.Success = true;
     charEnum.IsDeletedCharacters = static_cast<EnumCharactersQueryHolder const&>(holder).IsDeletedCharacters();
+    charEnum.SDModelsEnabled = _useSDModels;
     charEnum.ClassDisableMask = sWorld->getIntConfig(CONFIG_CHARACTER_CREATING_DISABLED_CLASSMASK);
 
     // Classic 1.60 uses super districts: without this flag the client asks for the last played realm before it creates a character
@@ -3395,6 +3396,21 @@ void WorldSession::HandleRandomizeCharNameOpcode(WorldPackets::Character::Genera
     result.Success = false;
 
     SendPacket(result.Write());
+}
+
+void WorldSession::HandleUseSDModels(WorldPackets::Character::UseSDModels& useSDModels)
+{
+    if (_useSDModels == useSDModels.Enabled)
+        return;
+
+    _useSDModels = useSDModels.Enabled;
+
+    CharacterDatabasePreparedStatement* stmt = CharacterDatabase.GetPreparedStatement(CHAR_REP_ACCOUNT_DATA);
+    stmt->setUInt32(0, GetAccountId());
+    stmt->setUInt8(1, SERVER_USE_SD_MODELS);
+    stmt->setInt64(2, GameTime::GetGameTime());
+    stmt->setString(3, std::string_view(_useSDModels ? "1" : "0"));
+    CharacterDatabase.Execute(stmt);
 }
 
 void WorldSession::HandleReorderCharacters(WorldPackets::Character::ReorderCharacters& reorderChars)

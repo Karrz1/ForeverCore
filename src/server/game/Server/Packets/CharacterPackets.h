@@ -291,7 +291,7 @@ namespace WorldPackets
             bool IsRestrictedTrial                = false;
             bool IsAccountLapsedPlayer            = false;
             bool ForceCharacterListSort           = false;
-            bool SDModelsEnabled                  = false;
+            bool SDModelsEnabled                  = false; ///< the account uses standard instead of HD character models
             bool IsPreferredLocality              = false; ///< if false, a client that uses super districts asks for the last played character (realm) before it creates a character
             bool ShowSubscriptionInterstitial     = false;
 
@@ -536,6 +536,17 @@ namespace WorldPackets
             void Read() override;
 
             Array<ReorderInfo, 200> Entries;
+        };
+
+        class UseSDModels final : public ClientPacket
+        {
+        public:
+            explicit UseSDModels(WorldPacket&& packet) : ClientPacket(CMSG_USE_SD_MODELS, std::move(packet)) { }
+
+            void Read() override;
+
+            uint32 UsageLocation = 0;   ///< Enum.SdToggleUsageLocationUI: 0 before login, 1 character creation, 2 barber shop, 3 options
+            bool Enabled = false;
         };
 
         class UndeleteCharacter final : public ClientPacket

@@ -977,6 +977,12 @@ void WorldSession::LoadAccountData(PreparedQueryResult result, uint32 mask)
     {
         Field* fields = result->Fetch();
         uint32 type = fields[0].GetUInt8();
+        if (type == SERVER_USE_SD_MODELS && mask == GLOBAL_CACHE_MASK)
+        {
+            _useSDModels = fields[2].GetStringView() == "1";
+            continue;
+        }
+
         if (type >= NUM_ACCOUNT_DATA_TYPES)
         {
             TC_LOG_ERROR("misc", "Table `{}` have invalid account data type ({}), ignore.",
@@ -2019,6 +2025,7 @@ uint32 WorldSession::DosProtection::GetMaxPacketCounterAllowed(uint32 opcode) co
         case CMSG_SOCKET_GEMS:                          // not profiled
         case CMSG_WRAP_ITEM:                            // not profiled
         case CMSG_REPORT_PVP_PLAYER_AFK:                // not profiled
+        case CMSG_USE_SD_MODELS:                        // not profiled                1 async db query
         {
             maxPacketCounterAllowed = 10;
             break;
