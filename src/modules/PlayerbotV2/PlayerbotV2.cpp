@@ -4332,6 +4332,7 @@ void Module::OnGuildChat(Player* sender, uint64 guild_id, std::string const& msg
     // officer pick).
     if (!initialized_ || !sender || guild_id == 0 || msg.empty()) return;
     BotChatReactor::ReactGuild(sender, guild_id, msg);
+    BotChatReactor::ReactGuildModel(sender, guild_id, msg);
 }
 
 void Module::OnChannelChat(Player* sender, Channel* channel, std::string const& msg)

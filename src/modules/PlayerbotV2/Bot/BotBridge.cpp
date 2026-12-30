@@ -557,6 +557,8 @@ void Say(BotId bot, std::string const& channel, std::string const& to, std::stri
         it.body = ChatIntent{PartyChatIntent{std::move(text)}};
     else if (channel == "raid")
         it.body = ChatIntent{RaidChatIntent{std::move(text)}};
+    else if (channel == "guild")
+        it.body = ChatIntent{GuildChatIntent{std::move(text)}};
     else if (channel == "yell")
         it.body = ChatIntent{YellChatIntent{std::move(text)}};
     else if (channel == "general" || channel == "trade")
@@ -1858,6 +1860,8 @@ void HandleReplies(ConfigReader::BridgeConfig const& cfg, uint32 now_ms)
                 channel = "say";
             if ((channel == "party" || channel == "raid") && !p->GetGroup())
                 text.clear();
+            if (channel == "guild" && !p->GetGuild())
+                text.clear();
             if (channel == "general" || channel == "trade")
                 text.clear();   // a bot posts in a channel only when the server asked for that post
             // Lines a bot says on its own: at most one every BotLineGapMs.
@@ -1866,6 +1870,12 @@ void HandleReplies(ConfigReader::BridgeConfig const& cfg, uint32 now_ms)
         }
         if (!Services::HasIntents(bot))
             continue;
+        if (channel == "guild")
+        {
+            Player* p = FindBot(bot);
+            if (!p || !p->GetGuild())
+                text.clear();
+        }
         // The action runs first: the line is said only when it is true (LineAfterAction).
         if (has_action && !ask.talk_key)
         {

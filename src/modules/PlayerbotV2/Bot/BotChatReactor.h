@@ -62,6 +62,12 @@ public:
     //   - Reactor's per-guild throttle (60s) is hot.
     static void ReactGuild(Player* sender, uint64 guild_id, std::string const& msg);
 
+    // Playerbot.ChatModel guild path. Called from Module::OnGuildChat for every guild line. An online bot of the sender's
+    // guild answers through BotChatModel on the guild channel: a bot named in the line, the only online bot, or one already
+    // talking with the speaker answers whatever its verbosity; other lines follow PartyChance like party chat. No-op when
+    // the model's guild replies are off.
+    static void ReactGuildModel(Player* sender, uint64 guild_id, std::string const& msg);
+
     // SC-P1a /say reactor. Called from Module::OnSayChat for every /say a
     // real player makes. Runs a grid-bounded range query anchored on the
     // sender (radius = CONFIG_LISTEN_RANGE_SAY) for V2 bots, classifies the

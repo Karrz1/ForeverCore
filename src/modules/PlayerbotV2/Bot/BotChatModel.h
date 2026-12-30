@@ -1,9 +1,10 @@
 // BotChatModel - optional chat-model replies for bots (Playerbot.ChatModel.*, off by default).
 //
-// With Playerbot.ChatModel.Enable = 1, a whisper to a bot and party chat with a bot are answered by a local Ollama server
-// instead of the keyword pools. The world thread only builds the prompt and queues it (Ask); one worker thread sends the
-// requests, one at a time, and parks finished replies; DeliverReplies (world thread, every update) hands them to the bots'
-// intent queues as WhisperIntent / PartyChatIntent. Nothing here ever waits on the network from the world thread.
+// With Playerbot.ChatModel.Enable = 1, a whisper, guild, party or raid chat with a bot is answered by a local Ollama server
+// (or by the bot bridge) instead of the keyword pools. The world thread only builds the prompt and queues it (Ask); one
+// worker thread sends the requests, one at a time, and parks finished replies; DeliverReplies (world thread, every update)
+// hands them to the bots' intent queues as WhisperIntent / GuildChatIntent / PartyChatIntent / RaidChatIntent. Nothing here
+// ever waits on the network from the world thread.
 //
 // Limits: a per-bot cooldown, a realm-wide cap per minute and a short queue (Ask returns false when any of them is hit, and
 // the caller falls back to its usual reply). After a failed request (Ollama not running, model missing, timeout) Ask declines
@@ -28,12 +29,13 @@ class BotChatModel
 {
 public:
     // Say: a bot-to-bot gathering line (AskSay). SayReply: a bot answering a player's /say that addressed it. Each answer
-    // goes out on the channel it was asked on (whisper, party, raid, /say).
-    enum class Channel : uint8 { Whisper, Party, Say, SayReply, Raid };
+    // goes out on the channel it was asked on (whisper, party, raid, guild, /say).
+    enum class Channel : uint8 { Whisper, Party, Say, SayReply, Raid, Guild };
 
     // On in the config, and not resting after a failed request.
     static bool WhispersOn();
     static bool PartyOn();
+    static bool GuildOn();
     static bool SayReplyOn();
 
     // World thread. Queues `msg` from `sender` for `bot` to answer on `channel`; `ctx` describes the bot (BotChatReactor's

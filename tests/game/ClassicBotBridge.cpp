@@ -113,7 +113,9 @@ TEST_CASE("BotBridge: reply lines", "[BotBridge]")
     CHECK_FALSE(ParseReplyLine("not json", r, err));
     CHECK_FALSE(ParseReplyLine("{\"reply_to\":1,\"say\":\"broken", r, err));
     CHECK_FALSE(ParseReplyLine("{\"reply_to\":1,\"say\":\"\"}", r, err));
-    CHECK_FALSE(ParseReplyLine("{\"reply_to\":1,\"say\":\"hi\",\"channel\":\"guild\"}", r, err));
+    REQUIRE(ParseReplyLine("{\"reply_to\":1,\"say\":\"hi\",\"channel\":\"guild\"}", r, err));
+    CHECK(r.channel == "guild");
+    CHECK_FALSE(ParseReplyLine("{\"reply_to\":1,\"say\":\"hi\",\"channel\":\"officer\"}", r, err));
     CHECK_FALSE(ParseReplyLine("{\"bot\":\"Brannor\",\"say\":\"hi\",\"channel\":\"whisper\"}", r, err));   // whisper to whom?
     REQUIRE(ParseReplyLine("{\"bot\":\"Brannor\",\"say\":\"hi\",\"channel\":\"whisper\",\"to\":\"Karrz\"}", r, err));
     CHECK(r.to == "Karrz");

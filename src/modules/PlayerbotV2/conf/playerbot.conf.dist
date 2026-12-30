@@ -1981,6 +1981,8 @@ Playerbot.Chatter.BotCooldownMs   = 60000
 # for it: requests run on their own thread, and a reply that is not back in time is dropped.
 #   Enable           1 = on.
 #   Whispers / Party 1 = the model answers whispers / party chat (party: a bot named in the line, else PartyChance).
+#   Guild            1 = the model answers guild chat (a bot named in the line, the only online bot in the guild, or a bot
+#                    already talking with the speaker; other lines follow PartyChance like party chat).
 #   Say              1 = the model answers a /say that names a bot within /say range, or that the speaker says with a bot
 #                    targeted. Whispers, named party lines and these /say lines are answered whatever the bot's chattiness;
 #                    chattiness only keeps quiet bots out of unprompted party chat.
@@ -2016,6 +2018,7 @@ Playerbot.Chatter.BotCooldownMs   = 60000
 Playerbot.ChatModel.Enable          = 0
 Playerbot.ChatModel.Whispers        = 1
 Playerbot.ChatModel.Party           = 1
+Playerbot.ChatModel.Guild           = 1
 Playerbot.ChatModel.Say             = 1
 Playerbot.ChatModel.Host            = "127.0.0.1"
 Playerbot.ChatModel.Port            = 11434
@@ -2045,8 +2048,8 @@ Playerbot.ChatModel.ExtraPrompt     = ""
 # Bot bridge (off by default): talks to an outside program on this PC through files, so a player can plug in their own chat
 # model, bug collector or tool without changing the server. Each realm has its own bridge; nothing is sent over the internet.
 # With Enable = 1 the server writes what happens to the bots, one JSON line per event, into Folder\events-YYYYMMDD-HH00.jsonl:
-#   chat_in     a whisper / party / raid / /say line a bot would answer (the same lines Playerbot.ChatModel answers, with its
-#               Whispers / Party / Say switches and limits); has "channel", "from", "text" and "prompt" (the bot description).
+#   chat_in     a whisper / party / raid / guild / /say line a bot would answer (the same lines Playerbot.ChatModel answers,
+#               with its Whispers / Party / Guild / Say switches and limits); has "channel", "from", "text" and "prompt".
 #   stuck       a bot asked to go somewhere for over 30 s without moving, so it dropped the goal.
 #   quest_fail  a bot dropped a quest it can never finish or turn in.
 #   spell_fail  the server refused the same spell SpellFailCount times in a minute ("reason" = the cast result number).

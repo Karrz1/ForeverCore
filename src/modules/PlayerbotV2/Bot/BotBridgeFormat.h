@@ -126,7 +126,7 @@ struct Reply
     std::uint64_t reply_to = 0;  // the chat_in event id this answers; 0: a line the bot says on its own
     std::string   bot;           // the bot's name (needed when reply_to is 0)
     std::string   say;           // the text
-    std::string   channel;       // say, party, raid, whisper, yell (empty: the channel of the chat_in, or say)
+    std::string   channel;       // say, party, raid, guild, whisper, yell (empty: the channel of the chat_in, or say)
     std::string   to;            // whisper target when channel is whisper and reply_to is 0
     bool          ping = false;  // {"ping":1}: the program is alive, nothing to say
     Action        action;        // "do" and its fields; act None when there is no "do"

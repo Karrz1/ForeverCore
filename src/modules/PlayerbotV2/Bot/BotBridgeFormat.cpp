@@ -544,7 +544,7 @@ bool ParseReplyLine(std::string const& line, Reply& out, std::string& error)
         return false;
     }
     // general / trade: only for the answer to a channel post the server asked for (BotBridge checks it).
-    static char const* const kChannels[] = { "", "say", "party", "raid", "whisper", "yell", "general", "trade" };
+    static char const* const kChannels[] = { "", "say", "party", "raid", "guild", "whisper", "yell", "general", "trade" };
     if (std::find_if(std::begin(kChannels), std::end(kChannels), [&](char const* c) { return out.channel == c; }) == std::end(kChannels))
     {
         error = "unknown channel \"" + out.channel + "\"";
