@@ -15,16 +15,19 @@
  * with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 #include "tc_catch2.h"
+#include "World.h"
 
 #include "../../src/server/game/Groups/BotGroupRules.h"
+#include "../../src/server/game/Groups/Group.h"
+#include "../../src/server/game/Loot/Loot.h"
 #include "../../src/modules/PlayerbotV2/Bot/IdleRuleErrands.h"
 
 using namespace BotGroupRules;
 
 namespace
 {
-LooterCandidate Player(bool inRange = true) { return { inRange, false }; }
-LooterCandidate Bot(bool inRange = true) { return { inRange, true }; }
+LooterCandidate PlayerCand(bool inRange = true) { return { inRange, false }; }
+LooterCandidate BotCand(bool inRange = true) { return { inRange, true }; }
 }
 
 TEST_CASE("A raid made of one player and companions still takes and progresses normal quests", "[ClassicBotGroupRules]")
@@ -56,10 +59,28 @@ TEST_CASE("A group without bots taps as before", "[ClassicBotGroupRules]")
     REQUIRE(SharesTap(true, false, false, false));
 }
 
+TEST_CASE("Round robin loot method stays allowed with shared encounter loot", "[ClassicBotGroupRules]")
+{
+    // The live realm runs Loot.SharedEncounterLoot = 1. Round Robin must stay selectable there:
+    // Playerbot.Behavior.BotRoundRobin needs the group on Round Robin, and the client choice is rejected otherwise.
+    bool const previous = sWorld->getBoolConfig(CONFIG_LOOT_SHARED_ENCOUNTER_LOOT);
+    sWorld->setBoolConfig(CONFIG_LOOT_SHARED_ENCOUNTER_LOOT, true);
+
+    CHECK(Group::IsLootMethodAllowed(FREE_FOR_ALL));
+    CHECK(Group::IsLootMethodAllowed(ROUND_ROBIN));
+    CHECK(Group::IsLootMethodAllowed(MASTER_LOOT));
+    CHECK(Group::IsLootMethodAllowed(GROUP_LOOT));
+    CHECK_FALSE(Group::IsLootMethodAllowed(NEED_BEFORE_GREED));
+    CHECK_FALSE(Group::IsLootMethodAllowed(PERSONAL_LOOT));
+    CHECK_FALSE(Group::IsLootMethodAllowed(static_cast<LootMethod>(255)));
+
+    sWorld->setBoolConfig(CONFIG_LOOT_SHARED_ENCOUNTER_LOOT, previous);
+}
+
 TEST_CASE("Round robin skips the bots while a player is near the corpse", "[ClassicBotGroupRules]")
 {
     // slot 0 player (leader), 1-4 bots
-    std::vector<LooterCandidate> group{ Player(), Bot(), Bot(), Bot(), Bot() };
+    std::vector<LooterCandidate> group{ PlayerCand(), BotCand(), BotCand(), BotCand(), BotCand() };
 
     // the player looted the last corpse: the turn would pass to bot 1, it stays with the player
     REQUIRE(NextRoundRobinLooter(group, 0, false) == 0);
@@ -71,7 +92,7 @@ TEST_CASE("Round robin skips the bots while a player is near the corpse", "[Clas
 
 TEST_CASE("Round robin turns pass between the players of a group with bots", "[ClassicBotGroupRules]")
 {
-    std::vector<LooterCandidate> group{ Player(), Bot(), Player(), Bot() };
+    std::vector<LooterCandidate> group{ PlayerCand(), BotCand(), PlayerCand(), BotCand() };
     REQUIRE(NextRoundRobinLooter(group, 0, false) == 2);
     REQUIRE(NextRoundRobinLooter(group, 2, false) == 0);
     REQUIRE(NextRoundRobinLooter(group, 1, false) == 2);
@@ -79,7 +100,7 @@ TEST_CASE("Round robin turns pass between the players of a group with bots", "[C
 
 TEST_CASE("Bots take the turns when no player is near the corpse", "[ClassicBotGroupRules]")
 {
-    std::vector<LooterCandidate> group{ Player(false), Bot(), Bot() };
+    std::vector<LooterCandidate> group{ PlayerCand(false), BotCand(), BotCand() };
     REQUIRE(NextRoundRobinLooter(group, 0, false) == 1);
     REQUIRE(NextRoundRobinLooter(group, 1, false) == 2);
     REQUIRE(NextRoundRobinLooter(group, 2, false) == 1);
@@ -88,13 +109,13 @@ TEST_CASE("Bots take the turns when no player is near the corpse", "[ClassicBotG
 
 TEST_CASE("Round robin without bots rotates as before", "[ClassicBotGroupRules]")
 {
-    std::vector<LooterCandidate> group{ Player(), Player(false), Player(), Player() };
+    std::vector<LooterCandidate> group{ PlayerCand(), PlayerCand(false), PlayerCand(), PlayerCand() };
     REQUIRE(NextRoundRobinLooter(group, 0, false) == 2);   // the member out of range loses the turn
     REQUIRE(NextRoundRobinLooter(group, 3, false) == 0);   // wraps
     REQUIRE(NextRoundRobinLooter(group, 3, true) == 3);    // ifneed: an in-range looter keeps it
     REQUIRE(NextRoundRobinLooter(group, 1, true) == 2);    // ifneed: out of range passes on
     REQUIRE(NextRoundRobinLooter(group, 4, false) == 0);   // no current looter: the first in range
-    REQUIRE(NextRoundRobinLooter({ Player(false), Bot(false) }, 0, false) == 2);   // nobody in range
+    REQUIRE(NextRoundRobinLooter({ PlayerCand(false), BotCand(false) }, 0, false) == 2);   // nobody in range
 }
 
 TEST_CASE("A raid of a player and bots that fits a party goes back to one", "[ClassicBotGroupRules]")

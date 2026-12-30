@@ -1514,8 +1514,9 @@ bool Group::IsLootMethodAllowed(LootMethod method)
         case FREE_FOR_ALL:
         case MASTER_LOOT:
         case GROUP_LOOT:
-            return true;
         case ROUND_ROBIN:
+            // Vanilla round robin, required by Playerbot.Behavior.BotRoundRobin even with Loot.SharedEncounterLoot on.
+            return true;
         case NEED_BEFORE_GREED:
         case PERSONAL_LOOT:
             // live groups never use these (no kill in any capture); Personal Loot would also leave a shared boss corpse open to everyone
