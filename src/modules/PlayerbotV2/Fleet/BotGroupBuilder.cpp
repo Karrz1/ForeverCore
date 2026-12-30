@@ -24,6 +24,7 @@
 #include "Log.h"
 
 #include <algorithm>
+#include <unordered_map>
 
 namespace Playerbot::V2 {
 
@@ -136,6 +137,20 @@ std::vector<uint64> BotGroupBuilder::PickCandidates(GroupRequest const& req)
         Player* p = ObjectAccessor::FindConnectedPlayer(
             ObjectGuid::Create<HighGuid::Player>(id));
         if (!p) return;
+
+        // Faction filter.
+        if (req.faction_mask != 0)
+        {
+            const uint8 fi = BotFactionIndex(p);
+            if ((req.faction_mask & FactionMaskBit(fi)) == 0) return;
+        }
+        // Level filter.
+        const uint8 lvl = p->GetLevel();
+        if (req.level_min != 0 && lvl < req.level_min) return;
+        if (req.level_max != 0 && lvl > req.level_max) return;
+        // Guild filter.
+        if (req.guild_id != 0 && p->GetGuildId() != req.guild_id) return;
+
         // The shared eligibility rule (BotPool.h): never a companion, a real player's alt, a bot in an instance, or a
         // resident the world spawner holds for a player.
         if (::Playerbot::Pool::CheckFreeBot(p, id) != ::Playerbot::Pool::Verdict::Free) return;
@@ -155,19 +170,6 @@ std::vector<uint64> BotGroupBuilder::PickCandidates(GroupRequest const& req)
         if (Services::Owners().GetOwner(id).account_id != 0) return;
         if (WorldSession const* bsess = p->GetSession())
             if (!Services::Accounts().is_pool_account(bsess->GetAccountId())) return;
-
-        // Faction filter.
-        if (req.faction_mask != 0)
-        {
-            const uint8 fi = BotFactionIndex(p);
-            if ((req.faction_mask & FactionMaskBit(fi)) == 0) return;
-        }
-        // Level filter.
-        const uint8 lvl = p->GetLevel();
-        if (req.level_min != 0 && lvl < req.level_min) return;
-        if (req.level_max != 0 && lvl > req.level_max) return;
-        // Guild filter.
-        if (req.guild_id != 0 && p->GetGuildId() != req.guild_id) return;
 
         pool.push_back(id);
     });
@@ -240,6 +242,9 @@ std::vector<uint64> BotGroupBuilder::PickCandidates(GroupRequest const& req)
 uint32 BotGroupBuilder::BuildGroup(GroupRequest const& req, uint64* leader_out)
 {
     std::vector<uint64> cands = PickCandidates(req);
+    // An arena team must be the full size: a short one would only wait in the queue (api.bg_queue refuses it anyway).
+    if (req.source == CoordSignal::ArenaTeamForming && cands.size() < req.required)
+        return 0;
     if (cands.size() < 2)        // can't form a group of one
         return 0;
 
