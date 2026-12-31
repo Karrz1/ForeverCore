@@ -16,6 +16,7 @@
 #include "Bot/FishRules.h"
 #include "Fleet/FishJobs.h"
 #include "Fleet/GoLoot.h"
+#include "Fleet/GuildBankStock.h"
 #include "Fleet/GuildOrders.h"
 #include "Services.h"
 #include "Session/BotSessionMgr.h"
@@ -122,6 +123,7 @@ bool ActionOn(std::string const& a)
     if (a == "FISH_HERE") return On() && FishJobs::HereEnabled();
     if (a == "GO_LOOT")   return On() && GoLoot::Enabled();
     if (a == "GET_ITEMS") return GetOn();
+    if (a == "BANK_ITEMS") return GetOn() && GuildOrders::GuildBank();   // GET_ITEMS with the mode "bank"
     if (a == "SEND_ITEMS") return GetOn();   // GET_ITEMS takes a receiver and a single bot, SELL_ALL a single bot (the panel asks)
     return false;
 }
@@ -390,6 +392,7 @@ struct Plan
     bool used = false;
     uint32 bots = 0;
     bool mail = false;   // GET_ITEMS by mail, else by trade
+    bool bank = false;   // GET_ITEMS into the guild bank
     ObjectGuid to;       // GET_ITEMS: who gets the things (the owner himself unless he named somebody)
     std::string to_name;
     bool to_bot = false; // ... one of his own bots in the group: the bots trade it over among themselves
@@ -781,9 +784,21 @@ char const* PlanGet(WorldSession* sess, std::vector<std::string> const& f, Plan&
         return "nogroup";
     plan.bots = uint32(group.size());
     plan.mail = *mode == RG::Mode::Mail;
+    plan.bank = *mode == RG::Mode::Bank;
+    Player* const me = sess->GetPlayer();
+    if (plan.bank)
+    {
+        if (!GuildOrders::GuildBank())
+            return "noaction";
+        if (!me->GetGuildId())
+            return "noguild";
+        GuildBankStock::Refresh(me, true);
+        if (GuildBankStock::Known(me) && !GuildBankStock::HasTab(me))
+            return "nobanktab";
+    }
     plan.to = sess->GetPlayer()->GetGUID();
     plan.to_name = sess->GetPlayer()->GetName();
-    if (f.size() > 5 && !f[5].empty())
+    if (!plan.bank && f.size() > 5 && !f[5].empty())
         if (char const* why = FindReceiver(sess, f[5].substr(0, 48), plan.mail, plan))
             return why;
     uint64 const only = ParseU64(f, 6);
@@ -799,7 +814,7 @@ char const* PlanGet(WorldSession* sess, std::vector<std::string> const& f, Plan&
         for (Player* bot : group)
         {
             uint64 const low = bot->GetGUID().GetCounter();
-            if (low == to || (only && low != only))
+            if ((!plan.bank && low == to) || (only && low != only))
                 continue;   // what the receiver itself carries stays there
             uint32 in_bags = 0, free = 0;
             std::vector<Item*> stacks;
@@ -809,6 +824,8 @@ char const* PlanGet(WorldSession* sess, std::vector<std::string> const& f, Plan&
                     return;
                 in_bags += it->GetCount();
                 std::string why = GetBlock(bot, it, plan.mail);
+                if (why.empty() && plan.bank && bot->GetGuildId() != me->GetGuildId())
+                    why = "noguild";
                 if (why.empty())
                 {
                     free += it->GetCount();
@@ -846,8 +863,8 @@ char const* PlanGet(WorldSession* sess, std::vector<std::string> const& f, Plan&
                 if (!picked[i])
                     continue;
                 Line l = MakeLine(h.bot, h.stacks[i], picked[i]);
-                l.target = to;
-                l.reason = plan.mail ? "mail" : "trade";
+                l.target = plan.bank ? 0 : to;
+                l.reason = plan.mail ? "mail" : plan.bank ? "bank" : "trade";
                 l.run = true;
                 if (plan.mail)
                 {
@@ -876,7 +893,7 @@ char const* PlanGet(WorldSession* sess, std::vector<std::string> const& f, Plan&
 }
 
 // ---- runs ----------------------------------------------------------------------------------------------------------------
-enum class Kind : uint8 { Sell, Delete, Give, Hand, Mail };   // Hand and Mail: GET_ITEMS, to a player (the owner or whom he named)
+enum class Kind : uint8 { Sell, Delete, Give, Hand, Mail, Bank };   // Hand and Mail: GET_ITEMS, to a player (the owner or whom he named)
 
 struct Task
 {
@@ -1380,6 +1397,63 @@ void StepMail(Job& job, Task& t, Player* bot, uint32 now)
         FinishGet(job, t, left, "refused");
 }
 
+// PORT(guild-orders): guild bank target, needs GuildBankStock
+// GET_ITEMS into the guild bank: the bot walks to a vault near it and puts its stacks in, one after the other. The bank says nothing
+// back; the bags tell what went in. The rank's right to put things in is the game's own check, read before for the reason.
+void StepBank(Job& job, Task& t, Player* bot, uint32 now)
+{
+    if (t.state == "planned")
+    {
+        GameObject const* vault = bot->FindNearestGameObjectOfType(GAMEOBJECT_TYPE_GUILD_BANK, kVendorSearch);
+        if (!vault)
+            return Finish(job, t, "skipped", "novault");
+        GuildBankStock::Refresh(bot, true);
+        t.vendor = vault->GetGUID();
+        t.started_ms = now;
+        Hold(t.bot, now);
+        SetState(job, t, "moving");
+    }
+    if (t.state == "moving")
+    {
+        GameObject const* vault = ObjectAccessor::GetGameObject(*bot, t.vendor);
+        if (!vault)
+            return Finish(job, t, "failed", "novault");
+        if (!bot->IsWithinDistInMap(vault, INTERACTION_DISTANCE - 0.5f))
+        {
+            if (now - t.last_move >= kMoveRepeatMs)
+            {
+                t.last_move = now;
+                Push(bot, MoveToIntent{ vault->GetPositionX(), vault->GetPositionY(), vault->GetPositionZ(), /*run=*/true });
+            }
+            return;
+        }
+        if (!GuildBankStock::Known(bot))
+            return;
+        int const tab = GuildBankStock::TabFor(bot, uint32(t.lines.size()));
+        if (tab < 0)
+            return Finish(job, t, "skipped", GuildBankStock::HasTab(bot) ? "bankright" : "nobanktab");
+        if (bot->IsMounted())
+            Push(bot, DismountIntent{});
+        t.count_before = CountOf(bot, t);
+        uint32 queued = 0;
+        for (Line const& l : t.lines)
+            if (Item* it = LineItem(bot, l); it && Tradeable(it))
+                if (Push(bot, GuildBankDepositItemIntent{ t.vendor, uint8(tab), NULL_SLOT, it->GetBagSlot(), it->GetSlot(), std::min(l.count, it->GetCount()) }))
+                    ++queued;
+        if (!queued)
+            return Finish(job, t, "skipped", "changed");
+        t.wait_until = now + kMailWaitMs;
+        SetState(job, t, "working");
+        return;
+    }
+    uint32 const left = CountOf(bot, t);
+    if (now >= t.wait_until || t.count_before >= left + t.planned)
+    {
+        GuildBankStock::Refresh(bot, true);
+        FinishGet(job, t, left, "refused");
+    }
+}
+
 void StepJob(Job& job, uint32 now)
 {
     bool const enabled = ActionOn(job.action);
@@ -1408,7 +1482,7 @@ void StepJob(Job& job, uint32 now)
             Finish(job, t, "failed", "timeout");
             continue;
         }
-        if (t.state == "planned" && (t.kind == Kind::Sell || t.kind == Kind::Delete || t.kind == Kind::Mail) && BotInJobs(t.bot))
+        if (t.state == "planned" && (t.kind == Kind::Sell || t.kind == Kind::Delete || t.kind == Kind::Mail || t.kind == Kind::Bank) && BotInJobs(t.bot))
             continue;   // its earlier task first
         if (t.kind == Kind::Sell)
             StepSell(job, t, bot, now);
@@ -1418,6 +1492,8 @@ void StepJob(Job& job, uint32 now)
             StepHand(job, t, bot, now);
         else if (t.kind == Kind::Mail)
             StepMail(job, t, bot, now);
+        else if (t.kind == Kind::Bank)
+            StepBank(job, t, bot, now);
         else
             StepGive(job, t, bot, now);
         if (job.sequential && !t.over())
@@ -1442,7 +1518,7 @@ uint32 StartJob(Plan& plan, bool automatic)
     job.automatic = automatic;
     bool const del = plan.action == "DELETE_ONE" || plan.action == "DELETE_ITEMS";
     bool const get = plan.action == "GET_ITEMS";
-    bool const trade = !plan.mail;
+    bool const trade = !plan.mail && !plan.bank;
     bool const hand = get && trade && !plan.to_bot;   // one trade window after the other, up to six stacks in each
     job.sequential = plan.action == "GEAR_SHARE" || plan.action == "QUEST_SHARE" || (get && trade);
     uint32 next = 1;
@@ -1458,7 +1534,7 @@ uint32 StartJob(Plan& plan, bool automatic)
             {
                 Task t;
                 t.id = next++;
-                t.kind = del ? Kind::Delete : !get ? Kind::Sell : hand ? Kind::Hand : Kind::Mail;
+                t.kind = del ? Kind::Delete : !get ? Kind::Sell : hand ? Kind::Hand : plan.bank ? Kind::Bank : Kind::Mail;
                 t.bot = l.bot;
                 t.entry = l.entry;
                 by_bot[l.bot] = job.tasks.size();
@@ -1507,6 +1583,7 @@ void HandleCaps(WorldSession* sess, uint32 seq, AddonRemote::Wire const& wire)
     for (char const* a : { "SELL_ONE", "SELL_ALL", "GEAR_SHARE", "QUEST_SHARE", "DELETE_ONE", "DELETE_ITEMS", "GET_ITEMS",
                            "GO_LOOT",
                            "FISH_HERE",
+                           "BANK_ITEMS",
                            "SEND_ITEMS" })
         if (ActionOn(a))
             actions += (actions.empty() ? "" : ",") + std::string(a);

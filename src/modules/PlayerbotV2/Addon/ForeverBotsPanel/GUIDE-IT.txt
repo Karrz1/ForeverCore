@@ -1,6 +1,6 @@
 ForeverBots Panel — Guida utente
 ================================
-Versione 2.15.0 · WoW Forever / PlayerbotV2
+Versione 2.16.0 · WoW Forever / PlayerbotV2
 
 APERTURA E IMPOSTAZIONI
 -----------------------
@@ -116,6 +116,18 @@ Valgono le regole di bottino del gruppo. Comandi: /fbp goloot, /fbp goloot on, /
 PESCA QUI (scheda utilità, /fbp fish 20): i tuoi bot pescano dove ti trovi fino al numero scelto, o finché ti allontani o li chiami.
 Servono Pesca e una canna.
 
+BANCA DI GILDA: un ordine può andare nella banca invece che per posta, e l'inventario incursione ha un pulsante per i bot della tua gilda
+vicini a un forziere. Servono una scheda di banca e il permesso del grado. Il server deve attivare tutto questo.
+
 TRASMOG. (scheda in I miei bot e pulsante nel Creator) — dà a un bot un aspetto fisso: scegli uno slot, scrivi parte del
 nome di un oggetto e clicca un risultato. Ctrl-clic lo prova su di te, clic destro sullo slot lo toglie. Equipaggiamento
 e statistiche non cambiano.
+
+ORDINI DI GILDA (barra laterale) — scegli un bot della tua gilda o del gruppo, un oggetto (Maiusc-clic, trascina o
+scrivi il nome) e la quantità. Il bot lo prende dalle borse, lo raccoglie, lo caccia o lo crea e te lo spedisce. Un bot
+del tuo gruppo lo lascia per questo e torna quando ha finito, se annulli o se muore. Il Registro ordini mostra cosa è
+successo. Accogli porta nella tua gilda un bot di un'altra; un capogilda rifiuta. Anche: /fbp orders.
+Se il server lo consente, il bot si procura anche tutti i materiali di una ricetta che conosce, crea prima le parti e solo come
+ultima risorsa compra ciò che manca alla casa d'aste. Il registro mostra ogni passo.
+«Scegli oggetto» mostra ciò che ogni professione crea e i suoi materiali; la lente trova qualsiasi oggetto dal nome.
+Un clic lo mette nell'ordine.

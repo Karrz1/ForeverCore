@@ -1019,12 +1019,55 @@ local function LinkToChat(item)
     return false
 end
 
+-- Item links from a shift-click. This client's own frames call ChatFrameUtil.InsertLink, older ones ChatEdit_InsertLink; with no
+-- chat line open neither does anything, so the item click itself is heard too. A field made with Kit.LinkField takes the item while
+-- it is on screen and no chat line is open (or it has the focus itself); an item dragged onto it works as well.
+local linkFields = {}
 local function ChatOpen()
     local get = ChatFrameUtil and ChatFrameUtil.GetActiveWindow or ChatEdit_GetActiveWindow
     return get ~= nil and get() ~= nil
 end
+local function OfferLink(link)
+    if type(link) ~= "string" or not link:find("item:", 1, true) then return false end
+    for _, eb in ipairs(linkFields) do
+        if eb:IsVisible() and (eb:HasFocus() or not ChatOpen()) then
+            eb:SetText(link)
+            if eb.SetCursorPosition then eb:SetCursorPosition(0) end
+            return true
+        end
+    end
+    return false
+end
+local function HookLinks()
+    if not hooksecurefunc then return end
+    if ChatFrameUtil and ChatFrameUtil.InsertLink then hooksecurefunc(ChatFrameUtil, "InsertLink", OfferLink) end
+    if ChatEdit_InsertLink then hooksecurefunc("ChatEdit_InsertLink", OfferLink) end
+    if HandleModifiedItemClick then
+        hooksecurefunc("HandleModifiedItemClick", function(link)
+            if IsModifiedClick and IsModifiedClick("CHATLINK") and OfferLink(link) then
+                -- the same click on a stack in the bags would now ask how to split it
+                After(0, function() if StackSplitFrame and StackSplitFrame:IsShown() then StackSplitFrame:Hide() end end)
+            end
+        end)
+    end
+end
+function M.Kit.LinkField(eb)
+    if #linkFields == 0 then HookLinks() end
+    linkFields[#linkFields + 1] = eb
+    local function Drop()
+        if not GetCursorInfo then return end
+        local kind, id, link = GetCursorInfo()
+        if kind ~= "item" then return end
+        eb:SetText(link or tostring(id))
+        if ClearCursor then ClearCursor() end
+        eb:ClearFocus()
+    end
+    eb:SetScript("OnReceiveDrag", Drop)
+    eb:HookScript("OnMouseDown", Drop)
+end
 -- a link into the open chat line, or into a new one (this client's own frames call ChatFrameUtil, older ones ChatEdit_InsertLink)
 function M.Kit.InsertLink(link)
+    if OfferLink(link) then return end
     local insert = ChatFrameUtil and ChatFrameUtil.InsertLink or ChatEdit_InsertLink
     if ChatOpen() and insert then insert(link) return end
     local open = ChatFrameUtil and ChatFrameUtil.OpenChat or ChatFrame_OpenChat

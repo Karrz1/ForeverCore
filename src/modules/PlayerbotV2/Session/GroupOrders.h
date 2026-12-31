@@ -16,7 +16,8 @@
 //            actions  SELL_ONE <bot>|<item guid>|<container>|<slot>|<count>      SELL_ALL <entry,entry,...> (at most 32)
 //                     DELETE_ONE (as SELL_ONE)                                  DELETE_ITEMS <entry[:count],...> (gone for good)
 //                     GEAR_SHARE                                                QUEST_SHARE
-//                     GET_ITEMS <entry[:count],...>|<trade/mail>|<receiver, empty = you>|<only this bot's, 0 = all>  (at most 32 items)
+//                     GET_ITEMS <entry[:count],...>|<trade/mail/bank>|<receiver, empty = you>|<only this bot's, 0 = all>  (at most 32
+//                               items; bank = the guild bank, without a receiver)
 //            flags  1 better than grey, 2 soulbound, 4 binds when equipped, 8 rare or better. The same request id reads the same plan (pages).
 //   GROUP_RUN <token>|<plan id>       ->  GROUP_RUN_RESP <token>|<answer>|<plan id>|<tasks>
 //   GROUP_STATUS <plan id, 0 = last>|<page>

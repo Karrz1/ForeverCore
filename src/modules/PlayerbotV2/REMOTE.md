@@ -52,6 +52,9 @@ Created by Tempritscher (OxideGer).
 | `Playerbot.Remote.Wardrobe.AltBots.OwnOutfitWhenPlayed` | 1 | 1 = the character wears its own outfit when the player plays it. |
 | `Playerbot.Remote.FishHere.Enable` | 0 | Fish Here. |
 | `Playerbot.Remote.FishHere.Outfit` | 0 | Fish Here teaches Fishing and buys a pole where one is missing. |
+| `Playerbot.GuildOrders.Enable` | 0 | Guild orders, by whisper and in the panel. `.CraftParts`, `.AuctionMaxGold`, `.Fish`, `.GuildBank`, `.WhileOffline`, `.WhileOfflineAlts`, `.KnowSpawns` (all 0) widen them. |
+| `Playerbot.Professions.AutoLearn` | 0 | Bots learn trainer recipes and ranks by themselves. |
+| `Playerbot.Behavior.LongWalksOnPath` | 0 | Long ways: whole legs, no detour to a first leg behind the bot. |
 
 ## 2. The wire format (for add-on authors)
 
@@ -102,7 +105,8 @@ The full record layout of every answer is in the header comment of the file name
 | Go Loot | `GROUP_LOOT <token>\|<once, on, off or state>` → `GROUP_LOOT_RESP` | `Session/GroupOrders.h` |
 | Transmog | `LOOK_CAPS_REQ`, `LOOK_FIND_REQ`, `LOOK_GET_REQ`, `LOOK_SET` | `Session/BotWardrobe.h` |
 | Fish Here | `GROUP_FISH <token>\|<on, off or state>\|<how many>` → `GROUP_FISH_RESP` | `Session/GroupOrders.h` |
-| Progress | `EVENT_PUSH info\|<bot>\|<camp, supply, prep, group or fish>\|<step>` (server → add-on, unasked) | each header above |
+| Guild orders | `ORDER_CAPS_REQ`, `ORDER_LIST_REQ`, `ORDER_ITEMS_REQ`, `ORDER_NEW`, `ORDER_CANCEL`, `ORDER_LOG_REQ`, `ORDER_RECRUIT` | `Session/GuildOrderDesk.h` |
+| Progress | `EVENT_PUSH info\|<bot>\|<camp, supply, prep, group, fish or order>\|<step>` (server → add-on, unasked) | each header above |
 
 A typical trip: `CAMP_REQ` → `SUPPLY_PLAN` → `INV_ACT give` for the hand-overs → `SUPPLY_RUN` → `PREP_REQ` → `PREP_RUN` (with
 `supply 1` the plan's buys ride along) → at the camp spot `CAMP_ACT place` per feature → `PREP_REQ` shows `equipped`.
@@ -344,3 +348,38 @@ Example, a mage's helmet and staff look:
 
 A bot fishes as long as it has a job. Any other code can use that: `FishJobs::Set(bot, { map, x, y, z })` sends it to a place at the water,
 `Clear` ends it, and the rule puts the weapon back into its hand.
+
+### 10.5 Guild orders (`PORT(guild-orders)`)
+
+| Part | File |
+|---|---|
+| Rules | `Bot/GuildOrder.h` (order text, refusals, farm spots, next step, mailbox), `Bot/CraftPlan.h` (`Make`: the steps to an item), `Bot/ProfessionTraining.h`, `Bot/LongWalk.h` |
+| Server | `Fleet/GuildOrders.h/.cpp` (the orders), `Fleet/OrderCatalog.h/.cpp` (item lists), `Fleet/GuildBankStock.h/.cpp`, `Session/GuildOrderDesk.h/.cpp` (messages) |
+| Bot | `idle:guild_order_farm` in `Bot/States/Rules/GatheringRules.cpp` |
+| Game | `API::mail_send_item` reports what went out (`OnMailSent`); `playerbot_v2_server` in `PlayerbotV2Scripts.cpp` for `/ginvite` |
+| Database | `playerbot_v2_guild_order`, `playerbot_v2_guild_order_log` (`sql/playerbot_v2/0086_guild_orders.sql`) |
+| Panel | `ForeverBotsPanel_Orders.lua`, `ForeverBotsPanel_Professions.lua` (its tab "Recipes") |
+| Tests | `tests/game/ClassicGuildOrder.cpp`, `ClassicCraftPlan.cpp` |
+
+The bot's side asks only a few questions, all of them safe on any thread. A port needs one rule that acts on the answers:
+
+| Call | Answer |
+|---|---|
+| `Goal(bot, map, x, y, z)` | where to go now |
+| `StandWithin(bot)` | > 0: stand this close and wait (vendor, forge, mailbox); 0: look around there |
+| `IsOrderNode(bot, entry)`, `IsOrderMob(bot, entry)` | gather or hunt this one |
+| `Holds(bot, item)` | do not sell, post or drop it |
+| `HasOrder(bot)`, `IsAway(bot)` | leave its own quests; do not log it out for having left the group |
+
+`CraftPlan::Make(world, item, count)` gets the world as callbacks (what is in the bags, which recipes are known, who sells what) and
+returns ordered steps. For 2 Copper Bars and nothing in the bags that is: gather 2 Copper Ore, then smelt 2 Copper Bars.
+
+The parts are optional one by one: without `GuildBankStock` there is no guild bank, without `FishJobs` no fish, without `OrderCatalog` the
+panel's list is empty and the item is linked or named.
+
+```
+> ORDER_NEW|<token>|<bot>|2770|20||0
+< ORDER_NEW_RESP|<token>|ok
+< EVENT_PUSH|info|<bot>|order|taken:2770:0:20
+< EVENT_PUSH|info|<bot>|order|mailed:2770:20:20
+```

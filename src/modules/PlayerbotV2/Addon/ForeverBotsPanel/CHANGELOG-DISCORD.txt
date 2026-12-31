@@ -1,3 +1,10 @@
+📜 **ForeverBots Panel v2.16.0 – Guild Orders**
+
+📜 **Guild Orders**: tell a bot what you need. It gathers, hunts or crafts it and mails it to you.
+🏦 **Guild Bank**: orders and items from the Raid Inventory can go straight into the guild bank.
+
+Needs the matching server version, and the server must switch it on.
+
 🎣 **ForeverBots Panel v2.15.0 – Fish Here**
 
 🎣 **Fish Here**: your bots fish where you stand. You choose how many.

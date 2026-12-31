@@ -412,6 +412,7 @@ void ConfigReader::apply_from_loaded_config()
     bhv_ike3_commands_        = c.GetBoolDefault("Playerbot.Behavior.Ike3Commands", true, true);
     bhv_owner_commands_       = c.GetBoolDefault("Playerbot.Behavior.OwnerCommands", true, true);
     bhv_fly_with_owner_       = c.GetBoolDefault("Playerbot.Behavior.FlyWithOwner", true, true);
+    bhv_long_walks_on_path_   = c.GetBoolDefault("Playerbot.Behavior.LongWalksOnPath", false, true);
     bhv_ride_with_owner_      = c.GetBoolDefault("Playerbot.Behavior.RideWithOwner", true, true);
     bhv_catch_up_to_owner_    = c.GetBoolDefault("Playerbot.Behavior.CatchUpToOwner", true, true);
     bhv_follow_owner_steps_   = c.GetBoolDefault("Playerbot.Behavior.FollowOwnerSteps", true, true);

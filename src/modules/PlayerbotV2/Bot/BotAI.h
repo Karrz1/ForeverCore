@@ -4,6 +4,7 @@
 // Pure: tick(snapshot, group, events, emit) — no global mutation, no I/O.
 
 #pragma once
+#include "GuildOrder.h"
 #include "SwapGuard.h"
 #include "ClassicBuffLedger.h"
 #include "ResistGear.h"   // KeepFightCloak (gear_slot_held)
@@ -3800,6 +3801,7 @@ private:
     bool           corpse_recovery_emitted_ = false;
     uint32         ghost_since_ms_   = 0;
     uint32         swimming_since_ms_ = 0;
+    uint32         wade_since_ms_ = 0, wade_seen_ms_ = 0;   // wades_on
     bool           breath_refill_ = false;
     ObjectGuid     stuck_chase_victim_;
     uint16         stuck_chase_ticks_ = 0;
@@ -4382,6 +4384,10 @@ public:
     };
     FishSession& fish_session() { return fish_session_; }
     SwapGuard& swap_guard() { return swap_guard_; }
+    // idle:guild_order_farm: the node or creature it walks to and since when; one it cannot reach is left alone after a while.
+    struct OrderChase { uint64 target = 0; uint32 since_ms = 0; uint32 seen_ms = 0; uint64 skip = 0; uint32 skip_until_ms = 0; };
+    OrderChase& order_chase() { return order_chase_; }
+    V2::GuildOrder::WayWatch& order_way() { return order_way_; }
     // [quest_party_why]: this bot was last counted (once a minute per bot).
     uint32 quest_party_why_ms = 0;
 private:
@@ -4413,6 +4419,7 @@ private:
     std::array<uint32, 19> ah_upgrade_bought_ms_{};   // EQUIPMENT_SLOT_END
     FishScan         fish_scan_{};
     FishSession      fish_session_{};
+    OrderChase       order_chase_{};
     bool   spellbook_diag_logged_   = false;
     uint8  spellbook_diag_level_    = 0;
     uint64 last_quest_log_signature_ = 0;
@@ -5245,6 +5252,8 @@ public:
     // bot-worker-only (like travel_plan_): no cross-thread synchronization.
     uint32 last_leg_skip_ms() const { return last_leg_skip_ms_; }
     void   set_last_leg_skip_ms(uint32 ms) { last_leg_skip_ms_ = ms; }
+    uint32 last_travel_replan_ms() const { return last_travel_replan_ms_; }        // the plan was thrown away for a wedged leg
+    void   set_last_travel_replan_ms(uint32 ms) { last_travel_replan_ms_ = ms; }
     // One-shot escalation: the next driveTravelPlanTo for ANY goal routes
     // through graph A* (RouteRequest::skip_trivial). Armed by the executor
     // when a single-direct-walk plan wedges; cleared when a plan plants.
@@ -5552,6 +5561,7 @@ private:
     // Per-item-entry equip retry cooldown — see kEquipTryLockoutMs above.
     std::unordered_map<uint32, uint32> equip_try_until_ms_;
     SwapGuard swap_guard_;
+    V2::GuildOrder::WayWatch order_way_;
     // Worn pieces a player chose, per equipment slot (keep_worn).
     std::array<std::atomic<uint32>, 19> kept_worn_{};
     // Per-hub blacklist for unproductive arrivals — see kHubTriedLockoutMs.
@@ -5673,6 +5683,22 @@ public:
     // directive 2026-05-16 — short water crossings (river/lake fords)
     // shouldn't trip the rule.
     static constexpr uint32 kSwimStuckTimeoutMs = 120u * 1000u;
+    // On the way for a guild order: true while it may wade on through water its way leads through (a ford, a brook). kWadeMs in one go,
+    // then idle:water_escape takes it to dry ground; a few seconds on land start the time anew.
+    bool wades_on(bool in_water, uint32 now_ms)
+    {
+        constexpr uint32 kWadeMs = 25000, kDryMs = 4000;
+        if (!in_water)
+        {
+            if (wade_since_ms_ && now_ms - wade_seen_ms_ > kDryMs)
+                wade_since_ms_ = 0;
+            return false;
+        }
+        wade_seen_ms_ = now_ms;
+        if (!wade_since_ms_)
+            wade_since_ms_ = now_ms ? now_ms : 1u;
+        return now_ms - wade_since_ms_ < kWadeMs;
+    }
     uint32 swimming_since_ms() const { return swimming_since_ms_; }
     void update_swim_state(bool currently_swimming, uint32 now_ms)
     {
@@ -5876,6 +5902,7 @@ private:
     uint32               transport_wait_logged_ms_ = 0;
     uint64               travel_plan_goal_ = 0;
     uint32               last_leg_skip_ms_ = 0;   // leg-skip rate-limit (see accessor)
+    uint32               last_travel_replan_ms_ = 0;
     // Oscillation leash backing (see note_position_leash). Goal-agnostic, so it
     // is NOT cleared when the StuckTracker resets on a goal change.
     float  osc_anchor_x_ = 0.f, osc_anchor_y_ = 0.f;

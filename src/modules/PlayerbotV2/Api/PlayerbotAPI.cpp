@@ -1268,6 +1268,12 @@ Result API::cast_spell(uint32 spell_id, ObjectGuid target, bool exact_rank)
         return Result::NotKnown;
     }
 
+    // A recipe is not made in cat, bear or travel form: a player leaves the form first (Rosalie 2026-12-27: every Bolt of Linen Cloth of
+    // the order refused with NOT_SHAPESHIFT until it was given up).
+    if (info->HasAttribute(SPELL_ATTR0_IS_TRADESKILL) && p_->GetShapeshiftForm() != FORM_NONE
+        && info->CheckShapeshift(p_->GetShapeshiftForm()) != SPELL_CAST_OK)
+        p_->RemoveAurasByType(SPELL_AURA_MOD_SHAPESHIFT);
+
     // A game object target (Disarm Trap on Blackwing Lair's Suppression Devices: Spell::EffectOpenLock opens the lock and
     // uses the object for the caster). Only the gates that apply to an object; the result mapping is the unit path's.
     if (target.IsGameObject())
@@ -5324,6 +5330,8 @@ Result API::mail_send_item(std::string const& recipient_name, ObjectGuid item_gu
         item->SetState(ITEM_CHANGED, p_);
     }
 
+    uint32 const sent_entry = attachment->GetEntry();
+    uint32 const sent_count = attachment->GetCount();
     attachment->SetOwnerGUID(info->Guid);
     attachment->SetState(ITEM_CHANGED);
     attachment->SaveToDB(trans);
@@ -5349,6 +5357,8 @@ Result API::mail_send_item(std::string const& recipient_name, ObjectGuid item_gu
                      deliver_delay);
     p_->SaveInventoryAndGoldToDB(trans);
     CharacterDatabase.CommitTransaction(trans);
+    // PORT(guild-orders): the order counts what really went out
+    ::Playerbot::V2::GuildOrders::OnMailSent(p_->GetGUID().GetCounter(), info->Guid, sent_entry, sent_count);
     return Result::Ok;
 }
 

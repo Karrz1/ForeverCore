@@ -1,6 +1,6 @@
 ForeverBots Panel — Anleitung
 =============================
-Version 2.15.0 · WoW Forever / PlayerbotV2
+Version 2.16.0 · WoW Forever / PlayerbotV2
 
 1. PANEL ÖFFNEN UND VERSCHIEBEN
 -------------------------------
@@ -147,8 +147,23 @@ mehr kämpft.
 HIER ANGELN (Reiter UTILITY, /fbp fish 20) – deine Bots angeln dort, wo du stehst, bis die Anzahl gefangen ist, du weggehst, sie
 rufst oder „Angeln beenden“ drückst. Sie brauchen Angeln und eine Angel.
 
+GILDENBANK – ein Gildenauftrag kann statt per Post in die Gildenbank gehen, und das Raid-Inventar hat einen Knopf „Gildenbank“ für
+Bots deiner Gilde in der Nähe eines Tresors. Die Gilde braucht ein Bankfach und der Rang des Bots das Recht dazu.
+Alles davon muss der Server einschalten.
+
 TRANSMOG (Reiter in „Meine Bots“ und Knopf im Creator) – gibt einem Bot ein festes Aussehen. Wähle einen Platz, tippe einen
 Teil des Itemnamens und klicke ein Ergebnis an. Strg-Klick probiert es an dir selbst an, Rechtsklick auf den Platz entfernt
 das Aussehen, „Alles eigene“ leert alle Plätze. Angeboten wird nur, was die Klasse tragen kann; die Stufe ist egal.
 Ausrüstung und Werte bleiben, und das Aussehen bleibt auch bei neuer Ausrüstung. Erlaubt es der Server, geht das
 auch bei deinen eigenen Charakteren, solange sie als Bot laufen; ihre eigenen Outfits bleiben unverändert.
+
+GILDENAUFTRÄGE (Seitenleiste) – wähle einen Bot deiner Gilde oder Gruppe, einen Gegenstand (Shift-Klick,
+ins Feld ziehen oder Namen eintippen) und die Anzahl. Der Bot nimmt ihn aus seinen Taschen, sammelt, jagt oder stellt ihn her und schickt ihn dir per
+Post, egal wie lange es dauert. Ein Bot deiner Gruppe verlässt sie dafür; er kommt zurück, wenn er fertig ist, wenn du
+abbrichst oder wenn er stirbt. Das Auftragsprotokoll zeigt, was passiert ist. „Aufnehmen“ holt einen Bot aus einer anderen
+Gilde in deine (wie /ginvite); ein Gildenmeister lehnt ab und flüstert dir den Grund. Ohne Gilde erstellt ein Spielleiter eine
+mit: .guild create "Name". Auch mit /fbp orders.
+Wenn der Server es erlaubt, besorgt der Bot auch alle Materialien für ein Rezept, das er kennt, stellt zuerst die Zwischenprodukte
+her und kauft nur im Notfall Fehlendes im Auktionshaus. Das Auftragsprotokoll zeigt jeden Schritt.
+„Gegenstand wählen“ zeigt zu jedem Beruf die fertigen Items und die Materialien; die Lupe findet jeden Gegenstand über seinen
+Namen. Ein Klick übernimmt ihn in den Auftrag.

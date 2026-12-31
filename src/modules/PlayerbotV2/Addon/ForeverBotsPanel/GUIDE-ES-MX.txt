@@ -1,6 +1,6 @@
 ForeverBots Panel — Guía de uso
 ==============================
-Versión 2.15.0 · WoW Forever / PlayerbotV2
+Versión 2.16.0 · WoW Forever / PlayerbotV2
 
 ABRIR Y CONFIGURAR
 ------------------
@@ -116,6 +116,18 @@ Valen las reglas de botín del grupo. Comandos: /fbp goloot, /fbp goloot on, /fb
 PESCAR AQUÍ (pestaña de utilidades, /fbp fish 20): tus bots pescan donde estás hasta alcanzar el número, te alejas o los llamas. Necesitan
 Pesca y una caña.
 
+BANCO DE HERMANDAD: un pedido puede ir al banco en vez de al correo, y el inventario de banda tiene un botón para los bots de tu
+hermandad cerca de una cámara. Hace falta una pestaña de banco y el permiso del rango. El servidor debe activar todo esto.
+
 TRANSFIGURACIÓN (pestaña de Mis bots y botón del Creator) — da a un bot un aspecto fijo: elige una ranura, escribe parte
 del nombre de un objeto y haz clic en un resultado. Ctrl-clic te lo prueba a ti, clic derecho en la ranura lo quita. El
 equipo y las estadísticas no cambian.
+
+ENCARGOS (barra lateral) — elige un bot de tu hermandad o grupo, un objeto (Mayús-clic, arrástralo o escribe su nombre)
+y la cantidad. El bot lo saca de sus bolsas, lo recolecta, lo caza o lo fabrica y te lo envía por correo. Un bot de tu
+grupo lo deja para eso y vuelve cuando termina, si cancelas o si muere. El Registro muestra lo que ha pasado. Acoger
+trae a tu hermandad un bot de otra; un maestro de hermandad se niega. También: /fbp orders.
+Si el servidor lo permite, el bot también consigue todos los materiales de una receta que conoce, fabrica primero las piezas y,
+solo como último recurso, compra lo que falta en la casa de subastas. El registro muestra cada paso.
+«Elegir objeto» muestra lo que fabrica cada profesión y sus materiales; la lupa encuentra cualquier objeto por su nombre.
+Un clic lo pone en el pedido.

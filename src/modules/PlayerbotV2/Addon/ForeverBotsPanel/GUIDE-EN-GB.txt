@@ -1,6 +1,6 @@
 ForeverBots Panel — User Guide
 ==============================
-Version 2.15.0 · WoW Forever / PlayerbotV2
+Version 2.16.0 · WoW Forever / PlayerbotV2
 
 1. OPENING AND MOVING THE PANEL
 ------------------------------
@@ -138,7 +138,21 @@ it going after each fight until you switch it off or log out. What a bot takes f
 FISH HERE (UTILITY tab, /fbp fish 20) — your bots fish where you stand until the number is caught, you walk away, call them or press
 Stop Fishing. They need Fishing and a pole.
 
+GUILD BANK — a guild order can go into the guild bank instead of the mail, and Raid Inventory has a "Guild Bank" button for bots of
+your guild near a vault. The guild needs a bank tab, and the bot's rank the right to use it.
+All of this must be switched on by the server.
+
 TRANSMOG (tab in My Bots, and a button in the Creator) — gives a bot a fixed look. Pick a slot, type part of an item name and
 click a result; Ctrl-click tries it on yourself, right-click on the slot takes the look off, All own gear clears every slot. Only items the
 bot's class can wear are offered, the level does not matter. Gear and stats stay, and the look stays when the bot gets new
 gear. If the server allows it, this also works for your own characters while they play as bots; their own outfits stay unchanged.
+
+GUILD ORDERS (sidebar) — pick a bot of your guild or group, an item (shift-click it anywhere, drag it into the field or type its name) and
+the amount. The bot takes it from its bags, gathers, hunts or makes it and mails it to you, however long that takes. A bot of
+your group leaves the group for it; it comes back when it is done, when you cancel, or when it dies. Order Log shows what
+happened. Take In brings a bot of another guild into yours (so does /ginvite); a guild master refuses and whispers you why.
+Without a guild, a game master makes one with: .guild create "Name". Also /fbp orders.
+If the server allows it, the bot also gets every material for a recipe it knows, makes the parts first and buys what is
+still missing at the auction house as a last resort. Order Log shows each step.
+Choose Item lists what every profession makes and the materials it needs; the magnifying glass finds any item by name. A click
+puts it into the order.

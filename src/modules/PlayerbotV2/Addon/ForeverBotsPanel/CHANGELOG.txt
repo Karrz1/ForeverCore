@@ -1,6 +1,16 @@
 ForeverBots Panel — Changelog
 =============================
 
+v2.16.0
+-------
+ENGLISH
+
+  * New page "Guild Orders" (/fbp orders): a bot of your guild or group gets an item for you and mails it, or puts it into the guild bank.
+    "Choose Item" lists what the professions make and need, "Order Log" shows every step, "Take In" brings a bot into your guild.
+  * "Professions" is now the tab "Recipes" of that page. One click puts a recipe into the order.
+  * Raid Inventory: "Guild Bank" puts the picked items into the guild bank.
+  * Needs the matching server version; the server must switch it on.
+
 v2.15.0
 -------
 ENGLISH

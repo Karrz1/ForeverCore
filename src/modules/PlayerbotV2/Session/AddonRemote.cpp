@@ -7,6 +7,7 @@
 #include "RemotePrep.h"
 #include "BotWardrobe.h"
 #include "GroupOrders.h"
+#include "GuildOrderDesk.h"
 #include "RemoteSupply.h"
 
 #include "Api/BotItemScorer.h"
@@ -1079,6 +1080,8 @@ bool Handles(std::string const& mtype)
         RemoteSupply::Handles(mtype) || RemotePrep::Handles(mtype)
         // PORT(transmog): the same three calls as for GroupOrders
         || BotWardrobe::Handles(mtype)
+        // PORT(guild-orders): the same three calls as for GroupOrders
+        || GuildOrderDesk::Handles(mtype)
         // PORT(raid-inventory): the page is asked for its messages here, below for the work, and told when the player logs out
         || GroupOrders::Handles(mtype);
 }
@@ -1111,6 +1114,8 @@ void Dispatch(WorldSession* sess, uint32 seq, std::string const& mtype, std::vec
         GroupOrders::Dispatch(sess, seq, mtype, fields, wire);
     else if (BotWardrobe::Handles(mtype))
         BotWardrobe::Dispatch(sess, seq, mtype, fields, wire);
+    else if (GuildOrderDesk::Handles(mtype))
+        GuildOrderDesk::Dispatch(sess, seq, mtype, fields, wire);
     else if (RemotePrep::Handles(mtype))
         RemotePrep::Dispatch(sess, seq, mtype, fields, wire);
 }
@@ -1125,6 +1130,7 @@ void OnSessionLogout(uint32 account)
     RemotePrep::OnSessionLogout(account);
     GroupOrders::OnSessionLogout(account);
     BotWardrobe::OnSessionLogout(account);
+    GuildOrderDesk::OnSessionLogout(account);
 }
 
 } // namespace Playerbot::V2::AddonRemote

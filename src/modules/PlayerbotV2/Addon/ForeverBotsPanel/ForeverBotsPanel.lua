@@ -1,7 +1,7 @@
 -- Copyright (C) 2026 Tempritscher (OxideGer)
 -- Licensed under GPL-2.0. Keep this notice, mark your changes and share your source code under the same license.
 
--- ForeverBots Panel — movable bot orders panel, v2.15.0 (formerly FBPanelEN).
+-- ForeverBots Panel — movable bot orders panel, v2.16.0 (formerly FBPanelEN).
 -- Companion addon for ForeverBots on WoW Forever servers (PlayerbotV2).
 -- Credits: Tempritscher
 --
@@ -38,7 +38,7 @@ local ADDON_NAME, ns = ...
 ns = ns or {}
 
 local PREFIX  = "FBOTS"          -- same prefix as ForeverBots (ForeverBots.lua:300)
-local VERSION = (C_AddOns and C_AddOns.GetAddOnMetadata or GetAddOnMetadata)(ADDON_NAME, "Version") or "2.15.0"   -- from the .toc, so every window shows the same
+local VERSION = (C_AddOns and C_AddOns.GetAddOnMetadata or GetAddOnMetadata)(ADDON_NAME, "Version") or "2.16.0"   -- from the .toc, so every window shows the same
 ns.VERSION = VERSION
 local CREDITS = "Tempritscher"
 
@@ -2715,6 +2715,8 @@ SlashCmdList.FBP = function(msg)
         ns.Remote.GoLoot((arg == "on" or arg == "off") and arg or "once")
     elseif verb == "fish" then
         if arg == "off" or arg == "stop" then ns.Remote.Fish("off") elseif tonumber(arg) then ns.Remote.Fish("on", tonumber(arg)) else ns.Remote.AskFish() end
+    elseif verb == "orders" then
+        ns.Manager.OpenSection("orders")
     elseif verb == "hire" then
         ns.Manager.OpenSection("recruit")
     elseif verb == "mini" then
