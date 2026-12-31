@@ -118,6 +118,8 @@ bool CorpseLootClearedForBot(Player* p, Creature* c)
     Loot* loot = c->GetLootForPlayer(p);
     if (!loot) return false;
     return loot->loot_type == LOOT_SKINNING || loot->isLooted();
+}
+
 // The group's round-robin looter of this corpse is this bot: the corpse's loot is the bot's turn (gold and the items under the
 // loot threshold; the items over it are rolled). Playerbot.Behavior.BotRoundRobin must be on for the core to give bots turns.
 bool BotHoldsRoundRobin(Player* p, Creature* c)
