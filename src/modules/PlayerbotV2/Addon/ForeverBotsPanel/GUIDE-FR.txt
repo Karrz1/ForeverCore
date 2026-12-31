@@ -1,6 +1,6 @@
 ForeverBots Panel — Guide d’utilisation
 ========================================
-Version 2.12.0 · WoW Forever / PlayerbotV2
+Version 2.13.0 · WoW Forever / PlayerbotV2
 
 OUVRIR ET CONFIGURER
 --------------------
@@ -111,3 +111,6 @@ vont voir le destinataire l'un après l'autre. Envoyer : par courrier, 30 pièce
 Le destinataire, c'est vous (champ vide), un autre joueur ou un de vos bots ; pour un échange, le joueur doit être dans
 votre groupe ou près de vous. Vendre, Répartir l'équipement et Partager les objets de quête s'y trouvent aussi. Chaque
 ordre montre d'abord un aperçu : Confirmer l'exécute, Abandonner l'annule, Stop arrête un ordre en cours.
+
+ALLEZ PILLER — envoie chaque bot vers son propre cadavre près de vous, une fois ; Pillage oui/non le répète après chaque
+combat. Les règles de butin du groupe s'appliquent. Commandes : /fbp goloot, /fbp goloot on, /fbp goloot off.

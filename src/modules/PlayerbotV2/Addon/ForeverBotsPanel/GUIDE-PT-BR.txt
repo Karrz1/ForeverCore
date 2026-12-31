@@ -1,6 +1,6 @@
 ForeverBots Panel — Guia do usuário
 ====================================
-Versão 2.12.0 · WoW Forever / PlayerbotV2
+Versão 2.13.0 · WoW Forever / PlayerbotV2
 
 ABRIR E CONFIGURAR
 ------------------
@@ -107,3 +107,6 @@ destinatário um após o outro. Enviar: pelo correio, 30 de cobre por pilha, pag
 vazio), outro jogador ou um dos seus bots; para negociar, o jogador deve estar no seu grupo ou perto de você. Aqui
 também ficam Vender, Distribuir equipamento e Compartilhar itens de missão. Cada ordem mostra antes uma prévia:
 Confirmar executa, Descartar cancela, Parar interrompe uma ordem em andamento.
+
+SAQUEAR JÁ — manda cada bot a um cadáver próprio perto de você, uma vez; Saque sim/não repete depois de cada combate.
+Valem as regras de saque do grupo. Comandos: /fbp goloot, /fbp goloot on, /fbp goloot off.

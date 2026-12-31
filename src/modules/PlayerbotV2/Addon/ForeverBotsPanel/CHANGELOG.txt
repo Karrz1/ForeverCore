@@ -1,6 +1,14 @@
 ForeverBots Panel — Changelog
 =============================
 
+v2.13.0
+-------
+ENGLISH
+
+  * "Go Loot" (UTILITY tab, mini bar, /fbp goloot): every bot runs to a corpse of its own around you, once.
+  * "Go Loot On/Off" keeps it going after each fight until you switch it off or log out. The group's loot rules hold.
+  * Needs the matching server version; the server must switch it on.
+
 v2.12.0
 -------
 ENGLISH

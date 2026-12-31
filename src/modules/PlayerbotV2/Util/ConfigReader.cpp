@@ -254,6 +254,7 @@ void ConfigReader::apply_from_loaded_config()
     remote_questshare_auto_ = c.GetBoolDefault("Playerbot.Remote.QuestShare.Auto.Enable", false, true);
     remote_questloot_enable_ = c.GetBoolDefault("Playerbot.Remote.QuestLoot.Enable", false, true);
     remote_getitems_enable_ = c.GetBoolDefault("Playerbot.Remote.GetItems.Enable", false, true);
+    remote_goloot_enable_ = c.GetBoolDefault("Playerbot.Remote.GoLoot.Enable", false, true);
     bhv_formation_            = c.GetBoolDefault("Playerbot.Behavior.Formation", true, true);
     bhv_distance_order_       = c.GetBoolDefault("Playerbot.Behavior.DistanceOrder", true, true);
     bhv_owner_main_tank_      = c.GetBoolDefault("Playerbot.Behavior.OwnerMainTank", true, true);

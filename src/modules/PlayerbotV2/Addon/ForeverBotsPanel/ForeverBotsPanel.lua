@@ -1,7 +1,7 @@
 -- Copyright (C) 2026 Tempritscher (OxideGer)
 -- Licensed under GPL-2.0. Keep this notice, mark your changes and share your source code under the same license.
 
--- ForeverBots Panel — movable bot orders panel, v2.12.0 (formerly FBPanelEN).
+-- ForeverBots Panel — movable bot orders panel, v2.13.0 (formerly FBPanelEN).
 -- Companion addon for ForeverBots on WoW Forever servers (PlayerbotV2).
 -- Credits: Tempritscher
 --
@@ -38,7 +38,7 @@ local ADDON_NAME, ns = ...
 ns = ns or {}
 
 local PREFIX  = "FBOTS"          -- same prefix as ForeverBots (ForeverBots.lua:300)
-local VERSION = (C_AddOns and C_AddOns.GetAddOnMetadata or GetAddOnMetadata)(ADDON_NAME, "Version") or "2.12.0"   -- from the .toc, so every window shows the same
+local VERSION = (C_AddOns and C_AddOns.GetAddOnMetadata or GetAddOnMetadata)(ADDON_NAME, "Version") or "2.13.0"   -- from the .toc, so every window shows the same
 ns.VERSION = VERSION
 local CREDITS = "Tempritscher"
 
@@ -227,6 +227,8 @@ local PAGES = {
             O("sell junk", "Sell Junk", "Bots sell vendor trash (grey items, unusable gear and other eligible junk) to your selected or the nearest friendly vendor. If it is farther away, they walk there and sell on arrival."),
             O("loot",      "Loot",      "Bots loot (need before greed)."),
             O("loot all",  "Loot All",  "Bot rolls for itself and takes everything, greys included. Kept across relog and Call."),
+            F("Go Loot",      "Once: each bot runs to a corpse of its own around you and takes what the group's loot rules let it take.", function() ns.Remote.GoLoot("once") end, nil, nil, true),
+            F("Go Loot On/Off", "Keeps it on: your bots loot every corpse around you after each fight, until you switch it off or log out.", function() ns.Remote.GoLoot("toggle") end, nil, nil, true),
         } },
         { name = "QUESTS", color = VIOLET, items = {
             O("quests",     "Quests",     "Quest command: the bots report on their quests (answers arrive as whispers)."),
@@ -2707,6 +2709,8 @@ SlashCmdList.FBP = function(msg)
         if id and PIN_REGISTRY[id] then ns.Mini.Run(id) end
     elseif verb == "order" then
         ns.Shortcuts.Run(arg)
+    elseif verb == "goloot" then
+        ns.Remote.GoLoot((arg == "on" or arg == "off") and arg or "once")
     elseif verb == "hire" then
         ns.Manager.OpenSection("recruit")
     elseif verb == "mini" then

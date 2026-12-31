@@ -23,6 +23,7 @@ local function After(sec, fn) if C_Timer and C_Timer.After then C_Timer.After(se
 for _, m in ipairs({ "INV_RESP", "INV_ACT_RESP", "EQUIP_RESP", "EQUIP_CMP_RESP", "PROF_RESP", "MAT_RESP", "CRAFT_PLAN_RESP",
                      "CRAFT_ORDER_RESP", "CAMP_RESP", "CAMP_ACT_RESP", "SUPPLY_RESP", "SUPPLY_RUN_RESP", "SUPPLY_CANCEL_RESP",
                      "PREP_RESP", "PREP_RUN_RESP", "PREP_CANCEL_RESP", "GROUP_CAPS_RESP", "GROUP_INV_RESP", "GROUP_PLAN_RESP",
+                     "GROUP_LOOT_RESP",
                      "GROUP_RUN_RESP", "GROUP_STATUS_RESP", "GROUP_CANCEL_RESP" }) do
     ns.Net.ANSWERS[m] = true
 end
@@ -57,6 +58,7 @@ R.ANSWER = {
     noaction = "The server does not offer this action.",
     full = "Too many orders at once: wait until one is done.",
     combat = "Someone in the group is still fighting.",
+    nothing = "No corpse near you has anything for your bots.",
     noname = "There is no character of that name.",
     faction = "That character belongs to the other faction.",
     tooffline = "That player is not online.",
@@ -606,6 +608,31 @@ function R.GroupCancel(planId, cb)
         if cb then cb(f[2], N(f[3]) or 0) end
     end)
 end
+
+-- GROUP_LOOT <token>|<once/on/off/state>  ->  cb(answer, { on, running, corpses }). R.goLoot is the last known state.
+R.goLoot = { on = false, running = 0, corpses = 0 }
+function R.GroupLoot(what, cb)
+    ns.Net.Request("GROUP_LOOT", { R.Token(), what }, function(f, why)
+        if not f then return cb and cb(why or "timeout", R.goLoot) end
+        R.goLoot = { on = f[3] == "1", running = N(f[4]) or 0, corpses = N(f[5]) or 0 }
+        if cb then cb(f[2], R.goLoot) end
+    end)
+end
+-- the buttons of the panel, the mini bar and /fbp goloot: says in the chat what came of it
+function R.GoLoot(what)
+    if not (ns.Net and ns.Net.Ready()) then return end
+    -- the server knows whether it is on (it stays on over a /reload)
+    if what == "toggle" then return R.GroupLoot("state", function(_, st) R.GoLoot(st.on and "off" or "on") end) end
+    R.GroupLoot(what, function(answer, st)
+        local text
+        if answer ~= "ok" and not (answer == "nothing" and st.on) then text = R.LOOT_ANSWER[answer] and T(R.LOOT_ANSWER[answer]) or R.AnswerText(answer)
+        elseif what == "on" then text = T("Go Loot stays on: your bots loot every corpse around you until you log out.")
+        elseif what == "off" then text = T("Go Loot is off.")
+        else text = T("Your bots go looting: %d on their way."):format(st.running) end
+        if ns.Print then ns.Print(text) end
+    end)
+end
+R.LOOT_ANSWER = { off = "Go Loot is not enabled on this realm." }
 
 
 ---------------------------------------------------------------------------------------------------- progress pushes

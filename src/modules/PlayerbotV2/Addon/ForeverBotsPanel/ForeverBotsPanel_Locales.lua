@@ -12509,6 +12509,27 @@ do
     end
 end
 
+-- Go Loot.
+do
+    local V = {
+        ["Go Loot"] = { deDE = "Go Loot", esES = "Ir a saquear", frFR = "Allez piller", itIT = "Bottino", ptBR = "Saquear já", ruRU = "За добычей", koKR = "전리품 줍기", zhCN = "去拾取", zhTW = "去拾取" },
+        ["Go Loot On/Off"] = { deDE = "Go Loot an/aus", esES = "Saqueo sí/no", frFR = "Pillage oui/non", itIT = "Bottino sì/no", ptBR = "Saque sim/não", ruRU = "Добыча вкл/выкл", koKR = "줍기 켬/끔", zhCN = "拾取 开/关", zhTW = "拾取 開/關" },
+        ["Once: each bot runs to a corpse of its own around you and takes what the group's loot rules let it take."] = { deDE = "Einmal: Jeder Bot läuft zu einer eigenen Leiche in deiner Nähe und nimmt, was die Beuteregeln der Gruppe ihm erlauben.", esES = "Una vez: cada bot va a un cadáver distinto a tu alrededor y toma lo que permitan las reglas de botín del grupo.", frFR = "Une fois : chaque bot court vers son propre cadavre près de vous et prend ce que les règles de butin du groupe permettent.", itIT = "Una volta: ogni bot corre a un cadavere diverso vicino a te e prende ciò che le regole del gruppo permettono.", ptBR = "Uma vez: cada bot corre até um cadáver diferente perto de você e pega o que as regras de saque do grupo permitem.", ruRU = "Один раз: каждый бот бежит к своему трупу рядом с вами и берёт то, что разрешают правила добычи группы.", koKR = "한 번: 봇마다 주변의 서로 다른 시체로 달려가 파티의 전리품 규칙이 허용하는 것을 줍습니다.", zhCN = "一次:每个机器人跑向你周围不同的尸体,按队伍拾取规则拾取。", zhTW = "一次:每個機器人跑向你周圍不同的屍體,按隊伍拾取規則拾取。" },
+        ["Keeps it on: your bots loot every corpse around you after each fight, until you switch it off or log out."] = { deDE = "Dauerhaft: Deine Bots looten nach jedem Kampf alle Leichen in deiner Nähe, bis du es ausschaltest oder dich ausloggst.", esES = "Permanente: tus bots saquean todos los cadáveres a tu alrededor tras cada combate, hasta que lo apagues o te desconectes.", frFR = "Permanent : vos bots pillent tous les cadavres près de vous après chaque combat, jusqu'à ce que vous l'arrêtiez ou vous déconnectiez.", itIT = "Sempre attivo: i tuoi bot depredano ogni cadavere vicino a te dopo ogni scontro, finché non lo spegni o esci.", ptBR = "Contínuo: seus bots saqueiam todos os cadáveres ao redor após cada luta, até você desligar ou sair.", ruRU = "Постоянно: ваши боты обыскивают все трупы рядом после каждого боя, пока вы не выключите это или не выйдете.", koKR = "계속: 끄거나 접속을 종료할 때까지 전투가 끝날 때마다 주변의 모든 시체를 줍습니다.", zhCN = "持续:每次战斗后机器人拾取你周围所有尸体,直到你关闭或下线。", zhTW = "持續:每次戰鬥後機器人拾取你周圍所有屍體,直到你關閉或下線。" },
+        ["No corpse near you has anything for your bots."] = { deDE = "Keine Leiche in deiner Nähe hat etwas für deine Bots.", esES = "Ningún cadáver cercano tiene nada para tus bots.", frFR = "Aucun cadavre proche n'a quelque chose pour vos bots.", itIT = "Nessun cadavere vicino ha qualcosa per i tuoi bot.", ptBR = "Nenhum cadáver próximo tem algo para seus bots.", ruRU = "На трупах поблизости нет ничего для ваших ботов.", koKR = "근처 시체에 봇이 주울 것이 없습니다.", zhCN = "附近的尸体没有可供机器人拾取的东西。", zhTW = "附近的屍體沒有可供機器人拾取的東西。" },
+        ["Go Loot stays on: your bots loot every corpse around you until you log out."] = { deDE = "Go Loot bleibt an: Deine Bots looten alle Leichen in deiner Nähe, bis du dich ausloggst.", esES = "El saqueo queda activo: tus bots saquean todo cadáver cercano hasta que te desconectes.", frFR = "Le pillage reste actif : vos bots pillent tous les cadavres proches jusqu'à votre déconnexion.", itIT = "Il bottino resta attivo: i tuoi bot depredano ogni cadavere vicino finché non esci.", ptBR = "O saque fica ligado: seus bots saqueiam todo cadáver próximo até você sair.", ruRU = "Сбор добычи включён: боты обыскивают все трупы рядом, пока вы не выйдете.", koKR = "줍기가 켜졌습니다. 접속을 종료할 때까지 주변의 모든 시체를 줍습니다.", zhCN = "拾取保持开启:机器人会拾取你周围所有尸体,直到你下线。", zhTW = "拾取保持開啟:機器人會拾取你周圍所有屍體,直到你下線。" },
+        ["Go Loot is off."] = { deDE = "Go Loot ist aus.", esES = "El saqueo está desactivado.", frFR = "Le pillage est désactivé.", itIT = "Il bottino è disattivato.", ptBR = "O saque está desligado.", ruRU = "Сбор добычи выключен.", koKR = "줍기가 꺼졌습니다.", zhCN = "拾取已关闭。", zhTW = "拾取已關閉。" },
+        ["Your bots go looting: %d on their way."] = { deDE = "Deine Bots gehen looten: %d unterwegs.", esES = "Tus bots van a saquear: %d en camino.", frFR = "Vos bots vont piller : %d en route.", itIT = "I tuoi bot vanno a depredare: %d in cammino.", ptBR = "Seus bots vão saquear: %d a caminho.", ruRU = "Ваши боты идут за добычей: %d в пути.", koKR = "봇이 전리품을 주우러 갑니다: %d명 이동 중.", zhCN = "机器人去拾取:%d 个在路上。", zhTW = "機器人去拾取:%d 個在路上。" },
+        ["Go Loot is not enabled on this realm."] = { deDE = "Go Loot ist auf diesem Realm nicht eingeschaltet.", esES = "El saqueo dirigido no está activado en este reino.", frFR = "Go Loot n'est pas activé sur ce royaume.", itIT = "Go Loot non è attivo su questo reame.", ptBR = "Go Loot não está ativado neste reino.", ruRU = "Go Loot на этом сервере не включён.", koKR = "이 서버에서는 Go Loot가 꺼져 있습니다.", zhCN = "此服务器未启用 Go Loot。", zhTW = "此伺服器未啟用 Go Loot。" },
+    }
+    for key, t in pairs(V) do
+        for code, v in pairs(t) do
+            local tbl = FBP_LOCALES[code]
+            if tbl and tbl[key] == nil then tbl[key] = v end
+        end
+    end
+end
+
 -- Deleting items.
 do
     local V = {

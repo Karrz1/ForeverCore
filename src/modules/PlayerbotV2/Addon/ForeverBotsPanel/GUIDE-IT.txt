@@ -1,6 +1,6 @@
 ForeverBots Panel — Guida utente
 ================================
-Versione 2.12.0 · WoW Forever / PlayerbotV2
+Versione 2.13.0 · WoW Forever / PlayerbotV2
 
 APERTURA E IMPOSTAZIONI
 -----------------------
@@ -109,3 +109,6 @@ dal destinatario uno dopo l'altro. Spedisci: per posta, 30 monete di rame a pila
 (campo vuoto), un altro giocatore o uno dei tuoi bot; per uno scambio il giocatore deve essere nel tuo gruppo o vicino a
 te. Qui trovi anche Vendi, Distribuisci equipaggiamento e Condividi oggetti di missione. Ogni ordine mostra prima
 un'anteprima: Conferma lo esegue, Scarta lo annulla, Stop ferma un ordine in corso.
+
+BOTTINO — manda ogni bot a un proprio cadavere vicino a te, una volta; Bottino sì/no lo ripete dopo ogni combattimento.
+Valgono le regole di bottino del gruppo. Comandi: /fbp goloot, /fbp goloot on, /fbp goloot off.

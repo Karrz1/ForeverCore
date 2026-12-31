@@ -45,6 +45,7 @@ Created by Tempritscher (OxideGer).
 | `Playerbot.Remote.QuestShare.Enable` | 0 | Raid Inventory: Share Quest Items. `.Auto.Enable` (0) = also by itself. |
 | `Playerbot.Remote.QuestLoot.Enable` | 0 | Bots also loot ordinary drops an open quest of theirs still needs. |
 | `Playerbot.Remote.GetItems.Enable` | 0 | Raid Inventory: trade and mail picked items. |
+| `Playerbot.Remote.GoLoot.Enable` | 0 | Go Loot. |
 
 ## 2. The wire format (for add-on authors)
 
@@ -92,6 +93,7 @@ The full record layout of every answer is in the header comment of the file name
 | Prepare for Adventure | `PREP_REQ <page>` → `PREP_RESP` (camp status, per bot marks `B`, supplies `H`, repair `R`, tools `T`, jobs `J`) | `Session/RemotePrep.h` |
 | Prepare runs | `PREP_RUN <token>\|<bot or 0>\|<supply 0/1>`, `PREP_CANCEL <token>\|<bot or 0>` | `Session/RemotePrep.h` |
 | Raid Inventory | `GROUP_CAPS_REQ`, `GROUP_INV_REQ`, `GROUP_PLAN` → `GROUP_RUN` → `GROUP_STATUS`, `GROUP_CANCEL` | `Session/GroupOrders.h` |
+| Go Loot | `GROUP_LOOT <token>\|<once, on, off or state>` → `GROUP_LOOT_RESP` | `Session/GroupOrders.h` |
 | Progress | `EVENT_PUSH info\|<bot>\|<camp, supply, prep or group>\|<step>` (server → add-on, unasked) | each header above |
 
 A typical trip: `CAMP_REQ` → `SUPPLY_PLAN` → `INV_ACT give` for the hand-overs → `SUPPLY_RUN` → `PREP_REQ` → `PREP_RUN` (with
@@ -282,3 +284,17 @@ Example, 20 Linen Cloth from all bots to the asking player (`>` add-on, `<` serv
 < EVENT_PUSH|info|<bot>|group|7:1:done:20:
 < EVENT_PUSH|info|0|group|7:end
 ```
+
+### 10.2 Go Loot (`PORT(go-loot)`)
+
+| Part | File |
+|---|---|
+| Rules | `Bot/GoLootRules.h`: `Assign(runners, bodies)` gives every bot a corpse of its own, `Over` ends a run |
+| Server | `Fleet/GoLoot.h/.cpp`: `Start`, `Stop`, `Get`, `Tick` for the group; `Target`, `Done` for the bot |
+| Bot | `Bot/States/Rules/LootDrainRules.cpp` (`GoLootStep`): walk to `Target`, loot once, call `Done` |
+| Game | `API::go_loot` (`Api/PlayerbotAPI.cpp`): the corpse is opened as by a player with auto loot |
+| Panel | `R.GoLoot` in `ForeverBotsPanel_Remote.lua`, two buttons in `ForeverBotsPanel.lua` |
+| Tests | `tests/game/ClassicGoLoot.cpp` |
+
+Without the panel, `GoLoot::Start(player, stay_on)` from a chat command does the same. A port has to look at two things: `Target` and
+`Done` are called from the bot's map thread, and the round-robin turn (`Loot::roundRobinPlayer`) belongs to this core.

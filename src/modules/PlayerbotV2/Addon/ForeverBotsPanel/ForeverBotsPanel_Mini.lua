@@ -56,7 +56,7 @@ local CATEGORIES = {
         "g:tactics: adds first", "g:tactics: boss first", "g:tactics: any order", "g:tactics: tank here", "g:tactics: no aoe",
         "g:tactics: aoe ok", "g:tactics: clear", "g:main tank" } },
     { key = "quests", label = "Quests & Loot", icon = I .. "INV_Misc_Book_08", items = {
-        "f:Group Quests", "g:accept", "g:accept all", "g:turn in", "g:share", "f:Abandon All", "g:loot", "g:loot all",
+        "f:Group Quests", "g:accept", "g:accept all", "g:turn in", "g:share", "f:Abandon All", "g:loot", "g:loot all", "f:Go Loot", "f:Go Loot On/Off",
         "g:repair", "g:sell junk", "g:equip upgrades", "g:use altar", "g:use brazier", "g:use lever", "g:use orb" } },
     { key = "team", label = "Team", icon = I .. "INV_Misc_GroupNeedMore", items = {
         "f:Bot Window", "f:Call Saved", "f:Quick Party", "f:Raid Ready", "f:Save Group", "f:Dismiss All", "f:Regear All",
@@ -84,6 +84,7 @@ local ICONS = {
     ["g:tactics: clear"] = "Spell_Holy_DispelMagic", ["g:main tank"] = "Ability_Warrior_DefensiveStance",
     ["f:Group Quests"] = "INV_Misc_Book_08", ["g:accept"] = "INV_Misc_Note_02", ["g:accept all"] = "INV_Scroll_03",
     ["g:turn in"] = "INV_Misc_Gift_02", ["g:share"] = "INV_Letter_15", ["f:Abandon All"] = "Spell_Shadow_DeathScream",
+    ["f:Go Loot"] = "INV_Misc_Bag_09", ["f:Go Loot On/Off"] = "INV_Misc_Bag_11",
     ["g:loot"] = "INV_Misc_Bag_10", ["g:loot all"] = "INV_Misc_Bag_08", ["g:repair"] = "Trade_BlackSmithing",
     ["g:sell junk"] = "INV_Misc_Coin_01", ["g:equip upgrades"] = "INV_Chest_Chain", ["g:use altar"] = "Spell_Holy_SummonChampion",
     ["g:use brazier"] = "Spell_Fire_Fire", ["g:use lever"] = "INV_Misc_Wrench_01", ["g:use orb"] = "Spell_Nature_AstralRecal",

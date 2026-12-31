@@ -1,6 +1,6 @@
 ForeverBots Panel — Guía de uso
 ===============================
-Versión 2.12.0 · WoW Forever / PlayerbotV2
+Versión 2.13.0 · WoW Forever / PlayerbotV2
 
 1. ABRIR Y MOVER EL PANEL
 -------------------------
@@ -129,3 +129,6 @@ bots van al destinatario uno tras otro. Enviar: por correo, 30 de cobre por mont
 eres tú (campo vacío), otro jugador o uno de tus bots; para comerciar, el jugador debe estar en tu grupo o cerca de ti.
 Aquí están también Vender, Repartir equipo y Compartir objetos de misión. Cada orden muestra antes una vista previa:
 Confirmar la ejecuta, Descartar la quita, Parar detiene una orden en curso.
+
+IR A SAQUEAR — manda a cada bot a un cadáver propio cerca de ti, una vez; Saqueo sí/no lo repite tras cada combate.
+Valen las reglas de botín del grupo. Comandos: /fbp goloot, /fbp goloot on, /fbp goloot off.
