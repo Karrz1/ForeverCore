@@ -219,3 +219,28 @@ TEST_CASE("A bag piece is sold only when every slot it fits holds a clearly bett
     WornInSlot small2[] = { WornInSlot{ false, true, 12, 5 } };
     CHECK(IsOutclassed(10, 5, small2, 1));
 }
+
+TEST_CASE("Low-level Match gear allows only real white-to-rare pieces inside the band", "[ClassicOwnedGearPolicy]")
+{
+    constexpr int32_t level = 12;
+    constexpr int32_t band = kDefaultIlvlBand;
+    CHECK(LowLevelMatchPieceAllowed(24999, level, kQualityRare, level + band, level, band, false));
+    CHECK(LowLevelMatchPieceAllowed(5000, 0, kQualityCommon, level + band, level, band, false));
+    CHECK(LowLevelMatchPieceAllowed(5000, level, kQualityUncommon, level + band, level, band, false));
+    CHECK_FALSE(LowLevelMatchPieceAllowed(25000, level, kQualityRare, 15, level, band, false));
+    CHECK_FALSE(LowLevelMatchPieceAllowed(5000, level, kQualityRare, 15, level, band, true));
+    CHECK_FALSE(LowLevelMatchPieceAllowed(5000, level + 1, kQualityRare, 15, level, band, false));
+    CHECK_FALSE(LowLevelMatchPieceAllowed(5000, level, 0, 15, level, band, false));
+    CHECK_FALSE(LowLevelMatchPieceAllowed(5000, level, 4, 15, level, band, false));
+    CHECK_FALSE(LowLevelMatchPieceAllowed(5000, level, kQualityRare, level + band + 1, level, band, false));
+    CHECK_FALSE(LowLevelMatchPieceAllowed(5000, 1, kQualityRare, 34, 1, band, false)); // Yeti Skinner shape
+
+    uint32_t const all = ParseAllowedModes("");
+    CHECK(StrictLowLevelMatch(true, true, 59, 60, GearMode::Match));
+    CHECK_FALSE(StrictLowLevelMatch(true, true, 59, 60, GearMode::Best));
+    CHECK_FALSE(StrictLowLevelMatch(true, true, 60, 60, GearMode::Match));
+    CHECK_FALSE(StrictLowLevelMatch(false, true, 59, 60, GearMode::Match));
+    CHECK_FALSE(StrictLowLevelMatch(true, false, 59, 70, GearMode::Match));
+    CHECK(StrictLowLevelMatch(true, true, 40, 60, EffectiveMode(GearMode::T3, all, false)));
+    CHECK_FALSE(StrictLowLevelMatch(true, true, 40, 60, EffectiveMode(GearMode::Best, all, false)));
+}

@@ -83,6 +83,8 @@
 
 namespace Playerbot::V2::Fleet {
 
+static Gear::Owned::GearMode CompanionGearMode(Player const* bot);
+
 namespace {
 
 // A person at the keyboard: the character is online on a real game client. A self-bot (`.playerbot self on`) is marked as a bot for
@@ -797,6 +799,7 @@ static bool EnsureShieldTankWeapon(Player* p)
     ctx.bot_id = p->GetGUID().GetCounter();
     ctx.wearer = p;
     ctx.role = ::Playerbot::Pool::RoleOf(ctx.bot_id);
+    ctx.gear_mode = CompanionGearMode(p);
     uint32 oneh_entry = 0, shield_entry = 0;
     for (auto const& gen : Gear::GenerateGearFor(ctx))   // generator now skips 2H mainhand for these specs
     {
@@ -1066,6 +1069,7 @@ bool BotPopulationManager::HealUnrenderableGear(Player* p)
         ctx.bot_id = id;
         ctx.wearer = p;
         ctx.role = ::Playerbot::Pool::RoleOf(id);
+        ctx.gear_mode = CompanionGearMode(p);
         // A level 1-9 world bot is not given gear, but when its starter pieces cannot be drawn only a replacement keeps it from going bare.
         ctx.replace_unrenderable_starter = true;
         // The generator never returns an unrenderable item (index-time gate).
@@ -3063,6 +3067,7 @@ BotPopulationManager::RerollResult BotPopulationManager::RerollCompanionGear(Pla
     ctx.bot_id = id;
     ctx.wearer = p;   // Player::CanUseItem + weapon skill gate; the pools already exclude honor-rank and SoD items
     ctx.role = ::Playerbot::Pool::RoleOf(id);
+    ctx.gear_mode = CompanionGearMode(p);
     std::vector<Gear::GearItem> const picks = Gear::GenerateGearFor(ctx);
 
     // The worn piece stays when it is better than the pick: a higher quality (looted or owner-given blues and
@@ -3612,6 +3617,7 @@ void BotPopulationManager::BackfillOne(BotId id, Player* p, uint32 now_ms, uint3
     ctx.bot_id = id;
     ctx.wearer = p;
     ctx.role   = bot_role;
+    ctx.gear_mode = CompanionGearMode(p);
     uint32 swapped = 0;
     // Why the slot we actually care about was refused. The parked message
     // used to name three possible causes at once ("bags full / every slot's

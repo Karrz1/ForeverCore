@@ -15,6 +15,7 @@
 #include "QuestDef.h"
 #include "../Services.h"
 #include "OwnerRegistry.h"
+#include "../HireHooks.h"
 #include "../Bot/ClassTables.h"   // IsVanillaRealm, role -> spec
 #include "../Creator/CreatorProfessions.h"   // the primary professions table (skill, Apprentice spell, tool, starter recipe)
 #include "PlayerbotAPI.h"         // trainer spells / weapon skills / riding / talents
@@ -477,6 +478,14 @@ bool BotSetupPipeline::DoGenerateGear(Player* bot)
     ctx.bot_id = bot->GetGUID().GetCounter();
     ctx.wearer = bot;
     ctx.role = ::Playerbot::Pool::RoleOf(ctx.bot_id);
+    uint32 const owner_account = ::Playerbot::Services::Owners().GetOwner(ctx.bot_id).account_id;
+    Gear::Owned::GearMode requested_mode = owner_account
+        ? Gear::Owned::GearMode(::Playerbot::Services::Owners().OwnerGearMode(owner_account))
+        : Gear::Owned::GearMode::Match;
+    if (owner_account)
+        if (int const hired = Hiring().GearModeOverride(ctx.bot_id, owner_account); hired >= 0)
+            requested_mode = Gear::Owned::GearMode(hired);
+    ctx.gear_mode = Gear::Owned::EffectiveMode(requested_mode, Gear::OwnedAllowedModes(), ctx.level >= MaxPlayerLevel());
 
     auto gear = Gear::GenerateGearFor(ctx);
     // Diagnostic tally (B-undergearing 2026-06-17): bots observed wearing

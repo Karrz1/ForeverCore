@@ -36,12 +36,21 @@ constexpr int32_t kUpgradePct        = 110;  // a worn piece is replaced only by
 constexpr int32_t kQualityCommon   = 1;
 constexpr int32_t kQualityUncommon = 2;
 constexpr int32_t kQualityRare     = 3;
+constexpr uint32_t kFirstCustomItemId = 25000;   // Forever custom item ids start here; real vanilla loot stays below
 
 // Whether a piece is a candidate at all: white to blue (an epic below the cap is a raid or world drop, not quest or dungeon
 // gear) and no more than `band` item levels above the wearer's level.
 constexpr bool PieceAllowed(int32_t quality, int32_t eff_ilvl, int32_t level, int32_t band)
 {
     return quality >= kQualityCommon && quality <= kQualityRare && eff_ilvl <= level + band;
+}
+
+// Strict low-level Match generation: real white-to-rare loot, no PvP piece, not above the bot's level, within the band.
+constexpr bool LowLevelMatchPieceAllowed(uint32_t entry, int32_t required_level, int32_t quality,
+                                         int32_t eff_ilvl, int32_t level, int32_t band, bool is_pvp_item)
+{
+    return entry < kFirstCustomItemId && !is_pvp_item && required_level <= level &&
+           PieceAllowed(quality, eff_ilvl, level, band);
 }
 
 // The role score with the quality adjustment: blue +12 %, white -30 %, green as scored. A non-positive score (a wrong stat
@@ -160,6 +169,13 @@ inline uint32_t ParseAllowedModes(std::string_view list)
 }
 
 constexpr bool ModeAllowed(uint32_t allowed_mask, GearMode m) { return (allowed_mask >> uint8_t(m)) & 1u; }
+
+// The strict below-cap validity floor applies only to an owned companion in effective Match mode on a Classic realm.
+constexpr bool StrictLowLevelMatch(bool owned_companion, bool classic_realm, int32_t level,
+                                   int32_t max_level, GearMode effective_mode)
+{
+    return owned_companion && classic_realm && level < max_level && effective_mode == GearMode::Match;
+}
 
 // The mode a companion actually gears by: the tier sets only exist at the level cap, and only when the server allows the mode.
 constexpr GearMode EffectiveMode(GearMode requested, uint32_t allowed_mask, bool at_cap)

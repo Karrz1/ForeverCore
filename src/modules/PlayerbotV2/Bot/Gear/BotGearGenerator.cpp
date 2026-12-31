@@ -459,7 +459,7 @@ static bool InSeason(uint32 entry)
     return false;
 }
 
-constexpr uint32 kFirstNonVanillaItemId = 25000;
+constexpr uint32 kFirstNonVanillaItemId = uint32(Owned::kFirstCustomItemId);
 
 // Every item id from kFirstNonVanillaItemId up that this realm's world data gives out: loot tables, vendors and quest rewards.
 // Forever adds its own dungeon and quest gear there (ids 240000+, e.g. 273033 from Atrexis the Grave Knight).
@@ -1340,6 +1340,9 @@ std::vector<GearItem> GenerateGearFor(GearGenerationContext const& ctx)
     // Companion below the cap: role-weighted best green / blue near its level (OwnedGearPolicy.h).
     bool const owned_lv = !raid && OwnedLevelGearActive(ctx.level, ctx.role);
     int32 const owned_band = OwnedIlvlBandCfg();
+    bool const strict_match_lv = Owned::StrictLowLevelMatch(
+        !ctx.world_bot(), MaxPlayerLevel() <= 60, ctx.level, MaxPlayerLevel(),
+        Owned::EffectiveMode(ctx.gear_mode, OwnedAllowedModes(), ctx.level >= MaxPlayerLevel()));
     bool const classic_levelling = !raid && MaxPlayerLevel() <= 60 && ctx.level < MaxPlayerLevel();
     // Tier modes (an owner's "gear t3"): the tier set below, and the other slots up to that tier's item level.
     bool const tier_mode = raid && !ctx.world_bot() && Owned::IsTierMode(ctx.gear_mode);
@@ -1404,19 +1407,24 @@ std::vector<GearItem> GenerateGearFor(GearGenerationContext const& ctx)
                 rules.max_effective_ilvl = int32(ctx.level) + owned_band;
             if (ItemTemplate const* live = PickLivePiece(ctx, slot, rules))
             {
-                // Each live pick with its stats and role share (the PC check reads these lines for finder tanks).
-                uint32 const suffix = ::Playerbot::Gear::RoleSuffixFor(live, ctx.cls, ctx.spec, SuffixSeed(ctx.bot_id, live->GetId()));
-                TC_LOG_INFO("playerbot.v2",
-                            "[gear_role] bot {} class {} spec {} level {} slot {}: item {} stats {} suffix {} role share {:.2f}, {} off-role passed over",
-                            ctx.bot_id, uint32(ctx.cls), uint32(ctx.spec), uint32(ctx.level), uint32(slot), live->GetId(), PieceStatTypes(live, suffix),
-                            suffix, ::Playerbot::Gear::RoleStatShare(live, ctx.cls, ctx.spec, ctx.level), t_live_off_role_skips);
-                out.push_back({ slot, live->GetId() });
-                if (slot == EQUIPMENT_SLOT_FINGER1)  picked_finger1 = live;
-                if (slot == EQUIPMENT_SLOT_TRINKET1) picked_trinket1 = live;
-                if (slot == EQUIPMENT_SLOT_MAINHAND) picked_mainhand = live;
-                ++live_slots;
-                ++slot_idx;
-                continue;
+                int32 const live_ilvl = ::Playerbot::Gear::EffectiveItemLevelForLevel(live, ctx.level);
+                if (!strict_match_lv || Owned::LowLevelMatchPieceAllowed(live->GetId(), live->GetBaseRequiredLevel(),
+                        int32(live->GetQuality()), live_ilvl, ctx.level, owned_band, ::Playerbot::Gear::IsPvpItem(live)))
+                {
+                    // Each live pick with its stats and role share (the PC check reads these lines for finder tanks).
+                    uint32 const suffix = ::Playerbot::Gear::RoleSuffixFor(live, ctx.cls, ctx.spec, SuffixSeed(ctx.bot_id, live->GetId()));
+                    TC_LOG_INFO("playerbot.v2",
+                                "[gear_role] bot {} class {} spec {} level {} slot {}: item {} stats {} suffix {} role share {:.2f}, {} off-role passed over",
+                                ctx.bot_id, uint32(ctx.cls), uint32(ctx.spec), uint32(ctx.level), uint32(slot), live->GetId(), PieceStatTypes(live, suffix),
+                                suffix, ::Playerbot::Gear::RoleStatShare(live, ctx.cls, ctx.spec, ctx.level), t_live_off_role_skips);
+                    out.push_back({ slot, live->GetId() });
+                    if (slot == EQUIPMENT_SLOT_FINGER1)  picked_finger1 = live;
+                    if (slot == EQUIPMENT_SLOT_TRINKET1) picked_trinket1 = live;
+                    if (slot == EQUIPMENT_SLOT_MAINHAND) picked_mainhand = live;
+                    ++live_slots;
+                    ++slot_idx;
+                    continue;
+                }
             }
         }
 
@@ -1509,6 +1517,9 @@ std::vector<GearItem> GenerateGearFor(GearGenerationContext const& ctx)
             // got Left-Handed Brass Knuckles (15906) that the equip then refused with error 14 on every regear (af54 log, 11-20).
             if (slot == EQUIPMENT_SLOT_OFFHAND && !can_dual_wield && tpl->GetClass() == ITEM_CLASS_WEAPON) continue;
             int32 ilvl = ::Playerbot::Gear::EffectiveItemLevelForLevel(tpl, ctx.level);
+            if (strict_match_lv && !Owned::LowLevelMatchPieceAllowed(tpl->GetId(), tpl->GetBaseRequiredLevel(),
+                    int32(tpl->GetQuality()), ilvl, ctx.level, owned_band, ::Playerbot::Gear::IsPvpItem(tpl)))
+                continue;
             int32 combined;
             if (raid)
             {
