@@ -424,10 +424,10 @@ ChangeWeatherInterval = 600000
 #                     game_weather_overhaul. In overhaul mode only zones with an
 #                     enabled = 1 row receive default weather; missing, invalid, or
 #                     disabled rows stay clear.
-#        Default:     0 - (Legacy weather, unchanged)
-#                     1 - (Overhaul)
+#        Default:     1 - (Overhaul)
+#                     0 - (Legacy weather, unchanged)
 
-Weather.Overhaul = 0
+Weather.Overhaul = 1
 
 #
 #    Weather.Overhaul.MaxTickSpeedup

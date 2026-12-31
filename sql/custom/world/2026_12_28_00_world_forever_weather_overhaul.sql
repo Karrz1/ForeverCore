@@ -94,7 +94,7 @@ INSERT INTO `game_weather_overhaul`
 -- Light snow only.
 (38,  10,0,1,  NULL,NULL,NULL, NULL,NULL,NULL, NULL,NULL,NULL, NULL,NULL,NULL), -- Loch Modan
 -- Temperate rain.
-(4,   10,0,1,  15,0,5, 10,0,10, 15,0,5, 15,0,0), -- Blasted Lands
+(4,   10,0,1,  0,0,5, 0,0,10, 0,0,5, 0,0,0), -- Blasted Lands
 (8,   30,0,1,  30,0,0, 25,0,0, 30,0,0, 25,0,0), -- Swamp of Sorrows
 (10,  25,0,1,  NULL,NULL,NULL, NULL,NULL,NULL, NULL,NULL,NULL, NULL,NULL,NULL), -- Duskwood
 (11,  25,0,1,  NULL,NULL,NULL, NULL,NULL,NULL, NULL,NULL,NULL, NULL,NULL,NULL), -- Wetlands
@@ -107,9 +107,9 @@ INSERT INTO `game_weather_overhaul`
 (41,  10,0,1,  NULL,NULL,NULL, NULL,NULL,NULL, NULL,NULL,NULL, NULL,NULL,NULL), -- Deadwind Pass
 (44,  20,0,1,  NULL,NULL,NULL, NULL,NULL,NULL, NULL,NULL,NULL, NULL,NULL,NULL), -- Redridge Mountains
 (45,  20,0,1,  NULL,NULL,NULL, NULL,NULL,NULL, NULL,NULL,NULL, NULL,NULL,NULL), -- Arathi Highlands
-(46,  10,0,1,  10,0,0, 5,0,0, 10,0,0, 10,0,0), -- Burning Steppes
+(46,  10,0,1,  0,0,0, 0,0,0, 0,0,0, 0,0,0), -- Burning Steppes
 (47,  25,0,1,  NULL,NULL,NULL, NULL,NULL,NULL, NULL,NULL,NULL, NULL,NULL,NULL), -- The Hinterlands
-(51,  5,0,1,   5,0,5, 5,0,10, 5,0,5, 5,0,0), -- Searing Gorge
+(51,  5,0,1,   0,0,5, 0,0,10, 0,0,5, 0,0,0), -- Searing Gorge
 (85,  20,0,1,  NULL,NULL,NULL, NULL,NULL,NULL, NULL,NULL,NULL, NULL,NULL,NULL), -- Tirisfal Glades
 (130, 20,0,1,  30,0,0, 25,0,0, 35,5,0, 30,10,0), -- Silverpine Forest
 (139, 20,10,1, NULL,NULL,NULL, NULL,NULL,NULL, NULL,NULL,NULL, NULL,NULL,NULL), -- Eastern Plaguelands
@@ -132,10 +132,10 @@ INSERT INTO `game_weather_overhaul`
 (16651,20,0,1, 25,0,0, 20,0,0, 25,0,0, 20,0,0), -- Shen'dralas
 (16756,25,0,1, 30,0,0, 25,0,0, 35,0,0, 30,0,0), -- Ruins of Gilneas
 -- Savanna and dry plains.
-(14,   5,0,1,  10,0,5, 5,0,15, 10,0,10, 15,0,0), -- Durotar
+(14,   5,0,1,  0,0,5, 0,0,15, 0,0,10, 0,0,0), -- Durotar
 (17,   5,0,1,  NULL,NULL,NULL, NULL,NULL,NULL, NULL,NULL,NULL, NULL,NULL,NULL), -- The Barrens
-(400,  5,0,1,  10,0,5, 5,0,15, 10,0,10, 15,0,0), -- Thousand Needles
-(1637, 5,0,1,  10,0,5, 5,0,15, 10,0,10, 15,0,0), -- Orgrimmar
+(400,  5,0,1,  0,0,5, 0,0,15, 0,0,10, 0,0,0), -- Thousand Needles
+(1637, 5,0,1,  0,0,5, 0,0,15, 0,0,10, 0,0,0), -- Orgrimmar
 -- Desert sand.
 (3,    0,0,1,  NULL,NULL,NULL, NULL,NULL,NULL, NULL,NULL,NULL, NULL,NULL,NULL), -- Badlands
 (440,  0,0,1,  NULL,NULL,NULL, NULL,NULL,NULL, NULL,NULL,NULL, NULL,NULL,NULL), -- Tanaris

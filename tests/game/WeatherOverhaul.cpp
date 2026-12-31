@@ -1164,7 +1164,30 @@ TEST_CASE("Overhaul SQL keeps seasonal chances out of legacy game_weather", "[We
     for (char const* column : seasonColumns)
         CHECK(createBlock.find(std::string("`") + column + "`") != std::string::npos);
 
-    std::map<uint32, std::array<int, 12>> const expectedSeasons = {
+    std::map<uint32, std::array<int, 12>> const expectedOverhaulSeasons = {
+        { 4,     { 0,0,5, 0,0,10, 0,0,5, 0,0,0 } },
+        { 8,     { 30,0,0, 25,0,0, 30,0,0, 25,0,0 } },
+        { 16,    { 30,0,0, 25,0,0, 30,0,0, 25,0,0 } },
+        { 40,    { 25,0,0, 15,0,0, 25,0,0, 25,0,0 } },
+        { 46,    { 0,0,0, 0,0,0, 0,0,0, 0,0,0 } },
+        { 51,    { 0,0,5, 0,0,10, 0,0,5, 0,0,0 } },
+        { 130,   { 30,0,0, 25,0,0, 35,5,0, 30,10,0 } },
+        { 331,   { 30,0,0, 25,0,0, 30,0,0, 25,0,0 } },
+        { 361,   { 25,0,0, 25,0,0, 30,0,0, 25,0,0 } },
+        { 406,   { 20,0,0, 15,0,0, 20,5,0, 15,10,0 } },
+        { 493,   { 30,0,0, 25,0,0, 30,5,0, 25,15,0 } },
+        { 1638,  { 15,0,0, 10,0,0, 20,0,0, 15,0,0 } },
+        { 1657,  { 25,0,0, 20,0,0, 25,0,0, 25,0,0 } },
+        { 16591, { 35,0,0, 30,0,0, 35,0,0, 30,0,0 } },
+        { 16593, { 25,0,0, 20,0,0, 30,0,0, 25,0,0 } },
+        { 16651, { 25,0,0, 20,0,0, 25,0,0, 20,0,0 } },
+        { 16756, { 30,0,0, 25,0,0, 35,0,0, 30,0,0 } },
+        { 14,    { 0,0,5, 0,0,15, 0,0,10, 0,0,0 } },
+        { 400,   { 0,0,5, 0,0,15, 0,0,10, 0,0,0 } },
+        { 1637,  { 0,0,5, 0,0,15, 0,0,10, 0,0,0 } },
+        { 616,   { 5,35,0, 5,10,0, 10,30,0, 5,55,0 } }
+    };
+    std::map<uint32, std::array<int, 12>> const expectedRepairTuples = {
         { 4,     { 15,0,5, 10,0,10, 15,0,5, 15,0,0 } },
         { 8,     { 30,0,0, 25,0,0, 30,0,0, 25,0,0 } },
         { 16,    { 30,0,0, 25,0,0, 30,0,0, 25,0,0 } },
@@ -1187,8 +1210,23 @@ TEST_CASE("Overhaul SQL keeps seasonal chances out of legacy game_weather", "[We
         { 1637,  { 10,0,5, 5,0,15, 10,0,10, 15,0,0 } },
         { 616,   { 5,35,0, 5,10,0, 10,30,0, 5,55,0 } }
     };
-    REQUIRE(expectedSeasons.size() == 21);
-    CHECK(expectedSeasons.find(17) == expectedSeasons.end());
+    REQUIRE(expectedOverhaulSeasons.size() == 21);
+    REQUIRE(expectedRepairTuples.size() == 21);
+    CHECK(expectedOverhaulSeasons.find(17) == expectedOverhaulSeasons.end());
+    CHECK(expectedRepairTuples.find(17) == expectedRepairTuples.end());
+    for (uint32 zone : { 4u, 14u, 46u, 51u, 400u, 1637u })
+    {
+        auto const& overhaulSeasons = expectedOverhaulSeasons.at(zone);
+        auto const& repairSeasons = expectedRepairTuples.at(zone);
+        CHECK(overhaulSeasons[0] == 0);
+        CHECK(overhaulSeasons[3] == 0);
+        CHECK(overhaulSeasons[6] == 0);
+        CHECK(overhaulSeasons[9] == 0);
+        CHECK(repairSeasons[0] > 0);
+        CHECK(repairSeasons[3] > 0);
+        CHECK(repairSeasons[6] > 0);
+        CHECK(repairSeasons[9] > 0);
+    }
 
     std::regex const rowPattern(R"(^\s*\((\d+),\s*(\d+),\s*(\d+),\s*(\d+),\s*(NULL|\d+),\s*(NULL|\d+),\s*(NULL|\d+),\s*(NULL|\d+),\s*(NULL|\d+),\s*(NULL|\d+),\s*(NULL|\d+),\s*(NULL|\d+),\s*(NULL|\d+),\s*(NULL|\d+),\s*(NULL|\d+),\s*(NULL|\d+)\))");
     std::map<uint32, std::array<int, 12>> rows;
@@ -1220,8 +1258,8 @@ TEST_CASE("Overhaul SQL keeps seasonal chances out of legacy game_weather", "[We
     CHECK(disabledCount == 11);
     for (auto const& [zone, seasons] : rows)
     {
-        auto const expected = expectedSeasons.find(zone);
-        if (expected != expectedSeasons.end())
+        auto const expected = expectedOverhaulSeasons.find(zone);
+        if (expected != expectedOverhaulSeasons.end())
         {
             CHECK(seasons == expected->second);
             for (int value : seasons)
@@ -1250,7 +1288,48 @@ TEST_CASE("Overhaul SQL keeps seasonal chances out of legacy game_weather", "[We
             seasons[i] = std::stoi(match[2 + i].str());
         deletedRows[zone] = seasons;
     }
-    CHECK(deletedRows == expectedSeasons);
+    CHECK(deletedRows == expectedRepairTuples);
+}
+
+TEST_CASE("Overhaul dry zones with zero stored rain never produce wet episodes", "[WeatherOverhaul]")
+{
+    struct DryZone
+    {
+        uint32 Zone;
+        WeatherProfileId Profile;
+        std::array<int, 12> Seasons;
+    };
+    DryZone const zones[] = {
+        { 4,    WeatherProfileId::ScarredBadland, { 0,0,5, 0,0,10, 0,0,5, 0,0,0 } },
+        { 14,   WeatherProfileId::AridFlat,       { 0,0,5, 0,0,15, 0,0,10, 0,0,0 } },
+        { 46,   WeatherProfileId::Volcanic,       { 0,0,0, 0,0,0, 0,0,0, 0,0,0 } },
+        { 51,   WeatherProfileId::Volcanic,       { 0,0,5, 0,0,10, 0,0,5, 0,0,0 } },
+        { 400,  WeatherProfileId::DesertSand,     { 0,0,5, 0,0,15, 0,0,10, 0,0,0 } },
+        { 1637, WeatherProfileId::CapitalArid,    { 0,0,5, 0,0,15, 0,0,10, 0,0,0 } }
+    };
+
+    for (DryZone const& zone : zones)
+    {
+        WeatherOverhaulData data = MakeOverhaulData(uint8(zone.Profile));
+        int dryEpisodes = 0;
+        for (uint8 s = 0; s < 4; ++s)
+        {
+            WeatherSeasonChances season = Season(uint32(zone.Seasons[s * 3]), uint32(zone.Seasons[s * 3 + 1]), uint32(zone.Seasons[s * 3 + 2]));
+            REQUIRE(season.rainChance == 0);
+            Lcg rng(0xD15EA5E5ULL + zone.Zone * 131 + s);
+            auto episodes = RollEpisodes(data, season, 12, rng, 20000);
+            for (StartedEpisode const& e : episodes)
+            {
+                CHECK(e.Kind != WeatherEpisodeKind::Rain);
+                CHECK(e.Kind != WeatherEpisodeKind::Thunderstorm);
+                CHECK(e.Kind != WeatherEpisodeKind::Snow);
+                CHECK(e.Kind != WeatherEpisodeKind::Thundersnow);
+                if (e.Kind == WeatherEpisodeKind::DryThunder || e.Kind == WeatherEpisodeKind::Sandstorm || e.Kind == WeatherEpisodeKind::Ashfall)
+                    ++dryEpisodes;
+            }
+        }
+        CHECK(dryEpisodes > 0);
+    }
 }
 
 TEST_CASE("Overhaul season resolver prefers overrides, falls back, and fails closed", "[WeatherOverhaul]")
@@ -1312,15 +1391,18 @@ TEST_CASE("Overhaul season resolver prefers overrides, falls back, and fails clo
 
 TEST_CASE("Overhaul zone without legacy row generates weather from stored seasons", "[WeatherOverhaul]")
 {
-    std::array<int32, WEATHER_SEASONS * 3> const zone46 = { 10,0,0, 5,0,0, 10,0,0, 10,0,0 };
+    std::array<int32, WEATHER_SEASONS * 3> const zone46 = { 0,0,0, 0,0,0, 0,0,0, 0,0,0 };
     WeatherOverhaulData data = MakeOverhaulData(uint8(WeatherProfileId::Volcanic));
     data.ThunderChance = 10;
     data.BlizzardChance = 0;
+    data.DryThunderChance = 0;
+    data.SandChance = 0;
+    data.MaxSandPeak = 0;
     REQUIRE(ResolveOverhaulSeasons(data, nullptr, zone46));
 
     WeatherOverhaulMachine machine;
     machine.ClearCooldown = 0;
-    AdvanceWeatherOverhaul(machine, data.SeasonChances[0], data, ConstantRng(3000), 12);
+    AdvanceWeatherOverhaul(machine, data.SeasonChances[0], data, ConstantRng(30), 12);
     REQUIRE(machine.Active);
     CHECK(machine.Kind == WeatherEpisodeKind::Ashfall);
     StartedEpisode ash = Snapshot(machine);

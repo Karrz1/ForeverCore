@@ -689,7 +689,7 @@ void World::LoadConfigSettings(bool reload)
         { .Name = "SkillChance.Prospecting"sv, .DefaultValue = false, .Index = CONFIG_SKILL_PROSPECTING },
         { .Name = "SkillChance.Milling"sv, .DefaultValue = false, .Index = CONFIG_SKILL_MILLING },
         { .Name = "ActivateWeather"sv, .DefaultValue = true, .Index = CONFIG_WEATHER },
-        { .Name = "Weather.Overhaul"sv, .DefaultValue = false, .Index = CONFIG_WEATHER_OVERHAUL, .Reloadable = false },
+        { .Name = "Weather.Overhaul"sv, .DefaultValue = true, .Index = CONFIG_WEATHER_OVERHAUL, .Reloadable = false },
         { .Name = "Event.Announce"sv, .DefaultValue = false, .Index = CONFIG_EVENT_ANNOUNCE },
         { .Name = "Quests.EnableQuestTracker"sv, .DefaultValue = false, .Index = CONFIG_QUEST_ENABLE_QUEST_TRACKER },
         { .Name = "Quests.IgnoreRaid"sv, .DefaultValue = false, .Index = CONFIG_QUEST_IGNORE_RAID },
