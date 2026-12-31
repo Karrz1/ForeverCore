@@ -39,9 +39,14 @@ constexpr int32_t kQualityRare     = 3;
 
 // Whether a piece is a candidate at all: white to blue (an epic below the cap is a raid or world drop, not quest or dungeon
 // gear) and no more than `band` item levels above the wearer's level.
+constexpr bool WithinLevelBand(int32_t eff_ilvl, int32_t level, int32_t band)
+{
+    return eff_ilvl <= level + band;
+}
+
 constexpr bool PieceAllowed(int32_t quality, int32_t eff_ilvl, int32_t level, int32_t band)
 {
-    return quality >= kQualityCommon && quality <= kQualityRare && eff_ilvl <= level + band;
+    return quality >= kQualityCommon && quality <= kQualityRare && WithinLevelBand(eff_ilvl, level, band);
 }
 
 // The role score with the quality adjustment: blue +12 %, white -30 %, green as scored. A non-positive score (a wrong stat

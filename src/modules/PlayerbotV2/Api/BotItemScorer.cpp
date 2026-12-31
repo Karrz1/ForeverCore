@@ -242,6 +242,10 @@ int32 ScoreItemForClass(ItemTemplate const* tpl,
 {
     if (!tpl) return -1000;
 
+    // Hunter bots never take thrown weapons as ranged gear, even though the class can equip them.
+    if (IsForbiddenHunterRanged(tpl, cls))
+        return -1000;
+
     int32 score = 0;
 
     // AllowableClass (0 / -1 = anyone) and the class of the item's set.
@@ -402,6 +406,12 @@ bool ClassMayWear(ItemTemplate const* tpl, uint8 cls)
             return false;
     }
     return true;
+}
+
+bool IsForbiddenHunterRanged(ItemTemplate const* tpl, uint8 cls)
+{
+    return cls == CLASS_HUNTER && tpl && tpl->GetClass() == ITEM_CLASS_WEAPON
+        && tpl->GetSubClass() == ITEM_SUBCLASS_WEAPON_THROWN;
 }
 
 bool IsPvpItem(ItemTemplate const* tpl)
@@ -750,6 +760,10 @@ int32 ScoreItemRaid(ItemTemplate const* tpl, uint8 cls, uint16 spec, uint8 level
     if (IsPvpItem(tpl))
         return -100000;
     if (!ClassMayWear(tpl, cls))
+        return -100000;
+    // Same hard rejection as an unwearable item: excludes thrown from hunter live-pool picks,
+    // raid/owned generation, bag-upgrade tests, quest-reward and loot scoring.
+    if (IsForbiddenHunterRanged(tpl, cls))
         return -100000;
 
     RaidRole const role = RaidRoleForBot(cls, spec);

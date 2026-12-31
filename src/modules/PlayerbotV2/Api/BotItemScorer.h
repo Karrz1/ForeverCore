@@ -144,6 +144,11 @@ inline bool OffhandMustBeWeapon(uint8 cls, uint16 spec)
     return cls == CLASS_ROGUE || cls == CLASS_HUNTER || (cls == CLASS_WARRIOR && spec != 73) || (cls == CLASS_SHAMAN && spec == 263);
 }
 
+// Bot policy: hunters use bows, guns and crossbows in the ranged slot, never thrown weapons.
+// The class can train/equip a thrown item, so CanUseItem alone does not keep it out of the
+// shared live pool or the bag-upgrade rules. This single predicate bans it from all bot gear paths.
+bool IsForbiddenHunterRanged(ItemTemplate const* tpl, uint8 cls);
+
 // True for items that must never reach a bot as PvE gear: honor-rank rewards, PvP-power / resilience stats,
 // battleground reputation rewards (Stormpike, Frostwolf, Arathi, Warsong, Silverwing), tournament gear.
 bool IsPvpItem(ItemTemplate const* tpl);

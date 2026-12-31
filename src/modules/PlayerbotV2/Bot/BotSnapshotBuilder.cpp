@@ -3827,6 +3827,12 @@ std::shared_ptr<BotSnapshot const> BotSnapshotBuilder::Build(Player* p, BotAI* b
     // ---- Inventory snapshot (gold + free slots + bag contents) ----
     snap->inventory.gold           = static_cast<int32>(p->GetMoney());
     snap->bags.bag_free_slots = static_cast<uint8>(p->GetFreeInventorySlotCount());
+    // A companion below the cap must not auto-equip a bag piece above its level band (GitHub #74).
+    // Regear stows a forced-off over-levelled piece in the bags; without this the idle EquipFitScore
+    // rule treats its inflated stats as an upgrade and immediately puts it back on.
+    bool const owned_below_cap = snap->identity.level < MaxPlayerLevel() &&
+        Services::Owners().GetOwner(snap->bot_id).account_id != 0;
+    int32 const owned_ilvl_band = ::Playerbot::V2::Gear::OwnedIlvlBandCfg();
 
     // bag_items powers BotSnapshotView::has_item() — used by survival potion
     // checks, conjured-item refill, OOC food, and whisper command targeting.
@@ -3859,6 +3865,14 @@ std::shared_ptr<BotSnapshot const> BotSnapshotBuilder::Build(Player* p, BotAI* b
         // from the upgrade rule. Audit 2026-05-22.
         ii.item_level = static_cast<uint16>(item->GetItemLevel(p));
         ii.equip_slot = const_cast<Player*>(p)->FindEquipSlot(item, NULL_SLOT, /*swap*/ true);
+        // Bot hunter ranged pool is bows/guns/crossbows only. A thrown weapon is class-equippable,
+        // so FindEquipSlot accepts it; clear its slot here so bag auto-upgrades (/upgrades,
+        // upgrades_pending, MaintainAutoEquipUpgrades, EquipUpgradeFire) cannot put it back on.
+        if (ii.equip_slot != 0xFF && ::Playerbot::Gear::IsForbiddenHunterRanged(item->GetTemplate(), p->GetClass()))
+            ii.equip_slot = 0xFF;
+        if (ii.equip_slot != 0xFF && owned_below_cap &&
+            item->GetTemplate() && !::Playerbot::V2::Gear::Owned::WithinLevelBand(item->GetItemLevel(p), snap->identity.level, owned_ilvl_band))
+            ii.equip_slot = 0xFF;
         // Clamp non-equipment destinations to "not equippable". FindEquipSlot
         // returns bag slots (30-33) for CONTAINERS and profession-tool slots
         // for tools — but snapshot equipped[] is sized EQUIPMENT_SLOT_END
