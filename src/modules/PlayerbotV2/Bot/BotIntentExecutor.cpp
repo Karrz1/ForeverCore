@@ -644,6 +644,18 @@ struct IntentVisitor
             return api.use_item_by_entry(i.item_entry, i.target);
         Player* const bp = api.player();
         uint32 const taught = bp ? ::Playerbot::RecipeTeachesSpellFromItem(i.item_entry) : 0;
+        ItemTemplate const* item_tmpl = sObjectMgr->GetItemTemplate(i.item_entry);
+        if (bp && item_tmpl && item_tmpl->GetClass() == ITEM_CLASS_RECIPE && taught && bp->HasSpell(taught))
+        {
+            if (Player* const who = ObjectAccessor::FindConnectedPlayer(i.tell))
+            {
+                SpellInfo const* si = sSpellMgr->GetSpellInfo(taught, DIFFICULTY_NONE);
+                std::string const recipe_name = si && si->SpellName
+                    ? std::string((*si->SpellName)[sWorld->GetDefaultDbcLocale()]) : fmt::format("spell {}", taught);
+                api.whisper(who->GetName(), fmt::format("Already know {}.", recipe_name));
+            }
+            return Result::NotKnown;
+        }
         bool const known_before = taught && bp && bp->HasSpell(taught);
         Result const r = api.use_item_by_entry(i.item_entry, i.target);
         if (!bp) return r;

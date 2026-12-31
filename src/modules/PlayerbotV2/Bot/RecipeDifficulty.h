@@ -6,6 +6,7 @@
 #pragma once
 
 #include "BotTypes.h"
+#include <cstddef>
 #include <cstdint>
 
 namespace Playerbot {
@@ -62,7 +63,40 @@ inline bool RecipeRequirementSatisfied(RecipeRequirement const& req, bool has_sk
     return int32(skill_value) >= req.min_rank;
 }
 
-// The recipe spell a recipe item teaches (the SPELL_EFFECT_LEARN_SPELL of its on-use spell); 0 = none known. Cached per item entry.
+// Item effect facts used to resolve which recipe spell an item teaches, mirroring Spell::EffectLearnSpell.
+inline constexpr uint32 kRecipeTriggerOnUse = 0;
+inline constexpr uint32 kRecipeTriggerOnLearn = 6;
+
+struct RecipeEffectInfo
+{
+    uint32 trigger_type = 0;
+    uint32 spell_id = 0;
+    uint32 use_learn_spell = 0;   // first LEARN_SPELL TriggerSpell on the ON_USE spell, 0 when none
+};
+
+// Resolution order matches the core learn effect: the first ON_USE spell's LEARN_SPELL TriggerSpell wins; otherwise an
+// ON_LEARN effect supplies the recipe; otherwise that first ON_USE spell itself is treated as the recipe.
+inline uint32 ResolveRecipeSpellFromEffects(RecipeEffectInfo const* effects, std::size_t count)
+{
+    if (!effects)
+        return 0;
+    uint32 fallback_on_use = 0;
+    for (std::size_t i = 0; i < count; ++i)
+        if (effects[i].trigger_type == kRecipeTriggerOnUse && effects[i].spell_id != 0)
+        {
+            if (effects[i].use_learn_spell != 0)
+                return effects[i].use_learn_spell;
+            fallback_on_use = effects[i].spell_id;
+            break;
+        }
+    for (std::size_t i = 0; i < count; ++i)
+        if (effects[i].trigger_type == kRecipeTriggerOnLearn && effects[i].spell_id != 0)
+            return effects[i].spell_id;
+    return fallback_on_use;
+}
+
+// The recipe spell a recipe item teaches (ON_USE LEARN_SPELL target, else ON_LEARN effect, else ON_USE spell); 0 = none known.
+// Cached per item entry.
 uint32 RecipeTeachesSpellFromItem(uint32 item_entry);
 
 // Resolves the recipe a recipe item teaches and its requirement. False when the item teaches no recipe.

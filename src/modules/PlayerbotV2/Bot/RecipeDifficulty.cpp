@@ -7,6 +7,7 @@
 #include "SpellMgr.h"
 #include <mutex>
 #include <unordered_map>
+#include <vector>
 
 namespace Playerbot {
 
@@ -55,15 +56,28 @@ uint32 RecipeTeachesSpellFromItem(uint32 item_entry)
     if (it != cache.end()) return it->second;
     uint32 recipe = 0;
     if (ItemTemplate const* tmpl = sObjectMgr->GetItemTemplate(item_entry))
+    {
+        std::vector<RecipeEffectInfo> rows;
+        rows.reserve(tmpl->Effects.size());
         for (ItemEffectEntry const* eff : tmpl->Effects)
         {
-            if (!eff || eff->TriggerType != ITEM_SPELLTRIGGER_ON_USE || !eff->SpellID) continue;
-            if (SpellInfo const* use = sSpellMgr->GetSpellInfo(eff->SpellID, DIFFICULTY_NONE))
-                for (SpellEffectInfo const& se : use->GetEffects())
-                    if (se.IsEffect(SPELL_EFFECT_LEARN_SPELL) && se.TriggerSpell) { recipe = uint32(se.TriggerSpell); break; }
-            if (!recipe) recipe = uint32(eff->SpellID);
-            break;
+            if (!eff) continue;
+            if (eff->TriggerType != ITEM_SPELLTRIGGER_ON_USE && eff->TriggerType != ITEM_SPELLTRIGGER_ON_LEARN) continue;
+            RecipeEffectInfo row;
+            row.trigger_type = eff->TriggerType == ITEM_SPELLTRIGGER_ON_USE ? kRecipeTriggerOnUse : kRecipeTriggerOnLearn;
+            row.spell_id = uint32(eff->SpellID);
+            if (row.trigger_type == kRecipeTriggerOnUse && row.spell_id != 0)
+                if (SpellInfo const* use = sSpellMgr->GetSpellInfo(row.spell_id, DIFFICULTY_NONE))
+                    for (SpellEffectInfo const& se : use->GetEffects())
+                        if (se.IsEffect(SPELL_EFFECT_LEARN_SPELL) && se.TriggerSpell)
+                        {
+                            row.use_learn_spell = uint32(se.TriggerSpell);
+                            break;
+                        }
+            rows.push_back(row);
         }
+        recipe = ResolveRecipeSpellFromEffects(rows.data(), rows.size());
+    }
     cache.emplace(item_entry, recipe);
     return recipe;
 }

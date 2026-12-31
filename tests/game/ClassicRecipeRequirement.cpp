@@ -65,3 +65,63 @@ TEST_CASE("RecipeRequirement: learned skills, recipe knowledge and missing skill
     CHECK_FALSE(RecipeRequirementSatisfied(req, true, 0, false, false));     // skill line known but value zero
     CHECK(RecipeRequirementSatisfied(req, true, 60, false, false));
 }
+
+TEST_CASE("RecipeRequirement: item effects resolve the taught spell like the core learn effect", "[recipe]")
+{
+    // Classic cooking recipe item 6325: shared ON_USE spell 402265 carries no LEARN_SPELL; ON_LEARN teaches 7751.
+    RecipeEffectInfo const recipe_item[] = {
+        { kRecipeTriggerOnUse, 402265, 0 },
+        { kRecipeTriggerOnLearn, 7751, 0 },
+    };
+    CHECK(ResolveRecipeSpellFromEffects(recipe_item, 2) == 7751);
+
+    // An ON_USE spell with a LEARN_SPELL TriggerSpell wins exclusively over ON_LEARN.
+    RecipeEffectInfo const exclusive[] = {
+        { kRecipeTriggerOnUse, 402265, 111 },
+        { kRecipeTriggerOnLearn, 222, 0 },
+    };
+    CHECK(ResolveRecipeSpellFromEffects(exclusive, 2) == 111);
+
+    // Legacy direct-recipe item whose ON_USE spell is the recipe itself.
+    RecipeEffectInfo const legacy[] = { { kRecipeTriggerOnUse, 4242, 0 } };
+    CHECK(ResolveRecipeSpellFromEffects(legacy, 1) == 4242);
+
+    // Only the first ON_USE spell is cast by the item; a later ON_USE spell never overrides it.
+    RecipeEffectInfo const second_use[] = {
+        { kRecipeTriggerOnUse, 4242, 0 },
+        { kRecipeTriggerOnUse, 4343, 555 },
+    };
+    CHECK(ResolveRecipeSpellFromEffects(second_use, 2) == 4242);
+    RecipeEffectInfo const first_use_plus_learn[] = {
+        { kRecipeTriggerOnUse, 4242, 0 },
+        { kRecipeTriggerOnUse, 4343, 555 },
+        { kRecipeTriggerOnLearn, 7751, 0 },
+    };
+    CHECK(ResolveRecipeSpellFromEffects(first_use_plus_learn, 3) == 7751);
+
+    RecipeEffectInfo const use_target[] = { { kRecipeTriggerOnUse, 402265, 555 } };
+    CHECK(ResolveRecipeSpellFromEffects(use_target, 1) == 555);
+
+    RecipeEffectInfo const learn_only[] = { { kRecipeTriggerOnLearn, 7753, 0 } };
+    CHECK(ResolveRecipeSpellFromEffects(learn_only, 1) == 7753);
+
+    RecipeEffectInfo const multiple_learn[] = {
+        { kRecipeTriggerOnLearn, 0, 0 },
+        { kRecipeTriggerOnLearn, 7771, 0 },
+        { kRecipeTriggerOnLearn, 7772, 0 },
+    };
+    CHECK(ResolveRecipeSpellFromEffects(multiple_learn, 3) == 7771);
+
+    RecipeEffectInfo const zero_spell[] = { { kRecipeTriggerOnUse, 0, 0 }, { kRecipeTriggerOnLearn, 0, 0 } };
+    CHECK(ResolveRecipeSpellFromEffects(zero_spell, 2) == 0);
+    CHECK(ResolveRecipeSpellFromEffects(nullptr, 0) == 0);
+
+    // Resolved 7751 is the known recipe, so both vendor and bag checks refuse it.
+    RecipeMeta meta;
+    meta.skill_line_id = 185;
+    meta.min_skill_line_rank = 1;
+    RecipeRequirement const req = ResolveRecipeRequirement(185, 1, &meta);
+    bool const known = ResolveRecipeSpellFromEffects(recipe_item, 2) == 7751;
+    CHECK_FALSE(RecipeRequirementSatisfied(req, true, 300, known, false));
+    CHECK_FALSE(RecipeRequirementSatisfied(req, true, 300, known, true));
+}
