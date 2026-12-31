@@ -30,6 +30,7 @@
 #include "../Fleet/PlayerCraftOrders.h"
 #include "../Fleet/GuildOrders.h"
 #include "../Api/BotTradeShop.h"   // CountBagRot for "sell junk"
+#include "../Api/PlayerbotAPI.h"   // GearSellCategory, CountSellableGear: sell bop/white/green/gear
 #include "BotAddressResolver.h"
 #include "Placement.h"
 #include "ClassicUpkeep.h"   // Classic::IsMeleeSpec for the Positions tab order
