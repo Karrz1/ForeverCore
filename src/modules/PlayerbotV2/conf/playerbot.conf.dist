@@ -1451,6 +1451,10 @@ Playerbot.Behavior.PoliteWorldBots = 1
 #                    (Playerbot.Chatter.Enabled, a Normal or more talkative personality, a real player in the group), with
 #                    its own 2 s gap per bot so a level-up burst reads as a few lines in a row. 0 = no action reports.
 Playerbot.Behavior.ActionReports = 1
+#   ActionReports.NothingNew  1 = a companion says in party chat when a trainer or recipe vendor has nothing new for it.
+#                    Needs ActionReports = 1. 0 (default) = no autonomous nothing-new lines; explicit whisper queries (train,
+#                    buy recipes, learn) still always answer. Per-bot chat override: report all on / report all off.
+Playerbot.Behavior.ActionReports.NothingNew = 0
 #   ActionReports.Quests  1 = every quest a companion takes, readies (all objectives done, ready to hand in), fails or hands
 #                        in is said in party chat, a beat after it happened: "took quest: Lost Necklace", "quest ready: ...",
 #                        "handed in quest: ...". No chance roll and no 2 s gap: a turn-in of three quests at one NPC names all

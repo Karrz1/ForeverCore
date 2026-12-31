@@ -779,6 +779,21 @@ void OnAction(Player* bot, std::string const& what, std::string const& detail, s
     if (!BotTextMgr::instance().Enabled() || !ChattyAi(bot, Verbosity::Normal) || !GroupHasRealPlayer(bot))
         return;
     BotId const id = bot->GetGUID().GetCounter();
+    // Per-bot "report all on|off" overrides Playerbot.Behavior.ActionReports.NothingNew for the autonomous trainer and
+    // recipe vendor "nothing new" lines. Positive purchase/learn reports and explicit queries are not affected.
+    if (what == "train" || what == "recipe")
+    {
+        bool const nothing_new = detail.find("nothing new") != std::string::npos || text.find("nothing new") != std::string::npos;
+        if (nothing_new)
+        {
+            BotAI const* ai = Services::Registry().ai(id);
+            int8_t const state = ai ? ai->nothing_new_reports() : int8_t(-1);
+            bool const allowed = state > 0 ||
+                (state < 0 && sConfigMgr->GetBoolDefault("Playerbot.Behavior.ActionReports.NothingNew", false, false));
+            if (!allowed)
+                return;
+        }
+    }
     uint32 const now_ms = GameTime::GetGameTimeMS();
     {
         std::lock_guard lk(g_action_mtx);

@@ -3790,9 +3790,12 @@ void Module::OnPlayerLogin(Player* p)
         ai->set_loot_all((orders & OwnerRegistry::kOwnerOrderLootAll) != 0);
         ai->set_gather_ordered((orders & OwnerRegistry::kOwnerOrderGather) != 0);
         ai->set_owner_stance(BotAI::OwnerStance((orders & OwnerRegistry::kOwnerOrderStance) >> OwnerRegistry::kOwnerOrderStanceShift));
+        int8_t const nothing_new = OwnerRegistry::DecodeNothingNewReports(orders);
+        ai->set_nothing_new_reports(nothing_new);
         if (orders)
-            TC_LOG_INFO("playerbot.v2", "[owner_orders] {} back with its stored orders: loot all {}, gather {}, stance {}", p->GetName(),
-                ai->loot_all() ? "on" : "off", ai->gather_ordered() ? "on" : "off", uint32(ai->ordered_stance()));
+            TC_LOG_INFO("playerbot.v2", "[owner_orders] {} back with its stored orders: loot all {}, gather {}, stance {}, nothing-new reports {}", p->GetName(),
+                ai->loot_all() ? "on" : "off", ai->gather_ordered() ? "on" : "off", uint32(ai->ordered_stance()),
+                nothing_new > 0 ? "on" : nothing_new == 0 ? "off" : "default");
 
         // The role the owner gave a companion lives in the bot logic and the Classic virtual spec, both memory only: pin it
         // again so a relog (or a restart) does not hand the bot's role back to a talent inference.

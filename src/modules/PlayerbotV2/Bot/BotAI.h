@@ -888,6 +888,13 @@ public:
     // need-greed with the Playerbot.Behavior.LootPolicy etiquette. Memory only.
     bool loot_all() const { return loot_all_.load(std::memory_order_relaxed); }
     void set_loot_all(bool on) { loot_all_.store(on, std::memory_order_relaxed); }
+    // Owner "report all on|off": autonomous trainer/vendor "nothing new" party reports. -1 = server default, 0 = off, 1 = on.
+    int8_t nothing_new_reports() const { return nothing_new_reports_.load(std::memory_order_relaxed); }
+    void set_nothing_new_reports(int8_t state)
+    {
+        if (state < -1 || state > 1) state = -1;
+        nothing_new_reports_.store(state, std::memory_order_relaxed);
+    }
     FormationType formation_type() const { return formation_type_; }
     void         set_formation_type(FormationType t) { formation_type_ = t; }
 
@@ -3965,6 +3972,7 @@ private:
     std::atomic<bool>  tactic_burn_{false};
     std::atomic<bool>  tactic_save_mana_{false};
     std::atomic<bool>  loot_all_{false};
+    std::atomic<int8_t> nothing_new_reports_{-1};
     DungeonRunMode dungeon_run_mode_      = DungeonRunMode::Off;
     std::atomic<uint32_t> follow_drop_until_ms_{0};
     std::atomic<uint32_t> follow_drop_since_ms_{0};

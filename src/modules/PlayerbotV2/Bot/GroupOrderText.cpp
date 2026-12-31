@@ -106,6 +106,23 @@ std::optional<std::string> EverydayOrder(std::string_view msg)
     return std::nullopt;
 }
 
+std::optional<bool> ParseReportAllToggle(std::string_view msg)
+{
+    if (msg.empty())
+        return std::nullopt;
+    std::string s(msg);
+    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return char(std::tolower(c)); });
+    s.erase(0, s.find_first_not_of(" \t"));
+    if (s.empty())
+        return std::nullopt;
+    s.erase(s.find_last_not_of(" \t") + 1);
+    if (s == "report all on" || s == "report on")
+        return true;
+    if (s == "report all off" || s == "report off")
+        return false;
+    return std::nullopt;
+}
+
 std::optional<std::string> ClassifyGroupOrder(std::string_view msg, bool owner_words)
 {
     if (msg.empty() || msg.front() == ';')
@@ -135,11 +152,12 @@ std::optional<std::string> ClassifyGroupOrder(std::string_view msg, bool owner_w
           "lead", "lead on", "lead pause", "lead off" };
     // "stance nofight" / "stance defensive" / "stance aggressive" (and the older add-on's "stance passive") are the ForeverBots panel's
     // own re-send of its stance (BotCommandParser): stance only.
-    static constexpr std::array<std::string_view, 29> kOwnerWords =
+    static constexpr std::array<std::string_view, 33> kOwnerWords =
         { "summon", "passive", "defensive", "aggressive", "stance passive", "stance aggressive", "stance defensive", "stance nofight", "who", "help", "stats", "gear", "inventory",
           "quests", "quest list", "accept", "accept all", "turn in", "turnin", "share", "loot", "loot all",
           "sell grey", "repair",
-          "pet", "your pet", "pet switch", "pet revert", "pet default" };
+          "pet", "your pet", "pet switch", "pet revert", "pet default",
+          "report all on", "report all off", "report on", "report off" };
     // The other spellings of "sell grey" the whisper takes (BotCommandParser): as a bare party line only "sell grey" was an order, so
     // a party "s *" (the ike3 word) or "sell junk" went to the chatter and no bot sold (GitHub #41, 2026-12-01).
     // "sell", "sell all", "sell *" and "sell everything" too: the same reporter tried them in party and nothing answered (12-02).

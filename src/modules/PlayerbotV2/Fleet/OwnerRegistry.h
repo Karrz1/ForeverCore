@@ -185,6 +185,25 @@ public:
     static constexpr uint8 kOwnerOrderGather  = 0x02;   // "gather on": picks herbs and ore, skins the group's kills
     static constexpr uint8 kOwnerOrderStance  = 0x0C;   // the stance, a BotAI::OwnerStance (0 = Auto, none picked) shifted by kOwnerOrderStanceShift
     static constexpr uint8 kOwnerOrderStanceShift = 2;
+    static constexpr uint8 kOwnerOrderNothingNewMask  = 0x30;   // tri-state nothing-new report override shifted by kOwnerOrderNothingNewShift
+    static constexpr uint8 kOwnerOrderNothingNewShift = 4;
+
+    // 1 = force on, 0 = force off, -1 = follow server default.
+    static constexpr int8_t DecodeNothingNewReports(uint8 orders)
+    {
+        uint8 const value = (orders & kOwnerOrderNothingNewMask) >> kOwnerOrderNothingNewShift;
+        return value == 1 ? int8_t(1) : value == 2 ? int8_t(0) : int8_t(-1);
+    }
+    static constexpr uint8 EncodeNothingNewReports(int8_t state)
+    {
+        return state > 0 ? uint8(1u << kOwnerOrderNothingNewShift)
+             : state == 0 ? uint8(2u << kOwnerOrderNothingNewShift) : uint8(0);
+    }
+    static constexpr bool NothingNewReportsOn(uint8 orders, bool config_default)
+    {
+        int8_t const state = DecodeNothingNewReports(orders);
+        return state > 0 ? true : state == 0 ? false : config_default;
+    }
 
     // Pull the persisted squad state for a bot. Used at bot register
     // time so the in-memory BotAI starts with the owner's saved

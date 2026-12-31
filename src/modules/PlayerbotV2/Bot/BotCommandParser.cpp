@@ -138,7 +138,8 @@ void PersistOwnerOrders(Player const* p, ::Playerbot::BotAI const* ai)
         return;
     using OR = ::Playerbot::OwnerRegistry;
     uint8 const orders = (ai->loot_all() ? OR::kOwnerOrderLootAll : 0) | (ai->gather_ordered() ? OR::kOwnerOrderGather : 0) |
-        uint8((uint8(ai->ordered_stance()) << OR::kOwnerOrderStanceShift) & OR::kOwnerOrderStance);
+        uint8((uint8(ai->ordered_stance()) << OR::kOwnerOrderStanceShift) & OR::kOwnerOrderStance) |
+        OR::EncodeNothingNewReports(ai->nothing_new_reports());
     ::Playerbot::Services::Owners().SaveOwnerOrders(id, orders);
 }
 
@@ -1728,6 +1729,27 @@ bool OwnerWordOrder(Player* sender, Player* bot, std::string const& n)
         return true;
     }
 
+    if (std::optional<bool> const report = V2::ParseReportAllToggle(n))
+    {
+        BotAI* ai = Services::Registry().ai(bid);
+        if (!ai)
+            return true;
+        bool const on = *report;
+        ai->set_nothing_new_reports(on ? 1 : 0);
+        PersistOwnerOrders(bot, ai);
+        TC_LOG_INFO("playerbot.v2", "[owner_order] {} <- {}: report all {}", me, sender->GetName(), on ? "on" : "off");
+        if (!t_direct_whisper)
+        {
+            uint64 lowest = bid;
+            ForEachGroupBot(bot, [&](Player const* p) { lowest = std::min<uint64>(lowest, p->GetGUID().GetCounter()); });
+            if (bid != lowest)
+                return true;
+        }
+        say(me + (on ? ": Report all on: I'll post here when a trainer or vendor has nothing new for me."
+                     : ": Report all off: no automatic trainer or vendor updates. Whisper train, learn, or buy recipes anytime."));
+        return true;
+    }
+
     // ---- help / who -------------------------------------------------------------------------------------------------
     if (n == "help" || n == "?")
     {
@@ -1741,7 +1763,7 @@ bool OwnerWordOrder(Player* sender, Player* bot, std::string const& n)
         }
         say("Orders (whisper me, or say it in party / raid chat): follow, stay, come, summon, attack, flee, hold, resume, passive, aggressive.");
         say("Ask: who, stats, gear, quests, inv, money. Quests: accept [all], drop <quest>, turn in, share.");
-        say("Town and loot: sell grey, repair, loot / loot all. Raid: pull, pull back, fall back, rally here, formation <x>, spacing <x>, distance <n>, assign, rti.");
+        say("Town and loot: sell grey, repair, loot / loot all, report all on|off. Raid: pull, pull back, fall back, rally here, formation <x>, spacing <x>, distance <n>, assign, rti.");
         say("Pets and selling: pet, is your pet fed, pet switch, pet revert, sell bop, sell white, sell green, sell gear, destroy grey.");
         say("The whole verb index: 'commands'. Address several bots: all: / tank: / healer: / dps: / <class>: / <Name>: before the order.");
         return true;
@@ -6402,9 +6424,10 @@ bool BotCommandParser::DispatchSingleImpl(Player* sender, Player* bot, std::stri
         ai->set_aoe_preference(false);
         ai->set_aoe_denied(false);
         ai->set_gather_ordered(false);
+        ai->set_nothing_new_reports(-1);
         PersistOwnerOrders(bot, ai);
         Push(bot, WhisperIntent{sender->GetName(),
-            "Clearprefs: focus, role, follow_distance, verbose, aoe, gather reset."});
+            "Clearprefs: focus, role, follow_distance, verbose, aoe, gather, nothing-new reports reset."});
         return true;
     }
     if (cmd == "clearprefs_all" || cmd == "clearprefsall" || cmd == "clear_prefs_all")
@@ -6422,6 +6445,7 @@ bool BotCommandParser::DispatchSingleImpl(Player* sender, Player* bot, std::stri
             ai->set_aoe_preference(false);
             ai->set_aoe_denied(false);
             ai->set_gather_ordered(false);
+            ai->set_nothing_new_reports(-1);
             PersistOwnerOrders(p, ai);
         });
         Push(bot, WhisperIntent{sender->GetName(),
