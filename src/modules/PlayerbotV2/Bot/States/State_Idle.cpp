@@ -12062,6 +12062,16 @@ bool DungeonDispatch(BotSnapshotView const& s, BotAI& ai,
                                 // af52 pacing). Crumbs of the generated routes are about 20 y apart, so 8 is about 160 y of
                                 // walk, more than one strict path reaches; the window slides on as the cursor commits.
                                 constexpr int kPass0Window = 8;
+                                // A distant waypoint can clip back to the tank's feet. Check
+                                // the actual step before advancing the cursor to that waypoint.
+                                auto usableRouteStep = [&](G3D::Vector3 const& step)
+                                {
+                                    float const dx = step.x - bx_adv;
+                                    float const dy = step.y - by_adv;
+                                    float const dz = step.z - bz_adv;
+                                    return dx * dx + dy * dy + dz * dz >= 1.0f &&
+                                        !DungeonStepRefused(s, ai, step.x, step.y, step.z, now_ms);
+                                };
                                 const int pass0_hi = std::min(route_boss_i, route_lo + kPass0Window);
                                 // PASS 0 (monotonic): within the pre-boss prefix, the
                                 // STRICTLY-reachable waypoint CLOSEST to the boss that is
@@ -12088,7 +12098,7 @@ bool DungeonDispatch(BotSnapshotView const& s, BotAI& ai,
                                         // claim) must not fire here; links are consumed at the
                                         // STEER call (the committed-cursor branch below).
                                         if (!DungeonTargetReachableAndStep(
-                                                self_be, rw.x, rw.y, rw.z, route_step, wstep))
+                                                self_be, rw.x, rw.y, rw.z, route_step, wstep) || !usableRouteStep(wstep))
                                             continue;
                                         best_wp_bd  = wp_bd;
                                         best_wp_step = wstep;
@@ -12245,7 +12255,7 @@ bool DungeonDispatch(BotSnapshotView const& s, BotAI& ai,
                                         G3D::Vector3 wstep;
                                         if (DungeonTargetReachableAndStep(
                                                 self_be, rw.x, rw.y, rw.z, route_step, wstep,
-                                                &rw_off))
+                                                &rw_off) && (rw_off || usableRouteStep(wstep)))
                                         {
                                             best_wp_step = wstep;
                                             route_cur    = cur;
@@ -12283,7 +12293,7 @@ bool DungeonDispatch(BotSnapshotView const& s, BotAI& ai,
                                                 // consumed at the STEER call above (cur's
                                                 // DungeonTargetReachableAndStep(..., &rw_off)).
                                                 if (!DungeonTargetReachableAndStep(
-                                                        self_be, rr.x, rr.y, rr.z, route_step, wstep))
+                                                        self_be, rr.x, rr.y, rr.z, route_step, wstep) || !usableRouteStep(wstep))
                                                     continue;
                                                 cur          = i;
                                                 best_wp_step = wstep;
