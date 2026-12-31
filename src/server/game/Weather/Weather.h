@@ -25,6 +25,7 @@
 #include "Common.h"
 #include "SharedDefines.h"
 #include "Timer.h"
+#include <array>
 #include <functional>
 
 class Map;
@@ -59,7 +60,9 @@ struct WeatherOverhaulData
     uint8 MaxSandPeak = 2;
     uint8 MaxSnowPeak = 3;
     uint8 ProfileId = 0;
+    WeatherSeasonChances SeasonChances[WEATHER_SEASONS]{};
     bool Enabled = true;
+    bool HasSeasonChances = false;
 };
 
 inline constexpr uint32 WEATHER_OVERHAUL_BASE_TICK_MS = 2 * MINUTE * IN_MILLISECONDS;
@@ -298,6 +301,8 @@ TC_GAME_API WeatherPhase PhaseForLegacyWeather(WeatherType type, float intensity
 
 TC_GAME_API WeatherProfile const* GetWeatherProfile(uint8 profileId);
 TC_GAME_API WeatherOverhaulData MakeOverhaulData(uint8 profileId);
+TC_GAME_API bool ResolveOverhaulSeasons(WeatherOverhaulData& data, WeatherData const* baseData,
+    std::array<int32, WEATHER_SEASONS * 3> const& overrides);
 TC_GAME_API uint32 GetOverhaulTickIntervalMs(uint32 dayCycleSpeed, uint32 maxSpeedup);
 TC_GAME_API bool IsNightShown(int8 shownHour);
 TC_GAME_API bool IsDuskBand(int8 shownHour);
@@ -325,7 +330,7 @@ class TC_GAME_API Weather
         bool IsOverhaulEnabled() const { return m_overhaul; }
         /// For which zone is this weather?
         uint32 GetZone() const { return m_zone; }
-        uint32 GetScriptId() const { return m_weatherChances->ScriptId; }
+        uint32 GetScriptId() const { return m_weatherChances ? m_weatherChances->ScriptId : 0; }
 
     private:
         Map* m_map;

@@ -4573,13 +4573,15 @@ void Map::SetZoneMusic(uint32 zoneId, uint32 musicId)
 
 Weather* Map::GetOrGenerateZoneDefaultWeather(uint32 zoneId)
 {
-    WeatherData const* weatherData = WeatherMgr::GetWeatherData(zoneId);
-    if (!weatherData)
-        return nullptr;
-
     bool const overhaul = sWorld->getBoolConfig(CONFIG_WEATHER_OVERHAUL);
+    WeatherData const* weatherData = WeatherMgr::GetWeatherData(zoneId);
     WeatherOverhaulData const* overhaulData = overhaul ? WeatherMgr::GetOverhaulData(zoneId) : nullptr;
-    if (overhaul && (!overhaulData || !overhaulData->Enabled))
+    if (overhaul)
+    {
+        if (!overhaulData || !overhaulData->Enabled || !overhaulData->HasSeasonChances)
+            return nullptr;
+    }
+    else if (!weatherData)
         return nullptr;
 
     ZoneDynamicInfo& info = _zoneDynamicInfo[zoneId];

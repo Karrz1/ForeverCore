@@ -8,9 +8,11 @@
 #include <fstream>
 #include <functional>
 #include <iterator>
+#include <map>
 #include <memory>
 #include <regex>
 #include <set>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -1136,4 +1138,191 @@ TEST_CASE("Overhaul SQL mapping covers all zones, profiles, caps, and volcanic a
     CHECK(findRow(16756).Enabled == 1);
     CHECK(findRow(1537).Enabled == 0);
     CHECK(findRow(1537).ProfileId == 0);
+}
+
+TEST_CASE("Overhaul SQL keeps seasonal chances out of legacy game_weather", "[WeatherOverhaul]")
+{
+    std::filesystem::path const sqlPath = std::filesystem::path(TC_SOURCE_DIR) / "sql" / "custom" / "world" / "2026_12_28_00_world_forever_weather_overhaul.sql";
+    std::ifstream in(sqlPath);
+    REQUIRE(in.is_open());
+    std::string const text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+
+    CHECK(text.find("INSERT INTO `game_weather`") == std::string::npos);
+    CHECK(text.find("INSERT IGNORE INTO `game_weather`") == std::string::npos);
+
+    char const* const seasonColumns[] = {
+        "spring_rain_chance", "spring_snow_chance", "spring_storm_chance",
+        "summer_rain_chance", "summer_snow_chance", "summer_storm_chance",
+        "fall_rain_chance", "fall_snow_chance", "fall_storm_chance",
+        "winter_rain_chance", "winter_snow_chance", "winter_storm_chance"
+    };
+    std::size_t const createStart = text.find("CREATE TABLE IF NOT EXISTS `game_weather_overhaul`");
+    REQUIRE(createStart != std::string::npos);
+    std::size_t const createEnd = text.find(") ENGINE=InnoDB", createStart);
+    REQUIRE(createEnd != std::string::npos);
+    std::string const createBlock = text.substr(createStart, createEnd - createStart);
+    for (char const* column : seasonColumns)
+        CHECK(createBlock.find(std::string("`") + column + "`") != std::string::npos);
+
+    std::map<uint32, std::array<int, 12>> const expectedSeasons = {
+        { 4,     { 15,0,5, 10,0,10, 15,0,5, 15,0,0 } },
+        { 8,     { 30,0,0, 25,0,0, 30,0,0, 25,0,0 } },
+        { 16,    { 30,0,0, 25,0,0, 30,0,0, 25,0,0 } },
+        { 40,    { 25,0,0, 15,0,0, 25,0,0, 25,0,0 } },
+        { 46,    { 10,0,0, 5,0,0, 10,0,0, 10,0,0 } },
+        { 51,    { 5,0,5, 5,0,10, 5,0,5, 5,0,0 } },
+        { 130,   { 30,0,0, 25,0,0, 35,5,0, 30,10,0 } },
+        { 331,   { 30,0,0, 25,0,0, 30,0,0, 25,0,0 } },
+        { 361,   { 25,0,0, 25,0,0, 30,0,0, 25,0,0 } },
+        { 406,   { 20,0,0, 15,0,0, 20,5,0, 15,10,0 } },
+        { 493,   { 30,0,0, 25,0,0, 30,5,0, 25,15,0 } },
+        { 1638,  { 15,0,0, 10,0,0, 20,0,0, 15,0,0 } },
+        { 1657,  { 25,0,0, 20,0,0, 25,0,0, 25,0,0 } },
+        { 16591, { 35,0,0, 30,0,0, 35,0,0, 30,0,0 } },
+        { 16593, { 25,0,0, 20,0,0, 30,0,0, 25,0,0 } },
+        { 16651, { 25,0,0, 20,0,0, 25,0,0, 20,0,0 } },
+        { 16756, { 30,0,0, 25,0,0, 35,0,0, 30,0,0 } },
+        { 14,    { 10,0,5, 5,0,15, 10,0,10, 15,0,0 } },
+        { 400,   { 10,0,5, 5,0,15, 10,0,10, 15,0,0 } },
+        { 1637,  { 10,0,5, 5,0,15, 10,0,10, 15,0,0 } },
+        { 616,   { 5,35,0, 5,10,0, 10,30,0, 5,55,0 } }
+    };
+    REQUIRE(expectedSeasons.size() == 21);
+    CHECK(expectedSeasons.find(17) == expectedSeasons.end());
+
+    std::regex const rowPattern(R"(^\s*\((\d+),\s*(\d+),\s*(\d+),\s*(\d+),\s*(NULL|\d+),\s*(NULL|\d+),\s*(NULL|\d+),\s*(NULL|\d+),\s*(NULL|\d+),\s*(NULL|\d+),\s*(NULL|\d+),\s*(NULL|\d+),\s*(NULL|\d+),\s*(NULL|\d+),\s*(NULL|\d+),\s*(NULL|\d+)\))");
+    std::map<uint32, std::array<int, 12>> rows;
+    int enabledCount = 0;
+    int disabledCount = 0;
+    std::istringstream insertLines(text);
+    std::string line;
+    while (std::getline(insertLines, line))
+    {
+        std::smatch match;
+        if (!std::regex_search(line, match, rowPattern))
+            continue;
+
+        uint32 zone = std::stoul(match[1].str());
+        REQUIRE(rows.find(zone) == rows.end());
+        std::array<int, 12> seasons{};
+        for (size_t i = 0; i < seasons.size(); ++i)
+            seasons[i] = ParseOptional(match[5 + i]);
+        rows[zone] = seasons;
+
+        if (std::stoul(match[4].str()) != 0)
+            ++enabledCount;
+        else
+            ++disabledCount;
+    }
+
+    CHECK(rows.size() == 60);
+    CHECK(enabledCount == 49);
+    CHECK(disabledCount == 11);
+    for (auto const& [zone, seasons] : rows)
+    {
+        auto const expected = expectedSeasons.find(zone);
+        if (expected != expectedSeasons.end())
+        {
+            CHECK(seasons == expected->second);
+            for (int value : seasons)
+                CHECK((value >= 0 && value <= 100));
+        }
+        else
+        {
+            for (int value : seasons)
+                CHECK(value == -1);
+        }
+    }
+
+    std::regex const deletePattern(R"(^\s*\((\d+),\s*(\d+),\s*(\d+),\s*(\d+),\s*(\d+),\s*(\d+),\s*(\d+),\s*(\d+),\s*(\d+),\s*(\d+),\s*(\d+),\s*(\d+),\s*(\d+),\s*''\)[,;]?\s*$)");
+    std::map<uint32, std::array<int, 12>> deletedRows;
+    std::istringstream deleteLines(text);
+    while (std::getline(deleteLines, line))
+    {
+        std::smatch match;
+        if (!std::regex_search(line, match, deletePattern))
+            continue;
+
+        uint32 zone = std::stoul(match[1].str());
+        REQUIRE(deletedRows.find(zone) == deletedRows.end());
+        std::array<int, 12> seasons{};
+        for (size_t i = 0; i < seasons.size(); ++i)
+            seasons[i] = std::stoi(match[2 + i].str());
+        deletedRows[zone] = seasons;
+    }
+    CHECK(deletedRows == expectedSeasons);
+}
+
+TEST_CASE("Overhaul season resolver prefers overrides, falls back, and fails closed", "[WeatherOverhaul]")
+{
+    WeatherData base{};
+    base.data[0] = Season(10, 20, 30);
+    base.data[1] = Season(15, 25, 35);
+    base.data[2] = Season(5, 0, 10);
+    base.data[3] = Season(0, 40, 20);
+    base.ScriptId = 42;
+
+    std::array<int32, WEATHER_SEASONS * 3> overrides;
+    overrides.fill(-1);
+
+    {
+        WeatherOverhaulData data = MakeOverhaulData(uint8(WeatherProfileId::Volcanic));
+        REQUIRE(ResolveOverhaulSeasons(data, &base, overrides));
+        CHECK(data.HasSeasonChances);
+        for (uint8 season = 0; season < WEATHER_SEASONS; ++season)
+        {
+            CHECK(data.SeasonChances[season].rainChance == base.data[season].rainChance);
+            CHECK(data.SeasonChances[season].snowChance == base.data[season].snowChance);
+            CHECK(data.SeasonChances[season].stormChance == base.data[season].stormChance);
+        }
+    }
+    {
+        std::array<int32, WEATHER_SEASONS * 3> all = { 1,2,3, 4,5,6, 7,8,9, 10,11,12 };
+        WeatherOverhaulData data = MakeOverhaulData(uint8(WeatherProfileId::DesertSand));
+        REQUIRE(ResolveOverhaulSeasons(data, nullptr, all));
+        CHECK(data.HasSeasonChances);
+        CHECK(data.SeasonChances[0].rainChance == 1);
+        CHECK(data.SeasonChances[0].snowChance == 2);
+        CHECK(data.SeasonChances[0].stormChance == 3);
+        CHECK(data.SeasonChances[3].rainChance == 10);
+        CHECK(data.SeasonChances[3].snowChance == 11);
+        CHECK(data.SeasonChances[3].stormChance == 12);
+    }
+    {
+        std::array<int32, WEATHER_SEASONS * 3> partial = { 99, -1, -1, -1,7, -1, -1, -1,101, -1, -1, -1 };
+        WeatherOverhaulData data = MakeOverhaulData(uint8(WeatherProfileId::Volcanic));
+        REQUIRE(ResolveOverhaulSeasons(data, &base, partial));
+        CHECK(data.HasSeasonChances);
+        CHECK(data.SeasonChances[0].rainChance == 99);
+        CHECK(data.SeasonChances[0].snowChance == 20);
+        CHECK(data.SeasonChances[0].stormChance == 30);
+        CHECK(data.SeasonChances[1].rainChance == 15);
+        CHECK(data.SeasonChances[1].snowChance == 7);
+        CHECK(data.SeasonChances[1].stormChance == 35);
+        CHECK(data.SeasonChances[2].stormChance == 10);
+    }
+    {
+        std::array<int32, WEATHER_SEASONS * 3> partial = { 99, -1, -1, -1,-1,-1, -1,-1,-1, -1,-1,-1 };
+        WeatherOverhaulData data = MakeOverhaulData(uint8(WeatherProfileId::Volcanic));
+        CHECK_FALSE(ResolveOverhaulSeasons(data, nullptr, partial));
+        CHECK_FALSE(data.HasSeasonChances);
+        CHECK(data.Enabled);
+    }
+}
+
+TEST_CASE("Overhaul zone without legacy row generates weather from stored seasons", "[WeatherOverhaul]")
+{
+    std::array<int32, WEATHER_SEASONS * 3> const zone46 = { 10,0,0, 5,0,0, 10,0,0, 10,0,0 };
+    WeatherOverhaulData data = MakeOverhaulData(uint8(WeatherProfileId::Volcanic));
+    data.ThunderChance = 10;
+    data.BlizzardChance = 0;
+    REQUIRE(ResolveOverhaulSeasons(data, nullptr, zone46));
+
+    WeatherOverhaulMachine machine;
+    machine.ClearCooldown = 0;
+    AdvanceWeatherOverhaul(machine, data.SeasonChances[0], data, ConstantRng(3000), 12);
+    REQUIRE(machine.Active);
+    CHECK(machine.Kind == WeatherEpisodeKind::Ashfall);
+    StartedEpisode ash = Snapshot(machine);
+    CHECK(HasRow(ash, 487));
 }

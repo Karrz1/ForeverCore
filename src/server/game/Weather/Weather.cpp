@@ -1405,6 +1405,36 @@ WeatherOverhaulData MakeOverhaulData(uint8 profileId)
     return data;
 }
 
+bool ResolveOverhaulSeasons(WeatherOverhaulData& data, WeatherData const* baseData,
+    std::array<int32, WEATHER_SEASONS * 3> const& overrides)
+{
+    data.HasSeasonChances = false;
+    for (uint8 season = 0; season < WEATHER_SEASONS; ++season)
+    {
+        WeatherSeasonChances const* base = baseData ? &baseData->data[season] : nullptr;
+        uint32 values[3] = {};
+        for (uint8 chance = 0; chance < 3; ++chance)
+        {
+            int32 overrideValue = overrides[season * 3 + chance];
+            if (overrideValue >= 0 && overrideValue <= 100)
+            {
+                values[chance] = uint32(overrideValue);
+                continue;
+            }
+
+            if (!base)
+                return false;
+
+            values[chance] = chance == 0 ? base->rainChance : chance == 1 ? base->snowChance : base->stormChance;
+        }
+
+        data.SeasonChances[season] = { values[0], values[1], values[2] };
+    }
+
+    data.HasSeasonChances = true;
+    return true;
+}
+
 uint32 GetOverhaulTickIntervalMs(uint32 dayCycleSpeed, uint32 maxSpeedup)
 {
     dayCycleSpeed = std::clamp(dayCycleSpeed, DayCycle::MinSpeed, DayCycle::MaxSpeed);
@@ -1700,7 +1730,7 @@ bool Weather::ReGenerate()
 {
     if (m_overhaul)
     {
-        if (!m_weatherChances)
+        if (!m_overhaulData.HasSeasonChances)
         {
             m_machine = WeatherOverhaulMachine{};
             m_type = WEATHER_TYPE_FINE;
@@ -1720,7 +1750,7 @@ bool Weather::ReGenerate()
         uint32 const oldRow = m_machine.RowId;
         float const oldIntensity = m_machine.Intensity;
         uint32 const oldStorm = m_machine.LightningStormId;
-        AdvanceWeatherOverhaul(m_machine, m_weatherChances->data[season], m_overhaulData,
+        AdvanceWeatherOverhaul(m_machine, m_overhaulData.SeasonChances[season], m_overhaulData,
             [](uint32 lo, uint32 hi) { return urand(lo, hi); }, sky.Hour);
         if (m_machine.RowId == oldRow && m_machine.Intensity == oldIntensity && m_machine.LightningStormId == oldStorm)
             return false;

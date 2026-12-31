@@ -27,6 +27,7 @@
 #include "Timer.h"
 #include "Weather.h"
 #include "World.h"
+#include <array>
 
 namespace WeatherMgr
 {
@@ -47,7 +48,11 @@ namespace
         uint32 count = 0;
 
         QueryResult result = WorldDatabase.Query("SELECT zone, thunder_chance, blizzard_chance, enabled, profile_id, "
-            "dry_thunder_chance, thundersnow_chance, fog_chance, snow_chance, sand_chance, max_sand_peak, max_snow_peak "
+            "dry_thunder_chance, thundersnow_chance, fog_chance, snow_chance, sand_chance, max_sand_peak, max_snow_peak, "
+            "spring_rain_chance, spring_snow_chance, spring_storm_chance, "
+            "summer_rain_chance, summer_snow_chance, summer_storm_chance, "
+            "fall_rain_chance, fall_snow_chance, fall_storm_chance, "
+            "winter_rain_chance, winter_snow_chance, winter_storm_chance "
             "FROM game_weather_overhaul");
         if (!result)
         {
@@ -110,6 +115,38 @@ namespace
             readChance(9, data.SandChance, "sand_chance");
             readCap(10, data.MaxSandPeak, "max_sand_peak", 4);
             readCap(11, data.MaxSnowPeak, "max_snow_peak", 3);
+
+            if (data.Enabled)
+            {
+                static char const* const seasonColumns[WEATHER_SEASONS * 3] = {
+                    "spring_rain_chance", "spring_snow_chance", "spring_storm_chance",
+                    "summer_rain_chance", "summer_snow_chance", "summer_storm_chance",
+                    "fall_rain_chance", "fall_snow_chance", "fall_storm_chance",
+                    "winter_rain_chance", "winter_snow_chance", "winter_storm_chance"
+                };
+                std::array<int32, WEATHER_SEASONS * 3> overrides;
+                overrides.fill(-1);
+                for (uint8 i = 0; i < WEATHER_SEASONS * 3; ++i)
+                {
+                    Field const& field = fields[12 + i];
+                    if (field.IsNull())
+                        continue;
+
+                    uint32 value = field.GetUInt8();
+                    if (value > 100)
+                    {
+                        TC_LOG_ERROR("sql.sql", "Weather overhaul for zone {} has {} > 100%; falling back to game_weather.", zone_id, seasonColumns[i]);
+                        continue;
+                    }
+                    overrides[i] = int32(value);
+                }
+
+                if (!ResolveOverhaulSeasons(data, Trinity::Containers::MapGetValuePtr(_weatherData, zone_id), overrides))
+                {
+                    data.Enabled = false;
+                    TC_LOG_ERROR("sql.sql", "Weather overhaul for zone {} has incomplete season chances and no base game_weather row; zone disabled.", zone_id);
+                }
+            }
 
             _overhaulData[zone_id] = data;
             ++count;

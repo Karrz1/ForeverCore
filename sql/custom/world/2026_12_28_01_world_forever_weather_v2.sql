@@ -2,6 +2,7 @@
 --
 -- Prerequisite: 2026_12_28_00_world_forever_weather_overhaul.sql (creates game_weather_overhaul).
 -- Legacy weather (Weather.Overhaul = 0) still reads game_weather and is unchanged.
+-- Overhaul-only seasonal chance columns are owned and seeded by 00; this file leaves them untouched.
 --
 -- game_weather_overhaul is one row per zone:
 --   profile_id          1..26 climate profile in Weather.cpp (0 = legacy migration profile)
