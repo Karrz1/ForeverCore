@@ -1375,6 +1375,7 @@ void BotPopulationManager::CompanionUpkeep(BotId id, Player* p)
     if (!p->IsInCombat() && p->GetLevel() >= 10)
         api.apply_classic_talents();
     p->DurabilityRepairAll(false, 0.0f, false);
+    BotSetupPipeline::EnsureProfessionTools(p);
     GrantCompanionStarterPet(id, p);
     // A companion geared before per-bot gear variety wears the same top pick per slot as every other bot of its class
     // and level; it gets its one re-roll here (or in FinishCompanionSetup when it is called), whichever comes first.

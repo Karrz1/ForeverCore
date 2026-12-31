@@ -323,6 +323,28 @@ void BotSetupPipeline::LearnLevelKit(Player* bot)
     TC_LOG_INFO("playerbot.v2", "[BotSetupPipeline] {} trait spells: {}", bot->GetName(), api.describe_trait_spells());
 }
 
+uint32 BotSetupPipeline::EnsureProfessionTools(Player* bot)
+{
+    if (!bot) return 0;
+    uint32 granted = 0;
+    for (::Playerbot::V2::Creator::PrimaryProfession const& prof : ::Playerbot::V2::Creator::kPrimaryProfessions)
+    {
+        if (!prof.tool || bot->GetPureMaxSkillValue(prof.skill) == 0 || bot->GetItemCount(prof.tool))
+            continue;
+        if (!sObjectMgr->GetItemTemplate(prof.tool))
+            continue;
+        ItemPosCountVec dest;
+        if (bot->CanStoreNewItem(NULL_BAG, NULL_SLOT, dest, prof.tool, 1) != EQUIP_ERR_OK)
+            continue;
+        if (!bot->StoreNewItem(dest, prof.tool, true))
+            continue;
+        ++granted;
+        TC_LOG_INFO("playerbot.v2", "[profession_tool] {} L{}: granted tool {} for skill {}",
+            bot->GetName(), uint32(bot->GetLevel()), prof.tool, uint32(prof.skill));
+    }
+    return granted;
+}
+
 // Ensure the bot has adequate bags: every bag slot filled with a 30-slot bag,
 // REPLACING undersized bags. Bags are equipped DIRECTLY into empty slots via
 // EquipNewItem (no backpack store) so this works even when the backpack is full
