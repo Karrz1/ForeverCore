@@ -3666,8 +3666,8 @@ void BotPopulationManager::BackfillOne(BotId id, Player* p, uint32 now_ms, uint3
             int32 cur_score = OwnedGearScore(ctpl, ctx, g.slot);
             if (g.slot == EQUIPMENT_SLOT_MAINHAND && gtpl && gtpl->GetInventoryType() == INVTYPE_2HWEAPON)
                 if (Item const* off = p->GetItemByPos(INVENTORY_SLOT_BAG_0, EQUIPMENT_SLOT_OFFHAND))
-                    cur_score += std::max(0, OwnedGearScore(off->GetTemplate(), ctx, EQUIPMENT_SLOT_OFFHAND));
-            if (!gtpl || !Gear::Owned::IsUpgrade(false, cur_score, OwnedGearScore(gtpl, ctx, g.slot)))
+                    cur_score = Gear::Owned::OwnedWornPairScore(cur_score, OwnedGearScore(off->GetTemplate(), ctx, EQUIPMENT_SLOT_OFFHAND), true);
+            if (!gtpl || !Gear::Owned::OwnedBagUpgrade(true, cur_score, OwnedGearScore(gtpl, ctx, g.slot)))
             {
                 if (is_worst) worst_slot_reason = "owned-bot rule: not a clear upgrade over the worn piece";
                 continue;

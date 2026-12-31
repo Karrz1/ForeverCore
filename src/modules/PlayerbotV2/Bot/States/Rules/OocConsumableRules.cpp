@@ -646,6 +646,18 @@ bool EquipUpgradeFire(BotSnapshotView const& s, BotAI& ai,
             ai.set_last_rule_fired("idle:equip_upgrade");
             return true;
         }
+        // Owned companions below the cap use the same role score and 110% rule as the gear backfill, so an
+        // old displaced piece cannot look like an upgrade under the generic score and bounce back.
+        if (int8 const oe = ::Playerbot::V2::Gear::OwnedEquipUpgrade(s.owned_below_cap_gear(), s.cls(), uint16(s.spec()), s.level(), dst,
+                                                                     it.entry, cur_entry, s.raw().inventory.equipped[EQUIPMENT_SLOT_MAINHAND].entry,
+                                                                     s.raw().inventory.equipped[EQUIPMENT_SLOT_OFFHAND].entry, &bag_sc, &worn_sc); oe >= 0)
+        {
+            if (oe == 0) { ai.note_equip_try(it.entry, equip_now_ms); continue; }
+            emit.equip_item(it.bag, it.slot, dst);
+            ai.note_equip_try(it.entry, equip_now_ms);
+            ai.set_last_rule_fired("idle:equip_upgrade");
+            return true;
+        }
         // A caster's or healer's weapon: the role score decides, spell power and +damage / +healing equip spells included (the stat
         // score below has neither).
         if (int8 const sw = ::Playerbot::V2::Gear::SpellWeaponUpgrade(s.cls(), uint16(s.spec()), s.level(), dst,

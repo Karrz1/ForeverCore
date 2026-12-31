@@ -2412,6 +2412,7 @@ struct BagsState
     uint8 bag_free_slots         = 0;
     uint8 smallest_bag_capacity  = 0;
     bool  has_empty_bag_slot     = false;
+    bool  owned_below_cap_gear   = false;   // below-cap owned companion: bag equips use OwnedEquipUpgrade
     uint8 upgrades_pending       = 0;
     // Per-slot equipped-bag info, index 0..3 = INVENTORY_SLOT_BAG_START+i
     // (slots 30-33; the reagent bag slot 34 is intentionally excluded —

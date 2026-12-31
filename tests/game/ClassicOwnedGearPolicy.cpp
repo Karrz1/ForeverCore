@@ -244,3 +244,38 @@ TEST_CASE("Low-level Match gear allows only real white-to-rare pieces inside the
     CHECK(StrictLowLevelMatch(true, true, 40, 60, EffectiveMode(GearMode::T3, all, false)));
     CHECK_FALSE(StrictLowLevelMatch(true, true, 40, 60, EffectiveMode(GearMode::Best, all, false)));
 }
+
+TEST_CASE("Owned bag upgrade needs a clear role-score win", "[ClassicOwnedGearPolicy]")
+{
+    CHECK(OwnedBagUpgrade(false, 0, -50));                      // any wearable piece fills an empty slot
+    CHECK_FALSE(OwnedBagUpgrade(false, 0, kUnwearableScore));
+    CHECK_FALSE(OwnedBagUpgrade(true, 1000, 1099));             // under the 110% upgrade floor
+    CHECK(OwnedBagUpgrade(true, 1000, 1100));
+    CHECK_FALSE(OwnedBagUpgrade(true, 1000, 1000));             // peers do not churn
+    CHECK_FALSE(OwnedBagUpgrade(true, 0, 0));
+    CHECK(OwnedBagUpgrade(true, 0, 5));                         // any positive piece replaces a useless worn one
+    CHECK(OwnedBagUpgrade(true, -300, -200));
+    CHECK_FALSE(OwnedBagUpgrade(true, 1000, kUnwearableScore)); // wrong stats / PvP / unusable
+}
+
+TEST_CASE("Owned picks never bounce in either direction", "[ClassicOwnedGearPolicy]")
+{
+    constexpr int32_t pair[][2] = { { 1000, 1100 }, { 1000, 1000 }, { 700, 1000 }, { 0, 500 } };
+    for (auto const& p : pair)
+        CHECK_FALSE((OwnedBagUpgrade(true, p[0], p[1]) && OwnedBagUpgrade(true, p[1], p[0])));
+
+    // Dimilio's loop: backfill put the generated pick (1100) on, then idle equip put the old boots (1000) back.
+    CHECK(OwnedBagUpgrade(true, 1000, 1100));
+    CHECK_FALSE(OwnedBagUpgrade(true, 1100, 1000));
+}
+
+TEST_CASE("An owned two-hander is weighed against the worn pair", "[ClassicOwnedGearPolicy]")
+{
+    CHECK(OwnedWornPairScore(800, 300, true) == 1100);
+    CHECK(OwnedWornPairScore(800, 300, false) == 800);
+    CHECK(OwnedWornPairScore(800, -50, true) == 800);
+    // 900 beats the worn main hand alone, but not the main hand plus off hand.
+    CHECK(OwnedBagUpgrade(true, OwnedWornPairScore(800, 300, true), 900) == false);
+    CHECK(OwnedBagUpgrade(true, OwnedWornPairScore(800, 300, true), 1200) == false);
+    CHECK(OwnedBagUpgrade(true, OwnedWornPairScore(800, 300, true), 1210));
+}

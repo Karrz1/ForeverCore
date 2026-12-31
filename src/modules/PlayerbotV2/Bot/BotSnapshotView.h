@@ -511,6 +511,7 @@ public:
     uint32 honor_kills_yesterday() const { return s_->identity.honor_kills_yesterday; }
     uint32 honor_kills_lifetime() const { return s_->identity.honor_kills_lifetime; }
     uint8  upgrades_pending() const { return s_->bags.upgrades_pending; }
+    bool   owned_below_cap_gear() const { return s_->bags.owned_below_cap_gear; }
     uint32 published_at_ms() const { return s_->published_at_ms; }
     uint8  pet_level() const { return s_->pet.pet_level; }
     uint32 pet_family() const { return s_->pet.pet_family; }

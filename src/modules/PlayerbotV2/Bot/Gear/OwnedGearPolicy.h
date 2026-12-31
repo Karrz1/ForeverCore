@@ -75,6 +75,25 @@ constexpr bool IsUpgrade(bool slot_empty, int32_t worn_adjusted, int32_t pick_ad
     return int64_t(pick_adjusted) * 100 >= int64_t(worn_adjusted) * kUpgradePct;
 }
 
+constexpr int32_t kUnwearableScore = -100000;  // OwnedSlotScore sentinel
+
+// A bag piece for an owned companion below the cap, using the same role-score rule as the gear backfill:
+// any wearable piece fills an empty slot; otherwise the pick must be a clear upgrade (IsUpgrade).
+constexpr bool OwnedBagUpgrade(bool worn_present, int32_t worn_adjusted, int32_t pick_adjusted)
+{
+    if (pick_adjusted <= kUnwearableScore)
+        return false;
+    if (!worn_present)
+        return true;
+    return IsUpgrade(false, worn_adjusted, pick_adjusted);
+}
+
+// A two-hander takes the off hand with it, so its pick is weighed against main hand plus off hand.
+constexpr int32_t OwnedWornPairScore(int32_t mh_adjusted, int32_t oh_adjusted, bool bag_is_two_hander)
+{
+    return mh_adjusted + (bag_is_two_hander ? std::max(0, oh_adjusted) : 0);
+}
+
 // The mean item level of what is worn: the pieces with a level (empty slots and cosmetics count 0 and are skipped).
 // 0 when nothing counts.
 inline int32_t AverageItemLevel(std::vector<uint32_t> const& levels)

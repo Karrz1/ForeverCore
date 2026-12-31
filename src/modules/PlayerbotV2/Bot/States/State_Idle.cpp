@@ -944,6 +944,15 @@ bool MaintainAutoEquipUpgrades(BotSnapshotView const& s, BotAI& ai,
                                         raw.owner_guid.IsEmpty(), raw.guid.GetCounter()))
                 continue;
         }
+        else if (int8 const oe = ::Playerbot::V2::Gear::OwnedEquipUpgrade(s.owned_below_cap_gear(), raw.identity.cls,
+                                                                         uint16(raw.identity.spec), raw.identity.level, dst, it.entry, cur_entry,
+                                                                         raw.inventory.equipped[EQUIPMENT_SLOT_MAINHAND].entry,
+                                                                         raw.inventory.equipped[EQUIPMENT_SLOT_OFFHAND].entry, &bag_sc, &worn_sc); oe >= 0)
+        {
+            // Owned companions below the cap use the same role score and 110% rule as the gear backfill;
+            // using the generic levelling score here made old displaced pieces look like upgrades and bounce back.
+            if (oe == 0) { ai.note_equip_try(it.entry, equip_now_ms); continue; }
+        }
         else if (int8 const sw = ::Playerbot::V2::Gear::SpellWeaponUpgrade(raw.identity.cls, uint16(raw.identity.spec), raw.identity.level, dst,
                                                                          it.entry, cur_entry, raw.inventory.equipped[EQUIPMENT_SLOT_OFFHAND].entry, &bag_sc, &worn_sc); sw >= 0)
         {
@@ -14652,6 +14661,14 @@ bool DungeonDispatch(BotSnapshotView const& s, BotAI& ai,
                                                     eq[EQUIPMENT_SLOT_OFFHAND].entry,
                                                     eq_raw.owner_guid.IsEmpty(), eq_raw.guid.GetCounter()))
                             continue;
+                    }
+                    else if (int8 const oe = ::Playerbot::V2::Gear::OwnedEquipUpgrade(s.owned_below_cap_gear(), eq_raw.identity.cls,
+                                                                                     uint16(eq_raw.identity.spec), eq_raw.identity.level, dst, bi.entry, cur_entry,
+                                                                                     eq_raw.inventory.equipped[EQUIPMENT_SLOT_MAINHAND].entry,
+                                                                                     eq_raw.inventory.equipped[EQUIPMENT_SLOT_OFFHAND].entry, &bag_sc, &worn_sc); oe >= 0)
+                    {
+                        // Same owned-companion rule as MaintainAutoEquipUpgrades and the gear backfill.
+                        if (oe == 0) { ai.note_equip_try(bi.entry, now_ms); continue; }
                     }
                     else if (int8 const sw = ::Playerbot::V2::Gear::SpellWeaponUpgrade(eq_raw.identity.cls, uint16(eq_raw.identity.spec), eq_raw.identity.level, dst,
                                                                                      bi.entry, cur_entry, eq_raw.inventory.equipped[EQUIPMENT_SLOT_OFFHAND].entry, &bag_sc, &worn_sc); sw >= 0)

@@ -966,6 +966,44 @@ int8 SpellWeaponUpgrade(uint8 cls, uint16 spec, uint8 level, uint8 slot, uint32 
     return float(bag_score) > float(cur_score) * 1.05f ? 1 : 0;
 }
 
+int8 OwnedEquipUpgrade(bool owned_below_cap_gear, uint8 cls, uint16 spec, uint8 level, uint8 slot,
+                       uint32 bag_entry, uint32 cur_entry, uint32 cur_mainhand_entry, uint32 cur_offhand_entry,
+                       int32* bag_score_out, int32* worn_score_out)
+{
+    if (!owned_below_cap_gear)
+        return -1;
+    ItemTemplate const* bag = sObjectMgr->GetItemTemplate(bag_entry);
+    int32 const bag_score = OwnedSlotScore(bag, cls, spec, level, slot);
+    if (bag_score_out)
+        *bag_score_out = bag_score;
+    if (worn_score_out)
+        *worn_score_out = 0;
+    if (!bag || bag_score <= Owned::kUnwearableScore)
+        return 0;
+    if (slot == EQUIPMENT_SLOT_OFFHAND)
+    {
+        ItemTemplate const* mh = cur_mainhand_entry ? sObjectMgr->GetItemTemplate(cur_mainhand_entry) : nullptr;
+        if (mh && mh->GetInventoryType() == INVTYPE_2HWEAPON)
+            return 0;
+    }
+    bool worn = false;
+    int32 worn_score = 0;
+    if (ItemTemplate const* cur = cur_entry ? sObjectMgr->GetItemTemplate(cur_entry) : nullptr)
+    {
+        worn_score = OwnedSlotScore(cur, cls, spec, level, slot);
+        worn = true;
+    }
+    if (slot == EQUIPMENT_SLOT_MAINHAND && bag->GetInventoryType() == INVTYPE_2HWEAPON && cur_offhand_entry)
+        if (ItemTemplate const* oh = sObjectMgr->GetItemTemplate(cur_offhand_entry))
+        {
+            worn_score = Owned::OwnedWornPairScore(worn_score, OwnedSlotScore(oh, cls, spec, level, EQUIPMENT_SLOT_OFFHAND), true);
+            worn = true;
+        }
+    if (worn_score_out)
+        *worn_score_out = worn_score;
+    return Owned::OwnedBagUpgrade(worn, worn_score, bag_score) ? 1 : 0;
+}
+
 std::string PlanEquipOrder(::Playerbot::BotSnapshot const& snap, std::string const& bot_name, std::string const& arg, std::vector<EquipOrderPick>& picks,
                            bool can_dual_wield)
 {
@@ -1105,9 +1143,14 @@ std::string PlanEquipOrder(::Playerbot::BotSnapshot const& snap, std::string con
         EquippedItem const& cur = equipped[slot];
         uint32 const cur_entry = IsFishingPole(cur.entry) ? 0u : cur.entry;   // a worn fishing pole is no weapon
         bool better;
-        if (raid)
+        if (ShieldGoesOnShieldTank(spec, slot, it.entry, cur_entry))
+            better = true;
+        else if (raid)
             better = RaidEquipUpgrade(cls, spec, level, slot, it.entry, cur_entry, equipped[EQUIPMENT_SLOT_MAINHAND].entry,
                                       equipped[EQUIPMENT_SLOT_OFFHAND].entry);
+        else if (int8 const oe = OwnedEquipUpgrade(snap.bags.owned_below_cap_gear, cls, spec, level, slot, it.entry, cur_entry,
+                                                   equipped[EQUIPMENT_SLOT_MAINHAND].entry, equipped[EQUIPMENT_SLOT_OFFHAND].entry); oe >= 0)
+            better = oe == 1;
         else
             better = cur_entry == 0 || EquipFitScore(it.stats, it.item_level, snap.stat_weights) * LevellingArmorFactor(it.entry, cls, spec, level) >
                                        EquipFitScore(cur.stats, cur.item_level, snap.stat_weights) * LevellingArmorFactor(cur_entry, cls, spec, level);

@@ -181,6 +181,15 @@ bool TwoHandBeatsWornPair(uint8 cls, uint16 spec, uint8 level, uint32 bag_entry,
 int8 SpellWeaponUpgrade(uint8 cls, uint16 spec, uint8 level, uint8 slot, uint32 bag_entry, uint32 cur_entry, uint32 cur_offhand_entry,
                         int32* bag_score = nullptr, int32* worn_score = nullptr);
 
+// Below the cap, an owned companion's bag-item upgrade uses the same role score and clear-upgrade rule as
+// BotPopulationManager::BackfillOne (Owned::OwnedBagUpgrade). -1: owned_below_cap_gear is false; 0: keep the worn
+// piece (or the pick is unusable / would sit in the off hand beside a two-hander); 1: wear the bag piece. An empty
+// slot takes any wearable pick. A two-hander in the main hand is weighed against the worn main hand and off hand
+// together. Item templates and DB2 only, safe on the snapshot build / bot worker threads.
+int8 OwnedEquipUpgrade(bool owned_below_cap_gear, uint8 cls, uint16 spec, uint8 level, uint8 slot,
+                       uint32 bag_entry, uint32 cur_entry, uint32 cur_mainhand_entry, uint32 cur_offhand_entry,
+                       int32* bag_score = nullptr, int32* worn_score = nullptr);
+
 // A fishing pole: no weapon to the bots' own gear rules (bots do not fish). A worn one counts as an empty main hand, so any
 // weapon replaces it, and one in the bags is never put on by itself (a player gave "different gear sets" to a tank bot and it
 // tanked with a fishing pole: the pole is a two-hander, so no shield could go on next to it).
