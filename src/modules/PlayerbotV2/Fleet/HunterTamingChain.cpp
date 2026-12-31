@@ -136,38 +136,43 @@ struct ChainPick
     bool done = false;
 };
 
-// Finish any chain already in progress first (Dimilio holds 94792 from the
-// Human chain although his race has the Skyborne chain); then accept a fully
-// rewarded chain as already done; else pick the race's chain, or the all-race
-// fallback when the race has no chain of its own.
+// Finish any chain already started first (Dimilio holds 94792 from the Human
+// chain although his race has the Skyborne chain). A chain stays started after
+// a turn-in while later quests are not yet rewarded, so a partly rewarded chain
+// is finished before a race chain is picked; then a fully rewarded chain counts
+// as already done; else pick the race's chain, or the all-race fallback when
+// the race has no chain of its own.
 ChainPick SelectChain(Player* bot)
 {
+    auto chain_statuses = [&](HunterTamingChainDef const& chain)
+    {
+        std::array<int32_t, kHunterTamingMaxQuests> statuses{};
+        for (uint8_t i = 0; i < chain.count; ++i)
+            statuses[i] = int32_t(bot->GetQuestStatus(chain.quests[i]));
+        return statuses;
+    };
+
     for (HunterTamingChainDef const& chain : kChains)
     {
         if (!ChainTemplatesPresent(chain))
             continue;
-        for (uint8_t i = 0; i < chain.count; ++i)
-        {
-            QuestStatus const st = bot->GetQuestStatus(chain.quests[i]);
-            if (st == QUEST_STATUS_INCOMPLETE || st == QUEST_STATUS_COMPLETE || st == QUEST_STATUS_FAILED)
-                return { &chain, false };
-        }
+        if (ClassifyHunterTamingChain(chain, chain_statuses(chain)) == TamingChainProgress::InProgress)
+            return { &chain, false };
+    }
+
+    for (HunterTamingChainDef const& chain : kChains)
+    {
+        if (!ChainTemplatesPresent(chain) || !ChainEligible(bot, chain))
+            continue;
+        if (ClassifyHunterTamingChain(chain, chain_statuses(chain)) == TamingChainProgress::PartialRewarded)
+            return { &chain, false };
     }
 
     for (HunterTamingChainDef const& chain : kChains)
     {
         if (!ChainTemplatesPresent(chain))
             continue;
-        bool all_rewarded = true;
-        for (uint8_t i = 0; i < chain.count; ++i)
-        {
-            if (bot->GetQuestStatus(chain.quests[i]) != QUEST_STATUS_REWARDED)
-            {
-                all_rewarded = false;
-                break;
-            }
-        }
-        if (all_rewarded)
+        if (ClassifyHunterTamingChain(chain, chain_statuses(chain)) == TamingChainProgress::AllRewarded)
             return { &chain, true };
     }
 
@@ -235,6 +240,30 @@ TamingStepPlan PlanHunterTamingStep(HunterTamingChainDef const& chain,
         return { TamingStepAction::Abort, i, chain.quests[size_t(i)] };
     }
     return { TamingStepAction::Done, -1, 0 };
+}
+
+TamingChainProgress ClassifyHunterTamingChain(HunterTamingChainDef const& chain,
+                                              std::array<int32_t, kHunterTamingMaxQuests> const& statuses)
+{
+    if (chain.count == 0)
+        return TamingChainProgress::None;
+    bool any_rewarded = false;
+    bool all_rewarded = true;
+    for (int32_t i = 0; i < int32_t(chain.count); ++i)
+    {
+        int32_t const st = statuses[size_t(i)];
+        if (st == QUEST_STATUS_INCOMPLETE || st == QUEST_STATUS_COMPLETE || st == QUEST_STATUS_FAILED)
+            return TamingChainProgress::InProgress;
+        if (st == QUEST_STATUS_REWARDED)
+            any_rewarded = true;
+        else
+            all_rewarded = false;
+    }
+    if (all_rewarded)
+        return TamingChainProgress::AllRewarded;
+    if (any_rewarded)
+        return TamingChainProgress::PartialRewarded;
+    return TamingChainProgress::None;
 }
 
 bool IsAutoTamingHunter(Player const* p)

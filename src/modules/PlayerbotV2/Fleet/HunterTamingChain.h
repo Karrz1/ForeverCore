@@ -60,6 +60,20 @@ struct TamingStepPlan
 TamingStepPlan PlanHunterTamingStep(HunterTamingChainDef const& chain,
                                     std::array<int32_t, kHunterTamingMaxQuests> const& statuses);
 
+enum class TamingChainProgress : uint8_t
+{
+    None,
+    InProgress,
+    PartialRewarded,
+    AllRewarded,
+};
+
+// Classifies a chain's quest statuses for chain selection. Any accepted, complete or failed quest makes the chain
+// InProgress; some quests rewarded with the rest not yet rewarded makes it PartialRewarded (still a started chain,
+// for example Dimilio after 94792 is rewarded and 94863.. are still open); all rewarded is AllRewarded.
+TamingChainProgress ClassifyHunterTamingChain(HunterTamingChainDef const& chain,
+                                              std::array<int32_t, kHunterTamingMaxQuests> const& statuses);
+
 // Companion hunter on a pool account, level 10+, in the world. Player hunters
 // and a player's own alt on a real account are never auto-completed.
 bool IsAutoTamingHunter(Player const* p);

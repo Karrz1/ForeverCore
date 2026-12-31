@@ -152,3 +152,28 @@ TEST_CASE("Hunter taming: step planner resumes partial chains and follows the ve
     TamingStepPlan sk_done = PlanHunterTamingStep(skyborne, Statuses({ 6, 6, 6, 6, 6 }));
     CHECK(sk_done.action == TamingStepAction::Done);
 }
+
+TEST_CASE("Hunter taming: a partially rewarded chain stays selected until finished", "[hunter_taming]")
+{
+    HunterTamingChainDef const& human = *ChainForRace(1);
+    using Progress = TamingChainProgress;
+
+    CHECK(ClassifyHunterTamingChain(human, Statuses({ 0, 0, 0, 0 })) == Progress::None);
+    CHECK(ClassifyHunterTamingChain(human, Statuses({ 3, 0, 0, 0 })) == Progress::InProgress);
+    CHECK(ClassifyHunterTamingChain(human, Statuses({ 5, 0, 0, 0 })) == Progress::InProgress);
+    CHECK(ClassifyHunterTamingChain(human, Statuses({ 1, 0, 0, 0 })) == Progress::InProgress);
+
+    // Dimilio after his first turn-in: 94792 rewarded, 94863.. still open. The
+    // chain is still started and must be finished before a race chain is chosen.
+    CHECK(ClassifyHunterTamingChain(human, Statuses({ 6, 0, 0, 0 })) == Progress::PartialRewarded);
+    CHECK(ClassifyHunterTamingChain(human, Statuses({ 6, 6, 0, 0 })) == Progress::PartialRewarded);
+    TamingStepPlan partial = PlanHunterTamingStep(human, Statuses({ 6, 0, 0, 0 }));
+    CHECK(partial.action == TamingStepAction::AddCompleteReward);
+    CHECK(partial.index == 1);
+    CHECK(partial.quest_id == 94863);
+
+    CHECK(ClassifyHunterTamingChain(human, Statuses({ 6, 6, 6, 6 })) == Progress::AllRewarded);
+    HunterTamingChainDef const& skyborne = *ChainForRace(95);
+    CHECK(ClassifyHunterTamingChain(skyborne, Statuses({ 6, 6, 6, 6, 6 })) == Progress::AllRewarded);
+    CHECK(ClassifyHunterTamingChain(skyborne, Statuses({ 6, 0, 0, 0, 0 })) == Progress::PartialRewarded);
+}
