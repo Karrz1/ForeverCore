@@ -1545,6 +1545,18 @@ void WorldSession::HandleLoadScreenOpcode(WorldPackets::Character::LoadingScreen
     }
 }
 
+void WorldSession::HandleExperiencePresetSetupCompleted(WorldPackets::Null& /*packet*/)
+{
+    // Classic 1.60: 0x4401B5 (CMSG_EXPERIENCE_PRESET_SETUP_COMPLETED). Without the stored
+    // account element the client re-applies the preset defaults (movement bindings and
+    // combinedBags) on every loading screen. Element 495 is Forever's setup-completed value.
+    static constexpr uint32 PlayerDataElementExperiencePresetSetupCompleted = 495;
+    if (Player* player = GetPlayer())
+        player->SetDataElementAccount(PlayerDataElementExperiencePresetSetupCompleted, int64(1));
+    else
+        SetPlayerDataElementAccount(PlayerDataElementExperiencePresetSetupCompleted, int64(1));
+}
+
 void WorldSession::HandlePlayerLogin(LoginQueryHolder const& holder)
 {
     ObjectGuid playerGuid = holder.GetGuid();

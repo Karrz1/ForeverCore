@@ -351,6 +351,7 @@ enum OpcodeClient : uint32
     CMSG_ENTER_ENCRYPTED_MODE_ACK                                   = 0x440005,
     CMSG_ENUM_CHARACTERS                                            = 0x430014,
     CMSG_ENUM_CHARACTERS_DELETED_BY_CLIENT                          = 0x43010D,
+    CMSG_EXPERIENCE_PRESET_SETUP_COMPLETED                          = 0x4301B2, // Classic 1.60 0x4401B5
     CMSG_EXPIRE_BLEEP_TOKENS                                        = 0x4301A3,
     CMSG_FAR_SIGHT                                                  = 0x3E0083,
     CMSG_FETCH_BLEEP_PROXIES                                        = 0x4301A1,
@@ -1074,7 +1075,7 @@ enum OpcodeClient : uint32
     CMSG_TRANSMOGRIFY_ITEMS                                         = CMSG_REQUEST_SCHEDULED_PVP_INFO + 1,
 };
 
-inline constexpr std::size_t NUM_CMSG_OPCODES = 1977;
+inline constexpr std::size_t NUM_CMSG_OPCODES = 1984;
 
 inline constexpr std::ptrdiff_t GetOpcodeArrayIndex(OpcodeClient opcode)
 {
@@ -1101,8 +1102,8 @@ inline constexpr std::ptrdiff_t GetOpcodeArrayIndex(OpcodeClient opcode)
         case 0x3F: return idInGroup <   1 ? idInGroup + 1383 : -1;
         case 0x40: return idInGroup <  10 ? idInGroup + 1384 : -1;
         case 0x41: return idInGroup < 137 ? idInGroup + 1394 : -1;
-        case 0x43: return idInGroup < 428 ? idInGroup + 1531 : -1;
-        case 0x44: return idInGroup <  18 ? idInGroup + 1959 : -1;
+        case 0x43: return idInGroup < 435 ? idInGroup + 1531 : -1;
+        case 0x44: return idInGroup <  18 ? idInGroup + 1966 : -1;
         default: return -1;
     }
 }
