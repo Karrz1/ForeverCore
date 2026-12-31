@@ -31,6 +31,14 @@ TEST_CASE("Below the cap a companion wears white to blue pieces up to the band a
     CHECK_FALSE(PieceAllowed(0, 5, 21, kDefaultIlvlBand));              // grey
 }
 
+TEST_CASE("A level 1 companion's band excludes high item level required-level-1 blues", "[ClassicOwnedGearPolicy]")
+{
+    CHECK(PieceAllowed(kQualityRare, 13, 1, kDefaultIlvlBand));         // top of a level 1 band
+    CHECK_FALSE(PieceAllowed(kQualityRare, 34, 1, kDefaultIlvlBand));    // reported: Yeti Skinner
+    CHECK_FALSE(PieceAllowed(kQualityRare, 42, 1, kDefaultIlvlBand));    // reported: Intrepid Explorer's Chainmail
+    CHECK_FALSE(PieceAllowed(kQualityRare, 55, 1, kDefaultIlvlBand));    // reported: Fatebound Buckler / Bloodsplattered Bandana
+}
+
 TEST_CASE("A blue outscores an equal green, a white only fills a gap", "[ClassicOwnedGearPolicy]")
 {
     CHECK(QualityAdjusted(1000, kQualityUncommon) == 1000);

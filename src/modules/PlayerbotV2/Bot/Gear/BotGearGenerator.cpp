@@ -1201,6 +1201,7 @@ struct LivePickRules
     bool can_dual_wield = false;
     ItemTemplate const* twin = nullptr;        // what the paired slot holds (no second ring of the same kind)
     ItemTemplate const* mainhand = nullptr;    // the main hand picked so far
+    int32 max_effective_ilvl = std::numeric_limits<int32>::max();   // below-cap Classic ceiling from Owned.IlvlBand
 };
 
 // Pool pieces the last PickLivePiece call passed over as off-role (the [gear_role] line reports it).
@@ -1239,10 +1240,13 @@ ItemTemplate const* PickLivePiece(GearGenerationContext const& ctx, uint8 slot, 
         ItemTemplate const* tpl = sObjectMgr->GetItemTemplate(piece.entry);
         if (!tpl || !GearQualityAllowed(tpl, ctx) || tpl->GetQuality() < ITEM_QUALITY_UNCOMMON || ::Playerbot::Gear::IsPvpItem(tpl))
             continue;
-        if (!InventoryTypeFitsSlot(slot, tpl->GetInventoryType()) || !IsBotWearableItemId(piece.entry) || !InSeason(piece.entry))
+        if (!InventoryTypeFitsSlot(slot, tpl->GetInventoryType()) || !IsBotWearableAnyDay(piece.entry) || !InSeason(piece.entry))
             continue;
         int32 const piece_level = LivePieceLevel(tpl);
         if (tpl->GetBaseRequiredLevel() > ctx.level || piece_level > int32(ctx.level) || piece_level < int32(ctx.level) - kLivePieceLevelSpan)
+            continue;
+        if (rules.max_effective_ilvl != std::numeric_limits<int32>::max() &&
+            ::Playerbot::Gear::EffectiveItemLevelForLevel(tpl, ctx.level) > rules.max_effective_ilvl)
             continue;
         if (rules.thrown_only && slot == EQUIPMENT_SLOT_RANGED && tpl->GetSubClass() != ITEM_SUBCLASS_WEAPON_THROWN)
             continue;
@@ -1396,6 +1400,8 @@ std::vector<GearItem> GenerateGearFor(GearGenerationContext const& ctx)
             rules.can_dual_wield = can_dual_wield;
             rules.twin = (slot == EQUIPMENT_SLOT_FINGER2) ? picked_finger1 : (slot == EQUIPMENT_SLOT_TRINKET2) ? picked_trinket1 : nullptr;
             rules.mainhand = picked_mainhand;
+            if (owned_lv || classic_levelling)
+                rules.max_effective_ilvl = int32(ctx.level) + owned_band;
             if (ItemTemplate const* live = PickLivePiece(ctx, slot, rules))
             {
                 // Each live pick with its stats and role share (the PC check reads these lines for finder tanks).
