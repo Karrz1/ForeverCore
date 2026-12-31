@@ -632,8 +632,6 @@ struct IntentVisitor
                 if (bp && !op.tell.IsEmpty())
                     if (Player* const who = ObjectAccessor::FindConnectedPlayer(op.tell))
                         api.whisper(who->GetName(), GearSellReply(bp, op.category, rep, r));
-                if (bp && rep.sold_total)
-                    ClearQuietForBot(bp->GetGUID().GetCounter());
                 return r;
             }
             else if constexpr (std::is_same_v<T, DestroyGreyIntent>)
