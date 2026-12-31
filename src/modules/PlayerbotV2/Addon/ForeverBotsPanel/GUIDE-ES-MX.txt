@@ -1,6 +1,6 @@
 ForeverBots Panel — Guía de uso
 ==============================
-Versión 2.14.0 · WoW Forever / PlayerbotV2
+Versión 2.15.0 · WoW Forever / PlayerbotV2
 
 ABRIR Y CONFIGURAR
 ------------------
@@ -112,6 +112,9 @@ Confirmar la ejecuta, Descartar la quita, Parar detiene una orden en curso.
 
 IR A SAQUEAR — manda a cada bot a un cadáver propio cerca de ti, una vez; Saqueo sí/no lo repite tras cada combate.
 Valen las reglas de botín del grupo. Comandos: /fbp goloot, /fbp goloot on, /fbp goloot off.
+
+PESCAR AQUÍ (pestaña de utilidades, /fbp fish 20): tus bots pescan donde estás hasta alcanzar el número, te alejas o los llamas. Necesitan
+Pesca y una caña.
 
 TRANSFIGURACIÓN (pestaña de Mis bots y botón del Creator) — da a un bot un aspecto fijo: elige una ranura, escribe parte
 del nombre de un objeto y haz clic en un resultado. Ctrl-clic te lo prueba a ti, clic derecho en la ranura lo quita. El

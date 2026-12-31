@@ -9177,11 +9177,16 @@ uint32 KnownFishingCast(Player const* p)
 
 bool FishingWaterAngle(Player const* p, uint32 spell_id, float& angle)
 {
+    return p && FishingWaterAngleFrom(p, p->GetPosition(), spell_id, angle);
+}
+
+bool FishingWaterAngleFrom(Player const* p, Position const& from, uint32 spell_id, float& angle)
+{
     SpellInfo const* si = p && p->IsInWorld() ? sSpellMgr->GetSpellInfo(spell_id, DIFFICULTY_NONE) : nullptr;
     Map* map = p ? p->GetMap() : nullptr;
     if (!si || !map)
         return false;
-    float const px = p->GetPositionX(), py = p->GetPositionY(), pz = p->GetPositionZ();
+    float const px = from.GetPositionX(), py = from.GetPositionY(), pz = from.GetPositionZ();
     if (map->GetLiquidStatus(p->GetPhaseShift(), px, py, pz, {}, nullptr, p->GetCollisionHeight()) != LIQUID_MAP_NO_WATER)
         return false;   // already in the water: fish from the bank
     auto [min_d, max_d] = si->GetMinMaxRange(true);
@@ -9189,11 +9194,13 @@ bool FishingWaterAngle(Player const* p, uint32 spell_id, float& angle)
         return false;
     min_d = std::max(min_d, 1.0f);
     float const spread = float(M_PI) * 17.5f / 180.f;
-    // The facing nearest the one the bot has first, so a bot already at the water turns as little as it can.
-    float const start = p->GetOrientation();
-    for (int step = 0; step < 16; ++step)
+    // The facing nearest the one the bot has first, so a bot already at the water turns as little as it can. The 32 facings are the same
+    // whichever way it looks: with facings counted from its own, a narrow water was there on one look and gone at the cast.
+    float const part = float(M_PI) / 16.f;
+    float const start = std::round(from.GetOrientation() / part) * part;
+    for (int step = 0; step < 32; ++step)
     {
-        float const turn = float((step + 1) / 2) * float(M_PI) / 8.f * (step % 2 ? 1.f : -1.f);
+        float const turn = float((step + 1) / 2) * part * (step % 2 ? 1.f : -1.f);
         float const a = Position::NormalizeOrientation(start + turn);
         bool all_wet = true;
         for (float da : { -spread, 0.f, spread })

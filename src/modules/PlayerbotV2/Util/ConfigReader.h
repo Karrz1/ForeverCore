@@ -401,6 +401,9 @@ public:
     bool remote_wardrobe_enable() const { return remote_wardrobe_enable_; }
     bool remote_wardrobe_altbots() const { return remote_wardrobe_altbots_; }
     bool remote_wardrobe_own_outfit() const { return remote_wardrobe_own_outfit_; }
+    // Fish Here (Fleet/FishJobs).
+    bool remote_fishhere_enable() const { return remote_fishhere_enable_; }
+    bool remote_fishhere_outfit() const { return remote_fishhere_outfit_; }
     bool behavior_formation()          const { return bhv_formation_; }
     bool behavior_distance_order()      const { return bhv_distance_order_; }
     bool behavior_owner_main_tank()     const { return bhv_owner_main_tank_; }
@@ -792,6 +795,8 @@ private:
     bool   remote_wardrobe_enable_ = false;
     bool   remote_wardrobe_altbots_ = false;
     bool   remote_wardrobe_own_outfit_ = true;
+    bool   remote_fishhere_enable_ = false;
+    bool   remote_fishhere_outfit_ = false;
     bool   bhv_formation_            = true;
     bool   bhv_distance_order_       = true;
     bool   bhv_owner_main_tank_      = true;

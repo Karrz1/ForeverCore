@@ -4,6 +4,7 @@
 // Pure: tick(snapshot, group, events, emit) — no global mutation, no I/O.
 
 #pragma once
+#include "SwapGuard.h"
 #include "ClassicBuffLedger.h"
 #include "ResistGear.h"   // KeepFightCloak (gear_slot_held)
 
@@ -4375,8 +4376,12 @@ public:
         uint32 buy_walk_ms = 0;   // idle:fishing_buy_pole set off for the vendor (0 = not on the way)
         uint32 move_fail_ms = 0;  // the walk (to the water or the vendor) first found no way on; 0 = the last try moved
         uint32 buy_ms = 0;        // the last pole buy went out: no other for a minute (the snapshot sees the pole up to 20 s late)
+        bool   job = false;       // idle:fish_job: it fishes because it was told to (Fleet/FishJobs), until the job is gone
+        uint32 job_end_ms = 0;    // the job is gone since: the weapon goes back, then this ends
+        uint32 job_main = 0, job_off = 0;   // the items the hands held before: they go back
     };
     FishSession& fish_session() { return fish_session_; }
+    SwapGuard& swap_guard() { return swap_guard_; }
     // [quest_party_why]: this bot was last counted (once a minute per bot).
     uint32 quest_party_why_ms = 0;
 private:
@@ -5546,6 +5551,7 @@ private:
     std::atomic<uint32> mana_break_until_ms_{0};
     // Per-item-entry equip retry cooldown — see kEquipTryLockoutMs above.
     std::unordered_map<uint32, uint32> equip_try_until_ms_;
+    SwapGuard swap_guard_;
     // Worn pieces a player chose, per equipment slot (keep_worn).
     std::array<std::atomic<uint32>, 19> kept_worn_{};
     // Per-hub blacklist for unproductive arrivals — see kHubTriedLockoutMs.

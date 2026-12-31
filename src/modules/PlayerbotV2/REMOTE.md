@@ -50,6 +50,8 @@ Created by Tempritscher (OxideGer).
 | `Playerbot.Remote.Wardrobe.Enable` | 0 | Transmog for companions. |
 | `Playerbot.Remote.Wardrobe.AltBots.Enable` | 0 | Transmog for a player's own characters played as bots. |
 | `Playerbot.Remote.Wardrobe.AltBots.OwnOutfitWhenPlayed` | 1 | 1 = the character wears its own outfit when the player plays it. |
+| `Playerbot.Remote.FishHere.Enable` | 0 | Fish Here. |
+| `Playerbot.Remote.FishHere.Outfit` | 0 | Fish Here teaches Fishing and buys a pole where one is missing. |
 
 ## 2. The wire format (for add-on authors)
 
@@ -99,7 +101,8 @@ The full record layout of every answer is in the header comment of the file name
 | Raid Inventory | `GROUP_CAPS_REQ`, `GROUP_INV_REQ`, `GROUP_PLAN` → `GROUP_RUN` → `GROUP_STATUS`, `GROUP_CANCEL` | `Session/GroupOrders.h` |
 | Go Loot | `GROUP_LOOT <token>\|<once, on, off or state>` → `GROUP_LOOT_RESP` | `Session/GroupOrders.h` |
 | Transmog | `LOOK_CAPS_REQ`, `LOOK_FIND_REQ`, `LOOK_GET_REQ`, `LOOK_SET` | `Session/BotWardrobe.h` |
-| Progress | `EVENT_PUSH info\|<bot>\|<camp, supply, prep or group>\|<step>` (server → add-on, unasked) | each header above |
+| Fish Here | `GROUP_FISH <token>\|<on, off or state>\|<how many>` → `GROUP_FISH_RESP` | `Session/GroupOrders.h` |
+| Progress | `EVENT_PUSH info\|<bot>\|<camp, supply, prep, group or fish>\|<step>` (server → add-on, unasked) | each header above |
 
 A typical trip: `CAMP_REQ` → `SUPPLY_PLAN` → `INV_ACT give` for the hand-overs → `SUPPLY_RUN` → `PREP_REQ` → `PREP_RUN` (with
 `supply 1` the plan's buys ride along) → at the camp spot `CAMP_ACT place` per feature → `PREP_REQ` shows `equipped`.
@@ -327,3 +330,17 @@ Example, a mage's helmet and staff look:
 > LOOK_SET|<bot>|<token>|0:16795;15:18842
 < LOOK_SET_RESP|<bot>|<token>|ok|0:16795;15:18842
 ```
+
+### 10.4 Fish Here (`PORT(fish-here)`)
+
+| Part | File |
+|---|---|
+| Rules | `Bot/FishRules.h`: `CatchChance`, `FarEnough` (places along the bank), `Over` and `Stops` (why it ends); `Bot/SwapGuard.h` |
+| Server | `Fleet/FishJobs.h/.cpp`: `Start`, `Stop`, `State`, `OnOver`, `Tick` for the group; `Set`, `Get`, `Has`, `Clear` for one bot |
+| Bot | `idle:fish_job` in `Bot/States/Rules/AmbientRules.cpp`; the fishing state in `Bot/BotSnapshotBuilder.cpp` |
+| Water | `FishJobs::Shores`: dry places with water to cast into, found with `FishingWaterAngleFrom` (`Api/PlayerbotAPI.cpp`) |
+| Panel | `R.Fish`, `R.AskFish` in `ForeverBotsPanel_Remote.lua`, two buttons in `ForeverBotsPanel.lua` |
+| Tests | `tests/game/ClassicFishRules.cpp` |
+
+A bot fishes as long as it has a job. Any other code can use that: `FishJobs::Set(bot, { map, x, y, z })` sends it to a place at the water,
+`Clear` ends it, and the rule puts the weapon back into its hand.

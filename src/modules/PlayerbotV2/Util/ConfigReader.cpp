@@ -258,6 +258,8 @@ void ConfigReader::apply_from_loaded_config()
     remote_wardrobe_enable_ = c.GetBoolDefault("Playerbot.Remote.Wardrobe.Enable", false, true);
     remote_wardrobe_altbots_ = c.GetBoolDefault("Playerbot.Remote.Wardrobe.AltBots.Enable", false, true);
     remote_wardrobe_own_outfit_ = c.GetBoolDefault("Playerbot.Remote.Wardrobe.AltBots.OwnOutfitWhenPlayed", true, true);
+    remote_fishhere_enable_ = c.GetBoolDefault("Playerbot.Remote.FishHere.Enable", false, true);
+    remote_fishhere_outfit_ = c.GetBoolDefault("Playerbot.Remote.FishHere.Outfit", false, true);
     bhv_formation_            = c.GetBoolDefault("Playerbot.Behavior.Formation", true, true);
     bhv_distance_order_       = c.GetBoolDefault("Playerbot.Behavior.DistanceOrder", true, true);
     bhv_owner_main_tank_      = c.GetBoolDefault("Playerbot.Behavior.OwnerMainTank", true, true);

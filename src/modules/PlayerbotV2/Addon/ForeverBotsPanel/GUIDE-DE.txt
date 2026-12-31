@@ -1,6 +1,6 @@
 ForeverBots Panel — Anleitung
 =============================
-Version 2.14.0 · WoW Forever / PlayerbotV2
+Version 2.15.0 · WoW Forever / PlayerbotV2
 
 1. PANEL ÖFFNEN UND VERSCHIEBEN
 -------------------------------
@@ -143,6 +143,9 @@ GO LOOT (Reiter UTILITY, Mini-Leiste) – „Go Loot“ schickt jeden Bot einmal
 „Go Loot an/aus“ macht das nach jedem Kampf, bis du es ausschaltest oder dich ausloggst. Was ein Bot nimmt, richtet sich nach
 den Beuteregeln der Gruppe. Auch mit /fbp goloot, /fbp goloot on und /fbp goloot off. Es wartet, bis niemand in der Gruppe
 mehr kämpft.
+
+HIER ANGELN (Reiter UTILITY, /fbp fish 20) – deine Bots angeln dort, wo du stehst, bis die Anzahl gefangen ist, du weggehst, sie
+rufst oder „Angeln beenden“ drückst. Sie brauchen Angeln und eine Angel.
 
 TRANSMOG (Reiter in „Meine Bots“ und Knopf im Creator) – gibt einem Bot ein festes Aussehen. Wähle einen Platz, tippe einen
 Teil des Itemnamens und klicke ein Ergebnis an. Strg-Klick probiert es an dir selbst an, Rechtsklick auf den Platz entfernt

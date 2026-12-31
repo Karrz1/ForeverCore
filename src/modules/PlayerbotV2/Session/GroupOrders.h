@@ -25,6 +25,9 @@
 //   GROUP_CANCEL <token>|<plan id, 0 = all yours>  ->  GROUP_CANCEL_RESP <token>|<answer>|<stopped>
 //   GROUP_LOOT <token>|<once/on/off/state>  ->  GROUP_LOOT_RESP <token>|<answer>|<on 0/1>|<bots running>|<corpses>    Fleet/GoLoot.h
 //            answers besides the usual: nogroup combat nothing
+//   GROUP_FISH <token>|<on/off/state>|<how many, 0 = until told>  ->  GROUP_FISH_RESP <token>|<answer>|<on 0/1>|<bots>|<caught>|<wanted>
+//            Fleet/FishJobs.h; answers besides the usual: nogroup combat nowater nopole noskill
+//   EVENT_PUSH info|0|fish|<why>:<caught>:<wanted>     done, away, nobots, nothing
 //   EVENT_PUSH info|<bot>|group|<plan>:<task>:<state>:<done>:<reason>      and  <plan>:end  when a run is over
 //
 // A plan changes nothing and runs once within 60 seconds; the run checks every item again (guid, entry, place, count). Selling is the

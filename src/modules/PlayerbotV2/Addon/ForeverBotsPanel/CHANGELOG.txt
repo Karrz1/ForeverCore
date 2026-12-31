@@ -1,6 +1,14 @@
 ForeverBots Panel — Changelog
 =============================
 
+v2.15.0
+-------
+ENGLISH
+
+  * "Fish Here" and "Stop Fishing" (UTILITY tab, /fbp fish 20): your bots fish where you stand until the number is caught, you walk away or
+    call them.
+  * Needs the matching server version; the server must switch it on.
+
 v2.14.0
 -------
 ENGLISH

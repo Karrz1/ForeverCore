@@ -1875,7 +1875,8 @@ void DispatchInGroup(BotAI& ai,
 bool HonorFollowDrop(BotSnapshotView const& s, BotAI& ai, GroupSnapshotView const& g, BotIntentEmitter& emit)
 {
     uint32 const now = GameTime::GetGameTimeMS();
-    if (!s.is_alive() || s.in_battleground() || ai.dungeon_active() || s.is_rooted() || s.raw().movement.is_mounted || !g.exists())
+    if (!s.is_alive() || s.in_battleground() || ai.dungeon_active() || s.is_rooted() || s.raw().movement.is_mounted || !g.exists()
+        || ai.fish_session().job)   // told to fish: the bank is often 4+ y above the player, and the pull cut every cast short
     { ai.clear_follow_drop(); return false; }
     uint32 const pub = s.published_at_ms();
     if (ai.holding_position(pub) || ai.pull_back_active() ||

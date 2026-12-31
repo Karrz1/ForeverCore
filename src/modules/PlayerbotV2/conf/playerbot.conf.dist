@@ -1071,6 +1071,13 @@ Playerbot.Remote.Wardrobe.Enable = 0
 Playerbot.Remote.Wardrobe.AltBots.Enable = 0
 Playerbot.Remote.Wardrobe.AltBots.OwnOutfitWhenPlayed = 1
 
+#   Playerbot.Remote.FishHere.Enable     "Fish Here" in the panel: the bots of the group fish where the player stands, if there is water,
+#                                        until the chosen number is caught, the player walks away or calls them. Default 0.
+#   Playerbot.Remote.FishHere.Outfit     1 = a bot of the group that cannot fish learns Fishing when it is told to fish, and one without a
+#                                        fishing pole gets one for the vendor's price out of its own purse. Default 0.
+Playerbot.Remote.FishHere.Enable = 0
+Playerbot.Remote.FishHere.Outfit = 0
+
 #   Playerbot.Gear.MaxTier       the best raid tier RaidGear may pick, as an effective item level ceiling (approximate
 #                                Classic boundaries): 0 = pre-raid / dungeon gear only (item level 63: Dire Maul, BRS,
 #                                Scholomance, Stratholme, UBRS), 1 = Molten Core / Onyxia (76), 2 = Blackwing Lair (83),

@@ -1,3 +1,9 @@
+🎣 **ForeverBots Panel v2.15.0 – Fish Here**
+
+🎣 **Fish Here**: your bots fish where you stand. You choose how many.
+
+Needs the matching server version, and the server must switch it on.
+
 👗 **ForeverBots Panel v2.14.0 – Transmog**
 
 👗 **Transmog for bots**: pick a look for each slot. It stays when the bot gets new gear.

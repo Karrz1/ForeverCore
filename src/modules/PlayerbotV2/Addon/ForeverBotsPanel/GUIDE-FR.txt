@@ -1,6 +1,6 @@
 ForeverBots Panel — Guide d’utilisation
 ========================================
-Version 2.14.0 · WoW Forever / PlayerbotV2
+Version 2.15.0 · WoW Forever / PlayerbotV2
 
 OUVRIR ET CONFIGURER
 --------------------
@@ -114,6 +114,9 @@ ordre montre d'abord un aperçu : Confirmer l'exécute, Abandonner l'annule, Sto
 
 ALLEZ PILLER — envoie chaque bot vers son propre cadavre près de vous, une fois ; Pillage oui/non le répète après chaque
 combat. Les règles de butin du groupe s'appliquent. Commandes : /fbp goloot, /fbp goloot on, /fbp goloot off.
+
+PÊCHER ICI (onglet utilitaires, /fbp fish 20) : tes bots pêchent là où tu es jusqu'au nombre voulu, ou jusqu'à ce que tu t'éloignes ou
+les appelles. Il leur faut la Pêche et une canne.
 
 TRANSMO (onglet de Mes bots et bouton du Creator) — donne à un bot une apparence fixe : choisissez un emplacement, tapez
 une partie du nom d'un objet et cliquez sur un résultat. Ctrl-clic l'essaie sur vous, clic droit sur l'emplacement

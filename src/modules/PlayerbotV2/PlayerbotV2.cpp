@@ -35,6 +35,7 @@
 #include "Fleet/BotCoordinationBus.h"
 #include "Fleet/CraftOrderBoard.h"
 #include "Fleet/PlayerCraftOrders.h"
+#include "Fleet/FishJobs.h"
 #include "Fleet/GoLoot.h"
 #include "Session/BotWardrobe.h"
 #include "Fleet/GuildOrders.h"
@@ -3047,6 +3048,8 @@ void Module::OnWorldUpdate(std::chrono::milliseconds diff)
         {
             ::Playerbot::V2::PlayerCraftOrders::Tick(GameTime::GetGameTimeMS());
             ::Playerbot::V2::GuildOrders::Tick(GameTime::GetGameTimeMS());   // "order <item> x20" from a guild member
+            // PORT(fish-here): FishJobs::Tick, world thread, every update
+            ::Playerbot::V2::FishJobs::Tick(GameTime::GetGameTimeMS());      // "Fish here"
             // PORT(go-loot): GoLoot::Tick, world thread, every update
             ::Playerbot::V2::GoLoot::Tick(GameTime::GetGameTimeMS());        // "Go Loot": the group's bots to the corpses
             BotCommandParser::TickVendorRuns(GameTime::GetGameTimeMS());   // "sell junk": sells on arrival

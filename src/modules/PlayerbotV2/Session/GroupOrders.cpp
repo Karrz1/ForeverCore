@@ -13,6 +13,8 @@
 #include "Bot/BotIntent.h"
 #include "Bot/BotIntentEmitter.h"
 #include "Bot/BotRegistry.h"
+#include "Bot/FishRules.h"
+#include "Fleet/FishJobs.h"
 #include "Fleet/GoLoot.h"
 #include "Fleet/GuildOrders.h"
 #include "Services.h"
@@ -61,6 +63,8 @@ constexpr char const* kCapsReq    = "GROUP_CAPS_REQ";
 constexpr char const* kCapsResp   = "GROUP_CAPS_RESP";
 constexpr char const* kLoot       = "GROUP_LOOT";
 constexpr char const* kLootResp   = "GROUP_LOOT_RESP";
+constexpr char const* kFish       = "GROUP_FISH";
+constexpr char const* kFishResp   = "GROUP_FISH_RESP";
 constexpr char const* kInvReq     = "GROUP_INV_REQ";
 constexpr char const* kInvResp    = "GROUP_INV_RESP";
 constexpr char const* kPlan       = "GROUP_PLAN";
@@ -115,6 +119,7 @@ bool ActionOn(std::string const& a)
     if (a == "DELETE_ONE" || a == "DELETE_ITEMS") return DeleteOn();
     if (a == "GEAR_SHARE") return GearOn();
     if (a == "QUEST_SHARE") return QuestShareOn();
+    if (a == "FISH_HERE") return On() && FishJobs::HereEnabled();
     if (a == "GO_LOOT")   return On() && GoLoot::Enabled();
     if (a == "GET_ITEMS") return GetOn();
     if (a == "SEND_ITEMS") return GetOn();   // GET_ITEMS takes a receiver and a single bot, SELL_ALL a single bot (the panel asks)
@@ -1501,6 +1506,7 @@ void HandleCaps(WorldSession* sess, uint32 seq, AddonRemote::Wire const& wire)
     std::string actions;
     for (char const* a : { "SELL_ONE", "SELL_ALL", "GEAR_SHARE", "QUEST_SHARE", "DELETE_ONE", "DELETE_ITEMS", "GET_ITEMS",
                            "GO_LOOT",
+                           "FISH_HERE",
                            "SEND_ITEMS" })
         if (ActionOn(a))
             actions += (actions.empty() ? "" : ",") + std::string(a);
@@ -1529,6 +1535,35 @@ void HandleLoot(WorldSession* sess, uint32 seq, std::vector<std::string> const& 
             answer = why;
     GoLoot::Info const i = me ? GoLoot::Get(me->GetGUID()) : GoLoot::Info{};
     wire.send(sess, seq, kLootResp, { wire.escape(token), answer, i.on ? "1" : "0", std::to_string(i.running), std::to_string(i.corpses) });
+}
+
+// PORT(fish-here): the panel's message. Everything behind it is Fleet/FishJobs (Start, Stop, State, OnOver)
+void PushFish(ObjectGuid player, char const* why, uint32 caught, uint32 want)
+{
+    if (Player* me = ObjectAccessor::FindConnectedPlayer(player); me && me->GetSession() && g_wire.push)
+        g_wire.push(me->GetSession(), "info", "0", "fish", fmt::format("{}:{}:{}", why, caught, want));
+}
+
+void HandleFish(WorldSession* sess, uint32 seq, std::vector<std::string> const& f, AddonRemote::Wire const& wire)
+{
+    std::string const token = !f.empty() ? f[0].substr(0, 32) : std::string();
+    std::string const what = f.size() > 1 ? f[1] : std::string();
+    Player* me = sess->GetPlayer();
+    char const* answer = RI::Answer::Ok;
+    FishJobs::OnOver(&PushFish);
+    if (!On() || !FishJobs::HereEnabled())
+        answer = RI::Answer::Off;
+    else if (!me || !me->IsInWorld() || (what != "on" && what != "off" && what != "state"))
+        answer = RI::Answer::BadArgs;
+    else if (!g_act_gate.Allow(sess->GetAccountId(), GameTime::GetGameTimeMS()))
+        answer = RI::Answer::Busy;
+    else if (what == "off")
+        FishJobs::Stop(me->GetGUID(), "stopped");
+    else if (what == "on")
+        if (char const* why = FishJobs::Start(me, uint32(std::min<uint64>(ParseU64(f, 2), FishRules::kMaxWant))); why && *why)
+            answer = why;
+    FishJobs::Info const i = me ? FishJobs::State(me->GetGUID()) : FishJobs::Info{};
+    wire.send(sess, seq, kFishResp, { wire.escape(token), answer, i.on ? "1" : "0", std::to_string(i.bots), std::to_string(i.caught), std::to_string(i.want) });
 }
 
 void HandleInv(WorldSession* sess, uint32 seq, std::vector<std::string> const& f, AddonRemote::Wire const& wire)
@@ -1842,6 +1877,7 @@ bool Handles(std::string const& mtype)
 {
     return mtype == kCapsReq || mtype == kInvReq || mtype == kPlan
         || mtype == kLoot
+        || mtype == kFish
         || mtype == kRun || mtype == kStatus || mtype == kCancel;
 }
 
@@ -1855,6 +1891,8 @@ void Dispatch(WorldSession* sess, uint32 seq, std::string const& mtype, std::vec
         HandleCaps(sess, seq, wire);
     else if (mtype == kLoot)
         HandleLoot(sess, seq, fields, wire);
+    else if (mtype == kFish)
+        HandleFish(sess, seq, fields, wire);
     else if (mtype == kInvReq)
         HandleInv(sess, seq, fields, wire);
     else if (mtype == kPlan)
