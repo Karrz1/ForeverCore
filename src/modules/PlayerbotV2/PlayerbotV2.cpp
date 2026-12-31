@@ -36,6 +36,7 @@
 #include "Fleet/CraftOrderBoard.h"
 #include "Fleet/PlayerCraftOrders.h"
 #include "Fleet/GoLoot.h"
+#include "Session/BotWardrobe.h"
 #include "Fleet/GuildOrders.h"
 #include "Session/RemoteCamp.h"
 #include "Session/RemoteSupply.h"
@@ -3754,6 +3755,9 @@ void Module::OnPlayerLogin(Player* p)
     for (int guard = 0; guard < 40; ++guard)
         if (V2::Fleet::JunkQuestResolver::RunFor(p).done)
             break;
+
+    // PORT(transmog): BotWardrobe::OnBotLogin, once the bot is in the world. A companion's fixed look, before anyone sees it.
+    ::Playerbot::V2::BotWardrobe::OnBotLogin(p);
 
     BotPersonality personality = Services::Config().random_personality()
         ? RandomPersonality(SeedForBot(id))

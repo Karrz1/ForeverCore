@@ -1,6 +1,6 @@
 ForeverBots Panel — Anleitung
 =============================
-Version 2.13.0 · WoW Forever / PlayerbotV2
+Version 2.14.0 · WoW Forever / PlayerbotV2
 
 1. PANEL ÖFFNEN UND VERSCHIEBEN
 -------------------------------
@@ -143,3 +143,9 @@ GO LOOT (Reiter UTILITY, Mini-Leiste) – „Go Loot“ schickt jeden Bot einmal
 „Go Loot an/aus“ macht das nach jedem Kampf, bis du es ausschaltest oder dich ausloggst. Was ein Bot nimmt, richtet sich nach
 den Beuteregeln der Gruppe. Auch mit /fbp goloot, /fbp goloot on und /fbp goloot off. Es wartet, bis niemand in der Gruppe
 mehr kämpft.
+
+TRANSMOG (Reiter in „Meine Bots“ und Knopf im Creator) – gibt einem Bot ein festes Aussehen. Wähle einen Platz, tippe einen
+Teil des Itemnamens und klicke ein Ergebnis an. Strg-Klick probiert es an dir selbst an, Rechtsklick auf den Platz entfernt
+das Aussehen, „Alles eigene“ leert alle Plätze. Angeboten wird nur, was die Klasse tragen kann; die Stufe ist egal.
+Ausrüstung und Werte bleiben, und das Aussehen bleibt auch bei neuer Ausrüstung. Erlaubt es der Server, geht das
+auch bei deinen eigenen Charakteren, solange sie als Bot laufen; ihre eigenen Outfits bleiben unverändert.

@@ -3,7 +3,7 @@
 ForeverBots Remote lets a player manage their own bots from an add-on (the ForeverBots Panel is the reference client):
 inventory, bank and hand-overs, gear comparison and enchanting, professions and crafting orders, the camp, camp supply runs and
 "Prepare for Adventure". Everything runs over the existing PBC add-on channel of `Session/AddonControl.cpp`: no new network
-channel, no SQL file, no database write. Items only move through the game's own functions (swap, split, equip, trade, mail,
+channel. Items only move through the game's own functions (swap, split, equip, trade, mail,
 vendor buy, repair, bank), and every request is checked on the server.
 
 Created by Tempritscher (OxideGer).
@@ -25,7 +25,8 @@ Created by Tempritscher (OxideGer).
 
 ## 1. Install and configure
 
-- No database change. Re-run CMake once (new `.cpp` files are collected by glob), build `worldserver` (and `tests`), restart.
+- Database: the migrations of section 10 run by themselves at the start. Re-run CMake once (new `.cpp` files are collected by glob),
+  build `worldserver` (and `tests`), restart.
 - Vendor, repair and gather indexes are built once on first use from what the server already loaded (spawns, vendor lists,
   world loot tables; read only).
 
@@ -46,6 +47,9 @@ Created by Tempritscher (OxideGer).
 | `Playerbot.Remote.QuestLoot.Enable` | 0 | Bots also loot ordinary drops an open quest of theirs still needs. |
 | `Playerbot.Remote.GetItems.Enable` | 0 | Raid Inventory: trade and mail picked items. |
 | `Playerbot.Remote.GoLoot.Enable` | 0 | Go Loot. |
+| `Playerbot.Remote.Wardrobe.Enable` | 0 | Transmog for companions. |
+| `Playerbot.Remote.Wardrobe.AltBots.Enable` | 0 | Transmog for a player's own characters played as bots. |
+| `Playerbot.Remote.Wardrobe.AltBots.OwnOutfitWhenPlayed` | 1 | 1 = the character wears its own outfit when the player plays it. |
 
 ## 2. The wire format (for add-on authors)
 
@@ -94,6 +98,7 @@ The full record layout of every answer is in the header comment of the file name
 | Prepare runs | `PREP_RUN <token>\|<bot or 0>\|<supply 0/1>`, `PREP_CANCEL <token>\|<bot or 0>` | `Session/RemotePrep.h` |
 | Raid Inventory | `GROUP_CAPS_REQ`, `GROUP_INV_REQ`, `GROUP_PLAN` → `GROUP_RUN` → `GROUP_STATUS`, `GROUP_CANCEL` | `Session/GroupOrders.h` |
 | Go Loot | `GROUP_LOOT <token>\|<once, on, off or state>` → `GROUP_LOOT_RESP` | `Session/GroupOrders.h` |
+| Transmog | `LOOK_CAPS_REQ`, `LOOK_FIND_REQ`, `LOOK_GET_REQ`, `LOOK_SET` | `Session/BotWardrobe.h` |
 | Progress | `EVENT_PUSH info\|<bot>\|<camp, supply, prep or group>\|<step>` (server → add-on, unasked) | each header above |
 
 A typical trip: `CAMP_REQ` → `SUPPLY_PLAN` → `INV_ACT give` for the hand-overs → `SUPPLY_RUN` → `PREP_REQ` → `PREP_RUN` (with
@@ -134,7 +139,7 @@ headers list them.
 | May the bot act now? | state lock: combat, dead, flight, trade, casting (`state`); then the game's own checks |
 | Done twice? | token ledger per account; plan id and age; one run or job per bot |
 | Trades between bots | bots still decline every bot-to-bot trade, except one pair the server arms for a short window for an `INV_ACT give` it started (`Bot/BotAI.cpp`) |
-| Database | no SQL file, no direct write: items move only through game functions (trade, mail, buy, bank, repair) |
+| Database | items move only through game functions (trade, mail, buy, bank, repair); own tables hold only what section 10 names |
 | Threads | add-on messages are handled on the world thread (`PROCESS_THREADUNSAFE`) |
 
 ## 6. Writing your own add-on: a minimal client
@@ -298,3 +303,27 @@ Example, 20 Linen Cloth from all bots to the asking player (`>` add-on, `<` serv
 
 Without the panel, `GoLoot::Start(player, stay_on)` from a chat command does the same. A port has to look at two things: `Target` and
 `Done` are called from the bot's map thread, and the round-robin turn (`Loot::roundRobinPlayer`) belongs to this core.
+
+### 10.3 Transmog (`PORT(transmog)`)
+
+| Part | File |
+|---|---|
+| Rules | `Bot/WardrobeRules.h`: `FitsSlot`, `ClassMayWear`, `ParseLooks` |
+| Server | `Session/BotWardrobe.h/.cpp`: `Handles`, `Dispatch`, `OnSessionLogout`, `OnBotLogin`, `OnPlayerLogin` |
+| Bot | nothing: the bot does not know about its look |
+| Database | `playerbot_v2_bot_look` (`sql/playerbot_v2/0085_bot_look.sql`): bot, slot, item |
+| Panel | `ForeverBotsPanel_Wardrobe.lua`, a button in `ForeverBotsPanel_Creator.lua` |
+| Tests | `tests/game/ClassicWardrobe.cpp` |
+
+The part that belongs to this client is how a look is shown: here it is the character's transmog outfit. A core without outfits sets the
+visible item of the slot instead (the player field other clients read) after every equipment change and at login; messages, rules, table
+and panel stay the same.
+
+Example, a mage's helmet and staff look:
+
+```
+> LOOK_FIND_REQ|8|0|1|arcanist
+< LOOK_FIND_RESP|ok|8|0|1|1|1|16795,4,60,1,Arcanist Crown
+> LOOK_SET|<bot>|<token>|0:16795;15:18842
+< LOOK_SET_RESP|<bot>|<token>|ok|0:16795;15:18842
+```

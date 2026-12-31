@@ -1,6 +1,6 @@
 ForeverBots Panel — Guida utente
 ================================
-Versione 2.13.0 · WoW Forever / PlayerbotV2
+Versione 2.14.0 · WoW Forever / PlayerbotV2
 
 APERTURA E IMPOSTAZIONI
 -----------------------
@@ -112,3 +112,7 @@ un'anteprima: Conferma lo esegue, Scarta lo annulla, Stop ferma un ordine in cor
 
 BOTTINO — manda ogni bot a un proprio cadavere vicino a te, una volta; Bottino sì/no lo ripete dopo ogni combattimento.
 Valgono le regole di bottino del gruppo. Comandi: /fbp goloot, /fbp goloot on, /fbp goloot off.
+
+TRASMOG. (scheda in I miei bot e pulsante nel Creator) — dà a un bot un aspetto fisso: scegli uno slot, scrivi parte del
+nome di un oggetto e clicca un risultato. Ctrl-clic lo prova su di te, clic destro sullo slot lo toglie. Equipaggiamento
+e statistiche non cambiano.

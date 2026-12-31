@@ -1,6 +1,15 @@
 ForeverBots Panel — Changelog
 =============================
 
+v2.14.0
+-------
+ENGLISH
+
+  * New tab "Transmog" in "My Bots": give a bot a fixed look, one item per slot, with a search by name. Gear and stats stay.
+  * The Creator has a "Transmog" button, so a new bot arrives dressed.
+  * If the server allows it, this also works for your own characters while they play as bots.
+  * Needs the matching server version; the server must switch it on.
+
 v2.13.0
 -------
 ENGLISH

@@ -1,3 +1,9 @@
+👗 **ForeverBots Panel v2.14.0 – Transmog**
+
+👗 **Transmog for bots**: pick a look for each slot. It stays when the bot gets new gear.
+
+Needs the matching server version, and the server must switch it on.
+
 💰 **ForeverBots Panel v2.13.0 – Go Loot**
 
 💰 **Go Loot**: after the fight every bot runs to a corpse of its own. Once, or after every fight.

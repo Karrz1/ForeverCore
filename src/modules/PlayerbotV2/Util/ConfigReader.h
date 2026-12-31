@@ -397,6 +397,10 @@ public:
     bool remote_getitems_enable() const { return remote_getitems_enable_; }
     // Go Loot (Fleet/GoLoot).
     bool remote_goloot_enable() const { return remote_goloot_enable_; }
+    // a fixed look for bots (Session/BotWardrobe).
+    bool remote_wardrobe_enable() const { return remote_wardrobe_enable_; }
+    bool remote_wardrobe_altbots() const { return remote_wardrobe_altbots_; }
+    bool remote_wardrobe_own_outfit() const { return remote_wardrobe_own_outfit_; }
     bool behavior_formation()          const { return bhv_formation_; }
     bool behavior_distance_order()      const { return bhv_distance_order_; }
     bool behavior_owner_main_tank()     const { return bhv_owner_main_tank_; }
@@ -785,6 +789,9 @@ private:
     bool   remote_questloot_enable_ = false;
     bool   remote_getitems_enable_ = false;
     bool   remote_goloot_enable_ = false;
+    bool   remote_wardrobe_enable_ = false;
+    bool   remote_wardrobe_altbots_ = false;
+    bool   remote_wardrobe_own_outfit_ = true;
     bool   bhv_formation_            = true;
     bool   bhv_distance_order_       = true;
     bool   bhv_owner_main_tank_      = true;

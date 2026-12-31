@@ -1,6 +1,6 @@
 ForeverBots Panel — User Guide
 ==============================
-Version 2.13.0 · WoW Forever / PlayerbotV2
+Version 2.14.0 · WoW Forever / PlayerbotV2
 
 1. OPENING AND MOVING THE PANEL
 ------------------------------
@@ -134,3 +134,8 @@ Items shows the bags again. In the Inventory tab of My Bots, Sell sells the pick
 GO LOOT (UTILITY tab, mini bar) — Go Loot sends every bot to a corpse of its own around you, once. Go Loot On/Off keeps
 it going after each fight until you switch it off or log out. What a bot takes follows the group's loot rules. Also
 /fbp goloot, /fbp goloot on and /fbp goloot off. It waits until nobody in the group fights.
+
+TRANSMOG (tab in My Bots, and a button in the Creator) — gives a bot a fixed look. Pick a slot, type part of an item name and
+click a result; Ctrl-click tries it on yourself, right-click on the slot takes the look off, All own gear clears every slot. Only items the
+bot's class can wear are offered, the level does not matter. Gear and stats stay, and the look stays when the bot gets new
+gear. If the server allows it, this also works for your own characters while they play as bots; their own outfits stay unchanged.
