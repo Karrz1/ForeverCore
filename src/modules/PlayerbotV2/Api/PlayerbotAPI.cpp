@@ -83,6 +83,7 @@
 #include "Fleet/BotAccountMgr.h"   // is_pool_account: a player's own alt gets no free gold or repair
 #include "Util/ConfigReader.h"
 #include "Fleet/OwnerRegistry.h"
+#include "Fleet/HunterTamingChain.h"   // companion hunter Taming the Beast chain gate
 #include "BotTrade.h"
 #include "BotTradeShop.h"
 #include "SocialMgr.h"  // SOCIAL_FLAG_FRIEND/IGNORED for friend ops
@@ -9124,6 +9125,13 @@ Result API::accept_quest(ObjectGuid quest_giver, uint32 quest_id)
         if (ce.begin() == ce.end() && ge.begin() == ge.end())
         { log_reject("no_ender_or_objectives", QuestRefusal::Unfinishable);  return Result::Locked; }
     }
+    // Companion hunters do not accept Taming the Beast chain quests: the login/setup reconciliation rewards them through the
+    // normal turn-in path, and the snapshot picker filters the offers. This also closes owner-order and shared-quest accepts.
+    if (V2::Fleet::IsAutoTamingHunter(p_) && V2::Fleet::IsHunterTamingQuest(quest_id))
+    {
+        log_reject("taming_chain_auto", QuestRefusal::Other);
+        return Result::Locked;
+    }
     if (!p_->CanTakeQuest(quest, true))                 { log_reject("cant_take_quest", why_cant_take_quest(quest_id)); return Result::Locked; }
     if (!p_->SatisfyQuestLog(false))                    { log_reject("quest_log_full", QuestRefusal::LogFull);          return Result::InventoryFull; }
     if (!p_->CanAddQuest(quest, true))                  { log_reject("src_item_no_bag_space", QuestRefusal::BagsFull);  return Result::InventoryFull; }
@@ -9476,6 +9484,7 @@ Result API::complete_quest(ObjectGuid quest_giver, uint32 quest_id, uint32 rewar
             if (p_->GetQuestStatus(follow_qid) != QUEST_STATUS_NONE) continue;
             Quest const* follow_q = sObjectMgr->GetQuestTemplate(follow_qid);
             if (!follow_q) continue;
+            if (V2::Fleet::IsAutoTamingHunter(p_) && V2::Fleet::IsHunterTamingQuest(follow_qid)) continue;
             if (!p_->CanTakeQuest(follow_q, false)) continue;
             if (!p_->CanAddQuest(follow_q, false)) continue;
             p_->AddQuestAndCheckCompletion(follow_q, object);
@@ -9805,6 +9814,16 @@ Result API::accept_shared_quest()
     Quest const* quest = sObjectMgr->GetQuestTemplate(quest_id);
     if (!quest) { p_->ClearQuestSharingInfo(); last_quest_refusal_ = QuestRefusal::Other; return Result::NotKnown; }
     Player* sender = ObjectAccessor::FindConnectedPlayer(sender_guid);
+    if (V2::Fleet::IsAutoTamingHunter(p_) && V2::Fleet::IsHunterTamingQuest(quest_id))
+    {
+        last_quest_refusal_ = QuestRefusal::Other;
+        TC_LOG_INFO("playerbot.v2", "[quest_share] {} refused auto-completed Taming quest {} from {}", p_->GetName(), quest_id,
+            sender ? sender->GetName() : std::string("?"));
+        if (sender)
+            sender->SendPushToPartyResponse(p_, QuestPushReason::Invalid);
+        p_->ClearQuestSharingInfo();
+        return Result::Locked;
+    }
     if (!p_->CanTakeQuest(quest, false) || !p_->CanAddQuest(quest, false))
     {
         last_quest_refusal_ = why_cant_take_quest(quest_id);
@@ -13143,8 +13162,25 @@ uint32 API::learn_class_quest_spells_free()
     if (p_->GetClass() != CLASS_HUNTER || level < 10)
         return learned;
 
-    for (uint32 spellId : kHunterPetSpells)
-        learn(spellId, nullptr);
+    // Bot hunters never visit a trainer or play the Taming quests, and the class-quest loop above does not grant four
+    // of the pet bar spells in this data: live hunter characters held only Call Pet and Tame Beast. Teach all six to
+    // bot hunters directly at level 10, as Tranquilizing Shot is taught below. Real players stay manual.
+    if (WorldSession const* sess = p_->GetSession(); sess && sess->IsBot())
+    {
+        for (uint32 spellId : kHunterPetSpells)
+        {
+            SpellInfo const* info = sSpellMgr->GetSpellInfo(spellId, DIFFICULTY_NONE);
+            if (!info || info->SpellLevel > level || KnowsSpellOrHigherRank(p_, info))
+                continue;
+            p_->LearnSpell(spellId, false);
+            if (p_->HasSpell(spellId))
+            {
+                ++learned;
+                TC_LOG_DEBUG("playerbot.api", "[API::class_quest_spells] {} (L{}) learned hunter pet spell {}", p_->GetName(),
+                    uint32(level), spellId);
+            }
+        }
+    }
 
     // Tranquilizing Shot 19801 is a book (a Molten Core drop) that no trainer and no quest teaches, and every raiding hunter of the
     // tier has read it: without it a bot hunter cannot shoot off a boss's Frenzy (Chromaggus, Magmadar, Flamegor; bwl_chromaggus on

@@ -28,10 +28,11 @@ namespace Playerbot::V2::Travel { struct QuestHub; }
 namespace Playerbot {
 
 // True iff the bot does NOT already have the quest rewarded, the template
-// exists, it is not pure-repeatable, has no structurally-uncompletable
-// objective, the bot knows the required skill (if any), and CanTakeQuest
-// accepts it. Mirrors the offers builder's per-quest acceptance gate so the two
-// can never drift — the offers builder routes through this exact predicate.
+// exists, it is not pure-repeatable, is not a hunter companion's auto-completed
+// Taming the Beast chain quest, has no structurally-uncompletable objective,
+// the bot knows the required skill (if any), and CanTakeQuest accepts it.
+// Mirrors the offers builder's per-quest acceptance gate so the two can never
+// drift - the offers builder routes through this exact predicate.
 [[nodiscard]] bool BotCanStillTakeQuestForHub(Player* p, uint32 questId);
 
 // Classic 1.60 only (false on retail): the quest is grey for this solo bot -

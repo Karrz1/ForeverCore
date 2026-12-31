@@ -22,6 +22,7 @@
 #include "../Util/ConfigReader.h"     // ConfigReader full type — Services::Config() use below
 #include "../Fleet/BotGuildMgr.h"
 #include "../Fleet/BotAccountMgr.h"   // is_pool_account: a player's own alt (players_own_character)
+#include "../Fleet/HunterTamingChain.h"   // companion hunter Taming the Beast quest filter
 #include "WorldSession.h"
 #include "../Fleet/CraftOrderBoard.h"
 #include "Battleground/BgTeamCoordinator.h"
@@ -9666,6 +9667,7 @@ std::shared_ptr<BotSnapshot const> BotSnapshotBuilder::Build(Player* p, BotAI* b
                 offer_bot_ai->set_last_quest_log_signature(sig);
             }
         }
+        bool const auto_taming = V2::Fleet::IsAutoTamingHunter(p);
         auto offers_from = [&](ObjectGuid guid, QuestRelationResult const& rel, uint32 giver_entry)
         {
             // Per-NPC suppression: if every quest this NPC offers was
@@ -9731,6 +9733,7 @@ std::shared_ptr<BotSnapshot const> BotSnapshotBuilder::Build(Player* p, BotAI* b
                 //  - structurally unreachable objectives (pet-battle credits,
                 //    phase-locked spawns, removed legacy creatures).
                 if (q->IsRepeatable()) continue;
+                if (auto_taming && V2::Fleet::IsHunterTamingQuest(qid)) continue;
                 if (QuestHasObjectiveBotCannotComplete(qid)) continue;
                 //  - Classic: grey for a solo bot (level-dependent, so not
                 //    cached as impossible; re-checked every snapshot for free).
@@ -12579,6 +12582,7 @@ bool BotCanStillTakeQuestForHub(Player* p, uint32 questId)
     Quest const* q = sObjectMgr->GetQuestTemplate(questId);
     if (!q) return false;
     if (q->IsRepeatable()) return false;
+    if (V2::Fleet::IsAutoTamingHunter(p) && V2::Fleet::IsHunterTamingQuest(questId)) return false;
     if (QuestHasObjectiveBotCannotComplete(questId)) return false;
     // Bot must actually KNOW the required skill (value>0) — closes the
     // points==0 profession-quest hole the core CanTakeQuest leaves open (see

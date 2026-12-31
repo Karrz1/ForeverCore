@@ -944,7 +944,7 @@ void Module::Init()
     // The newest migration this build's queries need. run_all applies the files it finds in sql/playerbot_v2/ under the
     // SourceDirectory; a deploy whose folder lacks a newer file would start with an old schema, and every bot login would fail on
     // the missing column. Say so once, here, and stay off.
-    constexpr uint32 kRequiredCharactersMigration = 85;   // 0085_pet_default_form.sql: playerbot_v2_pet_default
+    constexpr uint32 kRequiredCharactersMigration = 86;   // 0086_taming_chain_done.sql: playerbot_v2_character.taming_chain_done
     if (!migrations.applied_versions(MigrationTarget::Characters).contains(kRequiredCharactersMigration))
     {
         TC_LOG_ERROR("server.loading", "[PlayerbotV2] Bot migration {} is not applied: sql/playerbot_v2/ under SourceDirectory is older "
@@ -3627,6 +3627,7 @@ void Module::OnPlayerLogin(Player* p)
                         std::string("Welcome back!")}};
                     Services::Intents(bot_id).push(std::move(it));
                 }
+                Services::Population().ReconcileHunterTaming(bot_id, obot, /*loop_all*/ true);
             }
         }
 
@@ -3748,6 +3749,7 @@ void Module::OnPlayerLogin(Player* p)
     for (int guard = 0; guard < 40; ++guard)
         if (V2::Fleet::JunkQuestResolver::RunFor(p).done)
             break;
+    Services::Population().ReconcileHunterTaming(id, p, /*loop_all*/ true);
 
     BotPersonality personality = Services::Config().random_personality()
         ? RandomPersonality(SeedForBot(id))
@@ -3928,6 +3930,8 @@ void Module::OnLevelUp(Player* p, uint8 new_level)
     ::Playerbot::API api(p);
     api.purge_foreign_class_spells();
     uint32 const quest_spells = api.learn_class_quest_spells_free();
+    if (new_level >= 10)
+        Services::Population().ReconcileHunterTaming(p->GetGUID().GetCounter(), p, /*loop_all*/ true);
     uint32 const spells = api.learn_trainer_spells_free();
     uint32 const weapon_skills = api.learn_weapon_skills_free();
     // Riding (vanilla: apprentice and the race's mount at 40, journeyman and the swift mount at 60). The call does nothing below 40 and

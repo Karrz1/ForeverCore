@@ -30,6 +30,7 @@ Applied in ascending numeric order; each file records itself in
 - `0083_companion_formation_spacing.sql` — `playerbot_v2_character.formation_spacing` / `spacing_yd`: a companion's spacing order (preset and "distance <n>" yards), kept across relog, `.bot call` and restart
 - `0084_barrens_chat_more.sql` - (shared DB) more `suggest_barrens` lines (Chuck Norris facts, Mankrik's wife), so a busy Barrens General does not repeat 0082's 22 within minutes
 - `0085_pet_default_form.sql` - `playerbot_v2_pet_default`: a hunter pet's original beast form, saved so `pet revert` can restore it while keeping its level, training and name
+- `0086_taming_chain_done.sql` - `playerbot_v2_character.taming_chain_done`: a hunter companion's Taming the Beast / Training the Beast chain has been fully rewarded
 
 ## Discipline
 - Never edit a numbered migration after it ships. Add a new one to amend.

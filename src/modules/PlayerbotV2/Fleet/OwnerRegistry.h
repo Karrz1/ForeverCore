@@ -79,6 +79,11 @@ public:
     bool StarterPetGranted(BotId bot) const;
     void MarkStarterPetGranted(BotId bot);
 
+    // A hunter companion's Taming the Beast / Training the Beast chain has been fully rewarded. Quest statuses
+    // remain the source of truth; this flag keeps the login and upkeep pass a cheap no-op afterwards. Migration 0086.
+    bool TamingChainDone(BotId bot) const;
+    void MarkTamingChainDone(BotId bot);
+
     // The companion's equipment has had its one full re-roll with the per-bot varied generator. Companions geared
     // before gear variety existed all wear the same top pick per slot; they are re-rolled once (in or out of combat
     // permitting) and then marked. Migration 0023.
@@ -292,6 +297,7 @@ private:
     std::unordered_map<BotId, OwnerBinding>  owners_;
     std::unordered_map<uint32, uint64>       online_owner_character_;
     std::unordered_set<BotId>                starter_pet_granted_;
+    std::unordered_set<BotId>                taming_chain_done_;
     std::unordered_set<BotId>                gear_varied_;
     std::unordered_set<BotId>                gear_varied_raid_;
     std::unordered_map<BotId, Role>          declared_role_;
