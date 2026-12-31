@@ -944,7 +944,7 @@ void Module::Init()
     // The newest migration this build's queries need. run_all applies the files it finds in sql/playerbot_v2/ under the
     // SourceDirectory; a deploy whose folder lacks a newer file would start with an old schema, and every bot login would fail on
     // the missing column. Say so once, here, and stay off.
-    constexpr uint32 kRequiredCharactersMigration = 83;   // 0083_companion_formation_spacing.sql: playerbot_v2_character.formation_spacing
+    constexpr uint32 kRequiredCharactersMigration = 85;   // 0085_pet_default_form.sql: playerbot_v2_pet_default
     if (!migrations.applied_versions(MigrationTarget::Characters).contains(kRequiredCharactersMigration))
     {
         TC_LOG_ERROR("server.loading", "[PlayerbotV2] Bot migration {} is not applied: sql/playerbot_v2/ under SourceDirectory is older "

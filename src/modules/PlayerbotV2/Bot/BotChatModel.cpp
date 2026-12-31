@@ -268,6 +268,8 @@ std::string BuildFacts(Player* bot, V2::ConversationContext const& ctx, BotChatM
         p += " You are in guild chat and " + ctx.sender_name + " says something in guild chat.";
     else
         p += " You are in a party and " + ctx.sender_name + " says something in party chat.";
+    if (std::string const pet = BotBridge::PetFactsText(bot); !pet.empty())
+        p += " " + pet;
     if (date)
     {
         // The server's real clock: a small model otherwise makes a date up.

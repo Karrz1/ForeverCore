@@ -30,8 +30,11 @@
 
 #include "Cell.h"
 #include "CellImpl.h"
+#include "CharmInfo.h"
 #include "Creature.h"
+#include "DatabaseEnv.h"
 #include "DB2Stores.h"
+#include "Pet.h"
 #include "GameObject.h"
 #include "GameTime.h"
 #include "GridNotifiers.h"
@@ -2100,6 +2103,70 @@ std::string CarryText(Player* bot)
     return s;
 }
 
+std::string PetLoyaltyName(uint8 loyalty)
+{
+    switch (loyalty)
+    {
+        case Pet::REBELLIOUS:   return "Rebellious";
+        case Pet::UNRULY:       return "Unruly";
+        case Pet::SUBMISSIVE:   return "Submissive";
+        case Pet::DEPENDABLE:   return "Dependable";
+        case Pet::FAITHFUL:     return "Faithful";
+        case Pet::BEST_FRIEND:  return "Best Friend";
+        default:                return "Unknown";
+    }
+}
+
+std::string PetFamilyNameForEntry(uint32 creature_entry)
+{
+    CreatureTemplate const* tpl = creature_entry ? sObjectMgr->GetCreatureTemplate(creature_entry) : nullptr;
+    CreatureFamilyEntry const* family = tpl && tpl->family ? sCreatureFamilyStore.LookupEntry(tpl->family) : nullptr;
+    if (family)
+    {
+        std::string name = family->Name[DEFAULT_LOCALE];
+        if (!name.empty())
+            return name;
+    }
+    return "beast";
+}
+
+bool PetHasSavedDefaultForm(uint64 character_low, uint32 pet_number, uint32 entry)
+{
+    if (!character_low || !pet_number)
+        return false;
+    QueryResult res = CharacterDatabase.PQuery(
+        "SELECT entry FROM playerbot_v2_pet_default WHERE character_guid_low = {} AND pet_number = {}", character_low, pet_number);
+    if (!res)
+        return false;
+    return res->Fetch()[0].GetUInt32() != entry;
+}
+
+std::string BuildPetFactsText(Player* bot)
+{
+    if (!bot)
+        return {};
+    if (Pet* pet = bot->GetPet())
+    {
+        std::string const name = pet->GetName();
+        std::string const family = PetFamilyNameForEntry(pet->GetEntry());
+        if (!pet->IsAlive())
+            return fmt::format("Pet: {} is dead and needs Revive Pet. It is not hungry: bot pets stay happy on their own.", name);
+        std::string text = fmt::format("Pet: {}, a level {} {} (loyalty {}), health {}/{}. It stays happy on its own and never needs feeding.",
+            name, uint32(pet->GetLevel()), family, PetLoyaltyName(pet->GetLoyaltyLevel()), pet->GetHealth(), pet->GetMaxHealth());
+        uint32 const pet_number = pet->GetCharmInfo() ? pet->GetCharmInfo()->GetPetNumber() : 0;
+        if (pet->getPetType() == HUNTER_PET && PetHasSavedDefaultForm(bot->GetGUID().GetCounter(), pet_number, pet->GetEntry()))
+            text += " Swapped from its original beast; pet revert brings the original back.";
+        return text;
+    }
+    PetStable const* stable = bot->GetPetStable();
+    if (stable)
+        if (PetStable::PetInfo const* info = stable->GetCurrentPet())
+            if (info->Type == HUNTER_PET)
+                return fmt::format("Pet: {}, level {} {}, {}.", info->Name, uint32(info->Level), PetFamilyNameForEntry(info->CreatureId),
+                    bot->GetPetGUID().IsEmpty() ? "put away right now" : "still settling right now");
+    return "Pet: none right now.";
+}
+
 // ---- moments (Playerbot.Bridge.Moments): the lines a bot says on its own in party, written by the program ----
 // BotChatter decides WHEN a bot speaks (its chance and cooldowns, unchanged); with a program answering chat it hands the moment
 // here instead of saying a fixed line, and the program writes WHAT the bot says. Queued from any thread (bot workers, map
@@ -2602,6 +2669,8 @@ std::string BotBridge::Trade(Player* bot, Player* speaker, std::string const& it
     return RunTrade(bot, speaker, items, detail, speaks_later);
 }
 
+std::string BotBridge::PetFactsText(Player* bot) { return BuildPetFactsText(bot); }
+
 bool BotBridge::Enabled() { return g_enabled.load(std::memory_order_relaxed); }
 
 bool BotBridge::MomentsOn() { return g_moments_on.load(std::memory_order_relaxed); }
@@ -2833,6 +2902,7 @@ uint64 BotBridge::ReportChat(Player* bot, Player* sender, std::string const& cha
                                                        lp->second.channel, lp->second.text));
     if (std::string const doing = DoingText(bot); !doing.empty())
         e.fields.emplace_back("doing", doing);
+    e.fields.emplace_back("pet", BuildPetFactsText(bot));
     // Guild and group: "want to join my guild?", "sign my charter?", "wanna quest?" get a true answer (also without actions).
     if (!from_bot)
         e.fields.emplace_back("social", SocialText(bot, sender));

@@ -45,6 +45,9 @@ public:
     // one of them runs it (each with its own checks), while only `bot` answers.
     static uint64 ReportChat(Player* bot, Player* sender, std::string const& channel, std::string const& text, std::string const& prompt,
                              std::vector<BotId> const& group = {});
+    // World thread. Live pet facts for grounded chat ("Pet: name, a level 20 Wolf (loyalty Best Friend), health 500/500. It stays
+    // happy on its own and never needs feeding."). Non-empty for every bot ("Pet: none right now.").
+    static std::string PetFactsText(Player* bot);
     // World thread. A party / raid order the bot command parser does not know ("all go to the bank and wait"): to the program
     // when it answers chat with actions on, as a group order for `group` (one bot: an order to that bot only). False: not sent.
     static bool AskGroupOrder(Player* sender, std::vector<Player*> const& group, std::string const& channel, std::string const& text);

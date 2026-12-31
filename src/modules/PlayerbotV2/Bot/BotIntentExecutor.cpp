@@ -606,6 +606,26 @@ struct IntentVisitor
             else if constexpr (std::is_same_v<T, PetSetCommandStateIntent>)   return api.pet_set_command_state(op.command);
             else if constexpr (std::is_same_v<T, RenamePetIntent>)            return api.rename_pet(op.new_name);
             else if constexpr (std::is_same_v<T, PetToggleAutocastIntent>)    return api.pet_toggle_autocast(op.spell_id, op.enabled);
+            else if constexpr (std::is_same_v<T, PetSwitchIntent>)
+            {
+                PetSwitchReport const rep = api.pet_switch_to_beast(op.target);
+                Player* const bp = api.player();
+                if (bp && !op.tell.IsEmpty())
+                    if (Player* const who = ObjectAccessor::FindConnectedPlayer(op.tell))
+                        api.whisper(who->GetName(), rep.reply);
+                return rep.outcome == PetSwitchOutcome::Switched || rep.outcome == PetSwitchOutcome::AlreadyThatBeast
+                    ? Result::Ok : Result::Locked;
+            }
+            else if constexpr (std::is_same_v<T, PetRevertIntent>)
+            {
+                PetSwitchReport const rep = api.pet_revert_to_default();
+                Player* const bp = api.player();
+                if (bp && !op.tell.IsEmpty())
+                    if (Player* const who = ObjectAccessor::FindConnectedPlayer(op.tell))
+                        api.whisper(who->GetName(), rep.reply);
+                return rep.outcome == PetSwitchOutcome::Reverted || rep.outcome == PetSwitchOutcome::AlreadyThatBeast
+                    ? Result::Ok : Result::Locked;
+            }
             else                                                              return Result::Other;
         }, hpi.op);
     }

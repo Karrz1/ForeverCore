@@ -844,6 +844,9 @@ def build_prompt(event, actions_on, minds, swearing, chat_style="default"):
         # "what are you doing?" / "where are you off to?": the game's answer, not a made-up one (Karrz, 2026-11-09)
         lines.append("What you are doing right now: %s. When asked, say this in your own words; don't invent anything "
                      "else." % event["doing"])
+    if event.get("pet"):
+        lines.append("Your pet (from the game): %s. When asked about your pet or feeding it, use these facts; don't "
+                     "invent anything else." % event["pet"])
     if event.get("weather") or event.get("time_of_day"):
         lines.append("Weather here: %s. Time of day: %s." % (event.get("weather", "clear"), event.get("time_of_day", "day")))
     opinion = minds.opinion(bot, player)

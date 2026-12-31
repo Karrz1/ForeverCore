@@ -135,10 +135,11 @@ std::optional<std::string> ClassifyGroupOrder(std::string_view msg, bool owner_w
           "lead", "lead on", "lead pause", "lead off" };
     // "stance nofight" / "stance defensive" / "stance aggressive" (and the older add-on's "stance passive") are the ForeverBots panel's
     // own re-send of its stance (BotCommandParser): stance only.
-    static constexpr std::array<std::string_view, 24> kOwnerWords =
+    static constexpr std::array<std::string_view, 29> kOwnerWords =
         { "summon", "passive", "defensive", "aggressive", "stance passive", "stance aggressive", "stance defensive", "stance nofight", "who", "help", "stats", "gear", "inventory",
           "quests", "quest list", "accept", "accept all", "turn in", "turnin", "share", "loot", "loot all",
-          "sell grey", "repair" };
+          "sell grey", "repair",
+          "pet", "your pet", "pet switch", "pet revert", "pet default" };
     // The other spellings of "sell grey" the whisper takes (BotCommandParser): as a bare party line only "sell grey" was an order, so
     // a party "s *" (the ike3 word) or "sell junk" went to the chatter and no bot sold (GitHub #41, 2026-12-01).
     // "sell", "sell all", "sell *" and "sell everything" too: the same reporter tried them in party and nothing answered (12-02).
