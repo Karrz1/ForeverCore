@@ -110,7 +110,7 @@ bool TurnInGate(BotSnapshotView const& s, BotAI& ai, GroupSnapshotView const& g,
     auto const& cq = s.raw().companion_quest;
     if (cq.turn_in.empty())
     {
-        if (ai.pending_quest_turnin_at_ms() != 0) ai.set_pending_quest_turnin_at_ms(0);
+        if (ai.pending_quest_turnin_at_ms() != 0 && CommonGate(s, g)) ai.set_pending_quest_turnin_at_ms(0);
         return false;
     }
     return CommonGate(s, g);
@@ -161,7 +161,7 @@ bool AcceptGate(BotSnapshotView const& s, BotAI& ai, GroupSnapshotView const& g,
     auto const& cq = s.raw().companion_quest;
     if (cq.accept.empty())
     {
-        if (ai.pending_quest_accept_at_ms() != 0) ai.set_pending_quest_accept_at_ms(0);
+        if (ai.pending_quest_accept_at_ms() != 0 && CommonGate(s, g)) ai.set_pending_quest_accept_at_ms(0);
         return false;
     }
     // Full bags: a quest that hands out an item fails on accept and would re-pin the bot; free space first.
