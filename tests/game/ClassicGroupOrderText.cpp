@@ -170,3 +170,30 @@ TEST_CASE("GroupOrder: everyday orders in every client language", "[grouporder]"
     CHECK(EverydayOrder("Wait here!") == std::string("stay"));
     CHECK(EverydayOrder("follow me") == std::string("follow"));
 }
+
+TEST_CASE("GroupOrder: companion gear cleanup phrases are owner words", "[grouporder]")
+{
+    char const* phrases[] = { "sell bop", "sell white", "sell green", "sell gear", "sell unused gear",
+                              "destroy grey", "destroy greys", "destroy junk", "destroy all grey" };
+    for (char const* phrase : phrases)
+    {
+        auto const order = ClassifyGroupOrder(phrase, true);
+        REQUIRE(order.has_value());
+        CHECK(*order == phrase);
+        CHECK_FALSE(ClassifyGroupOrder(phrase, false).has_value());
+    }
+    struct AliasCase { char const* line; char const* order; };
+    AliasCase const aliases[] = {
+        { "sell bop gear", "sell bop" }, { "sell white gear", "sell white" },
+        { "sell green gear", "sell green" }, { "sell all gear", "sell gear" },
+        { "sell your gear", "sell gear" }, { "sell unused", "sell gear" },
+        { "sell gray gear", "sell grey" }, { "sell grey gear", "sell grey" },
+    };
+    for (AliasCase const& c : aliases)
+    {
+        auto const order = ClassifyGroupOrder(c.line, true);
+        REQUIRE(order.has_value());
+        CHECK(*order == c.order);
+        CHECK_FALSE(ClassifyGroupOrder(c.line, false).has_value());
+    }
+}

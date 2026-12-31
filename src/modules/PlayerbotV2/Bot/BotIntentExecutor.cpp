@@ -23,6 +23,7 @@
 #include "CombatManager.h"
 #include "TemporarySummon.h"
 #include "Api/BotLanguage.h"
+#include "Api/BotTrade.h"
 #include "PlayerbotAPI.h"
 #include "SpellAuras.h"
 #include "SpellInfo.h"
@@ -54,6 +55,55 @@
 namespace Playerbot {
 
 namespace {
+
+std::string GearSellCategoryLabel(uint8 category)
+{
+    switch (GearSellCategory(category))
+    {
+        case GearSellCategory::Bop:   return "soulbound";
+        case GearSellCategory::White: return "white";
+        case GearSellCategory::Green: return "green";
+        case GearSellCategory::All:
+        default:                      return "unused gear";
+    }
+}
+
+std::string GearSellReply(Player* bot, uint8 category, GearSellReport const& rep, Result result)
+{
+    std::string const me = bot->GetName();
+    std::string const vendor = rep.vendor_name.empty() ? std::string("the vendor") : rep.vendor_name;
+    if (!rep.valid_vendor || result == Result::InvalidTarget)
+        return fmt::format("{}: could not reach {} to sell.", me, vendor);
+    if (!rep.sold_total)
+    {
+        if (GearSellCategory(category) == GearSellCategory::All)
+            return fmt::format("{}: after equipping upgrades, nothing left to sell in unused gear.", me);
+        return fmt::format("{}: after equipping upgrades, nothing {} left to sell.", me, GearSellCategoryLabel(category));
+    }
+    std::string const money = BotTrade::FormatMoney(rep.money_gained);
+    if (GearSellCategory(category) == GearSellCategory::All)
+        return fmt::format("{}: sold {} gear item(s) for {}: {} soulbound, {} white, {} green.",
+            me, rep.sold_total, money, rep.sold_bop, rep.sold_white, rep.sold_green);
+    return fmt::format("{}: sold {} {} item(s) to {} for {}.", me, rep.sold_total, GearSellCategoryLabel(category), vendor, money);
+}
+
+std::string DestroyGreyReply(Player* bot, GreyDestroyReport const& rep)
+{
+    std::string const me = bot->GetName();
+    if (!rep.stacks || rep.names.empty())
+        return me + ": no grey junk to destroy.";
+    std::size_t const shown = std::min<std::size_t>(rep.names.size(), 6);
+    std::string names;
+    for (std::size_t i = 0; i < shown; ++i)
+    {
+        if (i)
+            names += ", ";
+        names += rep.names[i];
+    }
+    if (rep.names.size() > shown)
+        return fmt::format("{}: destroyed {} grey item(s): {} and {} more.", me, rep.items, names, rep.names.size() - shown);
+    return fmt::format("{}: destroyed {} grey item(s): {}.", me, rep.items, names);
+}
 
 // ike3 SayToGeneral / SayToTrade. A headless bot session never sends the CMSG_CHAT_JOIN_CHANNEL a
 // client sends after login, so a bot is on its zone channels only once Player::UpdateLocalChannels
@@ -574,6 +624,28 @@ struct IntentVisitor
             else if constexpr (std::is_same_v<T, RepairAllIntent>)            return api.repair_all(op.npc, op.from_guild_bank);
             else if constexpr (std::is_same_v<T, VendorBuyByCategoryIntent>)  return api.vendor_buy_by_category(op.npc, op.item_class, op.item_subclass, op.total_count);
             else if constexpr (std::is_same_v<T, VendorBuyByEntryIntent>)     return api.vendor_buy_by_entry(op.npc, op.item_entry, op.count);
+            else if constexpr (std::is_same_v<T, VendorSellGearIntent>)
+            {
+                GearSellReport rep;
+                Result const r = api.sell_gear_category(op.npc, GearSellCategory(op.category), rep);
+                Player* const bp = api.player();
+                if (bp && !op.tell.IsEmpty())
+                    if (Player* const who = ObjectAccessor::FindConnectedPlayer(op.tell))
+                        api.whisper(who->GetName(), GearSellReply(bp, op.category, rep, r));
+                if (bp && rep.sold_total)
+                    ClearQuietForBot(bp->GetGUID().GetCounter());
+                return r;
+            }
+            else if constexpr (std::is_same_v<T, DestroyGreyIntent>)
+            {
+                GreyDestroyReport rep;
+                Result const r = api.destroy_grey_junk(rep);
+                Player* const bp = api.player();
+                if (bp && !op.tell.IsEmpty())
+                    if (Player* const who = ObjectAccessor::FindConnectedPlayer(op.tell))
+                        api.whisper(who->GetName(), DestroyGreyReply(bp, rep));
+                return r;
+            }
             else                                                              return Result::Other;
         }, vi.op);
     }

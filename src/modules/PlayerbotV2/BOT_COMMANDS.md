@@ -210,7 +210,7 @@ from the bot.
 
 | Order | Whisper | Group | What the bot answers |
 |---|---|---|---|
-| `help` / `?` | yes | yes (one bot) | Four lines: the orders, the questions, town and loot, raid words. `commands` prints the whole verb index. |
+| `help` / `?` | yes | yes (one bot) | Five lines: the orders, the questions, town and loot, pets and selling, raid words. `commands` prints the whole verb index. |
 | `who` | yes | yes | `Raveni: level 60 Warrior (Protection), tank - following you`. |
 | `stats` | yes | yes | `Raveni: health 3120/3120 (100%), item level 66, armor 2250, str 210 agi 110 sta 290 int 40, crit 4.1%`. Mana is added for mana users. `status` is the older diagnostic dump. |
 | `gear` / `inventory` | yes | yes | `Raveni: 15 pieces worn, avg item level 66, best: Ironfoe, ...; 14 free bag slots; 12g 40s 5c`. `inv` lists bag items; `equipped` lists each worn slot. |
@@ -220,6 +220,11 @@ from the bot.
 | `sell grey` / `sell junk` / `sell your junk` / `s *` | yes | yes | Sells everything a vendor visit sells (greys, trade goods for no profession of the bot's, gear it can't use, outgrown greens when the bags are tight) to the vendor you have selected, else the nearest friendly vendor within 200 yards. In reach: `Raveni: selling 7 thing(s) to Dolanaar Vendor`. Farther away it walks over and sells when it arrives (`at Dolanaar Vendor, selling 7 thing(s)`; after a minute without getting there it says so). Nothing to sell: `nothing to sell, my bags only hold things I keep (0 free slots)`. No vendor: `no vendor near here`. Plain `sell` (selected vendor) and `sell <bag> <slot> [n]` also exist. |
 | `sell all` / `sell *` / plain `sell` | yes | yes | The same as `sell grey`. |
 | `sell <item name or link>` | yes | yes | Sells every bag stack of that item, also one the bot would keep, to the vendor you have selected, else the nearest vendor (it walks over when it is farther than 5 yards). Never what it wears, never an item a vendor does not buy. A name that fits several items lists up to five: `Raveni: which one? Linen Cloth, Linen Bag (say the whole name or shift-click the item)`. Not in its bags: `I don't have any linen`. |
+| `sell bop` | yes | yes | Equips the best bag upgrades first, then sells soulbound items that are not upgrades at a vendor. Reports the count sold and the money received, or that nothing soulbound is left to sell after equipping upgrades. Tool exceptions are silently kept. |
+| `sell white` | yes | yes | Equips the best bag upgrades first, then sells white items that are not upgrades at a vendor. Reports the count sold and the money received, or that nothing white is left to sell after equipping upgrades. Tool exceptions are silently kept. |
+| `sell green` | yes | yes | Equips the best bag upgrades first, then sells green items that are not upgrades at a vendor. Reports the count sold and the money received, or that nothing green is left to sell after equipping upgrades. Tool exceptions are silently kept. |
+| `sell gear` / `sell unused gear` | yes | yes | Equips the best bag upgrades first, then sells the remaining unused gear at a vendor. Reports the total count, the money received, and a breakdown of soulbound, white and green counts. Says so if nothing is left to sell after equipping upgrades. Tool exceptions are silently kept. |
+| `destroy grey` | yes | yes | Destroys non-quest grey junk anywhere, no vendor needed. Reports the count destroyed and names the items, up to six names and then `and N more`. Tool exceptions are silently kept. |
 | `trade me` / `trade me <item name or link>` | yes | no | The bot opens a trade with you and puts those items from its bags in (`trade me linen`, `trade me [Linen Cloth]`), or what helps you most when you name nothing. Nothing changes hands until you both accept. Stand next to it: `come closer so we can trade`. Needs `Playerbot.Behavior.AcceptOwnerTrade` (on by default). |
 | `repair` | yes | yes | Same pattern with a repair vendor: `Raveni: repairing at ...`. |
 | `loot` | yes | yes | Need before greed with the usual etiquette (human gets first claim). `Raveni: need before greed, the usual rules`. |
