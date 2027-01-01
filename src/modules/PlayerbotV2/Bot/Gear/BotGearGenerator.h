@@ -190,6 +190,13 @@ int8 OwnedEquipUpgrade(bool owned_below_cap_gear, uint8 cls, uint16 spec, uint8 
                        uint32 bag_entry, uint32 cur_entry, uint32 cur_mainhand_entry, uint32 cur_offhand_entry,
                        int32* bag_score = nullptr, int32* worn_score = nullptr);
 
+// Whether bag item `item` beats what `bot` wears in the slot(s) it could fill, ignoring required level (current or
+// future). Uses the same upgrade tiers as the auto-equip path (shield tank, raid cap, owned companion below cap,
+// caster/healer weapon, generic levelling fit from live item stats and spec weights), judged at the item's required
+// level when that is above the bot's, and requires the bot to be able to wear it ignoring level and the client to be
+// able to render it in the slot. Live player/items only; called by the explicit gear-sale keep check.
+bool BeatsWornIgnoringLevel(Player const* bot, Item const* item, bool owned_below_cap_gear);
+
 // A fishing pole: no weapon to the bots' own gear rules (bots do not fish). A worn one counts as an empty main hand, so any
 // weapon replaces it, and one in the bags is never put on by itself (a player gave "different gear sets" to a tank bot and it
 // tanked with a fishing pole: the pole is a two-hander, so no shield could go on next to it).

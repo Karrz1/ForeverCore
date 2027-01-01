@@ -28,6 +28,7 @@
 #include "Bot/Raid/ShieldRules.h"
 #include "Diagnostics/DamageParity.h"
 #include "BotItemScorer.h"
+#include "Bot/Gear/BotGearGenerator.h"   // BeatsWornIgnoringLevel
 #include "OutclassedGear.h"
 #include "Bot/BotAI.h"
 #include "Bot/BotRegistry.h"
@@ -78,6 +79,7 @@
 #include "JunkDrop.h"
 #include "VirtualSupply.h"
 #include "Services.h"
+#include "Threading/SnapshotPublisher.h"
 #include "Session/BotSessionMgr.h"   // IsHeadless: a self bot's real client answers its own loot window
 #include "Fleet/BotAccountMgr.h"   // is_pool_account: a player's own alt gets no free gold or repair
 #include "Util/ConfigReader.h"
@@ -7301,7 +7303,7 @@ static bool BotOutclassedBagGear(Player* p, Item* it, ItemTemplate const* tmpl, 
     return Gear::IsOutclassed(Gear::ScoreItemForBot(tmpl, p), it->GetItemLevel(p), worn, n);
 }
 
-static GearSellFacts BuildGearSellFacts(Player* p, Item* it, ItemTemplate const* tmpl)
+static GearSellFacts BuildGearSellFacts(Player* p, Item* it, ItemTemplate const* tmpl, bool owned_below_cap_gear)
 {
     GearSellFacts f;
     if (!p || !it || !tmpl)
@@ -7314,7 +7316,7 @@ static GearSellFacts BuildGearSellFacts(Player* p, Item* it, ItemTemplate const*
     f.bop_tradeable = it->IsBOPTradeable();
     f.refundable = it->IsRefundable();
     f.tool_exception = IsGearToolException(entry, tmpl);
-    f.for_later = TradeShop::IsForLater(p, tmpl);
+    f.beats_worn = ::Playerbot::V2::Gear::BeatsWornIgnoringLevel(p, it, owned_below_cap_gear);
     if (BotAI const* ai = Services::Registry().ai(p->GetGUID().GetCounter()))
     {
         if (ai->resist_gear_school() != 0 || ai->fight_cloak())
@@ -7344,12 +7346,15 @@ static std::vector<GearSellCandidate> CollectGearSellCandidates(Player* p, GearS
     std::vector<GearSellCandidate> out;
     if (!p)
         return out;
+    bool owned_below_cap_gear = false;
+    if (auto snap = Services::Snapshots().latest(p->GetGUID().GetCounter()))
+        owned_below_cap_gear = snap->bags.owned_below_cap_gear;
     p->ForEachItem(ItemSearchLocation::Inventory, [&](Item* it)
     {
         ItemTemplate const* tmpl = it ? it->GetTemplate() : nullptr;
         if (!tmpl || !IsBagInventoryItem(it) || it->IsNotEmptyBag())
             return ItemSearchCallbackResult::Continue;
-        GearSellFacts facts = BuildGearSellFacts(p, it, tmpl);
+        GearSellFacts facts = BuildGearSellFacts(p, it, tmpl, owned_below_cap_gear);
         facts.upgrade = IsKeptEquipPick(keep, it->GetBagSlot(), it->GetSlot(), it->GetEntry());
         if (SellableGearCategory(facts, category))
             out.push_back({ it, facts });

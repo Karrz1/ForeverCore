@@ -7,6 +7,7 @@
 #include "BisPools.h"
 #include "WorldGearStart.h"
 #include "Bot/ClassTables.h"   // MaxPlayerLevel()
+#include "Bot/StatPriority.h"  // StatPriorityFor: generic levelling fit weights
 #include "ObjectMgr.h"
 #include "DB2Stores.h"           // sItemSetStore: tier set pieces
 #include "ItemTemplate.h"
@@ -1002,6 +1003,161 @@ int8 OwnedEquipUpgrade(bool owned_below_cap_gear, uint8 cls, uint16 spec, uint8 
     if (worn_score_out)
         *worn_score_out = worn_score;
     return Owned::OwnedBagUpgrade(worn, worn_score, bag_score) ? 1 : 0;
+}
+
+bool BeatsWornIgnoringLevel(Player const* bot, Item const* item, bool owned_below_cap_gear)
+{
+    if (!bot || !item)
+        return false;
+    ItemTemplate const* tmpl = item->GetTemplate();
+    if (!tmpl || (tmpl->GetClass() != ITEM_CLASS_WEAPON && tmpl->GetClass() != ITEM_CLASS_ARMOR) ||
+        tmpl->GetInventoryType() == INVTYPE_NON_EQUIP)
+        return false;
+    if (bot->CanUseItem(tmpl, /*skipRequiredLevelCheck*/ true) != EQUIP_ERR_OK)
+        return false;
+    if (::Playerbot::Gear::IsPvpItem(tmpl))
+        return false;
+
+    uint8 const cls = bot->GetClass();
+    uint8 const level = bot->GetLevel();
+    uint16 const spec = uint16(::Playerbot::Classic::EffectiveSpecId(bot));
+    uint32 const entry = tmpl->GetId();
+    uint32 const inv = tmpl->GetInventoryType();
+    // Judge armour tier, item level and role score at the level the piece would be worn, so a future mail or
+    // plate piece is not penalised for the tier this level cannot wear yet.
+    uint8 const eval_level = uint8(std::clamp<int32>(std::max<int32>(level, tmpl->GetBaseRequiredLevel()), 0, 255));
+
+    ::Playerbot::StatPriority const& pri = ::Playerbot::StatPriorityFor(cls, spec);
+    ::Playerbot::StatWeightsState weights;
+    weights.spec_stat_weights = pri.weights;
+    weights.spec_weapon_dps_weight = pri.weapon_dps_weight;
+    // Live item stats (base plus random suffix / bonus list), matching what the snapshot's auto-equip reads.
+    auto live_fit = [&](Item const* it, uint32 it_entry) -> float
+    {
+        if (!it)
+            return 0.f;
+        ::Playerbot::ItemStatBlock blk{};
+        for (uint32 i = 0; i < MAX_ITEM_PROTO_STATS; ++i)
+        {
+            int32 const type = it->GetItemStatType(i);
+            if (type < 0)
+                continue;
+            float const fval = it->GetItemStatValue(i, bot);
+            if (fval == 0.0f)
+                continue;
+            ::Playerbot::StatIndex const si = ::Playerbot::StatIndexForItemMod(uint32(type));
+            if (si == ::Playerbot::StatIndex::Count)
+                continue;
+            int16 const v = static_cast<int16>(std::clamp<float>(fval, -32768.f, 32767.f));
+            blk.stats[size_t(si)] = static_cast<int16>(blk.stats[size_t(si)] + v);
+        }
+        ItemTemplate const* it_tmpl = it->GetTemplate();
+        if (it_tmpl && it_tmpl->GetClass() == ITEM_CLASS_WEAPON)
+        {
+            float const dps = it->GetClassicWeaponDPS(bot);
+            if (dps > 0.f)
+                blk.weapon_dps_x10 = static_cast<uint16>(std::clamp<float>(dps * 10.f, 0.f, 65535.f));
+        }
+        uint16 const item_level = static_cast<uint16>(std::clamp<int32>(::Playerbot::Gear::EffectiveItemLevelForLevel(it_tmpl, eval_level), 0, 65535));
+        return ::Playerbot::EquipFitScore(blk, item_level, weights) * LevellingArmorFactor(it_entry, cls, spec, eval_level);
+    };
+
+    auto worn_entry = [&](uint8 slot) -> uint32
+    {
+        Item const* worn = bot->GetItemByPos(INVENTORY_SLOT_BAG_0, slot);
+        uint32 const e = worn ? worn->GetEntry() : 0;
+        return IsFishingPole(e) ? 0 : e;
+    };
+    uint32 const mh = worn_entry(EQUIPMENT_SLOT_MAINHAND);
+    uint32 const oh = worn_entry(EQUIPMENT_SLOT_OFFHAND);
+    ItemTemplate const* mh_tmpl = mh ? sObjectMgr->GetItemTemplate(mh) : nullptr;
+    bool const mh_two_hand = mh_tmpl && mh_tmpl->GetInventoryType() == INVTYPE_2HWEAPON;
+
+    uint8 const dst0 = bot->FindEquipSlot(item, NULL_SLOT, /*swap*/ true);
+    if (dst0 >= EQUIPMENT_SLOT_END)
+        return false;
+
+    std::array<uint8, 2> slots{ NULL_SLOT, NULL_SLOT };
+    size_t slot_count = 0;
+    if (inv == INVTYPE_FINGER)
+    {
+        slots[0] = EQUIPMENT_SLOT_FINGER1;
+        slots[1] = EQUIPMENT_SLOT_FINGER2;
+        slot_count = 2;
+    }
+    else if (inv == INVTYPE_TRINKET)
+    {
+        slots[0] = EQUIPMENT_SLOT_TRINKET1;
+        slots[1] = EQUIPMENT_SLOT_TRINKET2;
+        slot_count = 2;
+    }
+    else if (inv == INVTYPE_WEAPON && spec != 73 && spec != 66 && bot->CanDualWield() && !mh_two_hand)
+    {
+        // A dual wielder's one-hander can fill either hand; FindEquipSlot offers both and swaps the weaker slot.
+        slots[0] = EQUIPMENT_SLOT_MAINHAND;
+        slots[1] = EQUIPMENT_SLOT_OFFHAND;
+        slot_count = 2;
+    }
+    else if (inv == INVTYPE_WEAPON)
+    {
+        // A shield tank, a bot without Dual Wield, or a bot holding a two-hander: main hand only.
+        uint8 const dst = AutoEquipSlot(spec, EQUIPMENT_SLOT_MAINHAND, entry);
+        if (dst == 0xFF || dst >= EQUIPMENT_SLOT_END)
+            return false;
+        slots[0] = dst;
+        slot_count = 1;
+    }
+    else
+    {
+        uint8 const dst = AutoEquipSlot(spec, dst0, entry);
+        if (dst == 0xFF || dst >= EQUIPMENT_SLOT_END)
+            return false;
+        slots[0] = dst;
+        slot_count = 1;
+    }
+
+    auto beats_slot = [&](uint8 slot) -> bool
+    {
+        uint32 cur_entry = worn_entry(slot);
+        if (slot == EQUIPMENT_SLOT_OFFHAND && mh_two_hand)
+            return false;   // an off hand cannot go on next to a worn two-hander
+        if (!::Playerbot::IsItemRenderableInSlot(item, bot, slot))
+            return false;   // never held for a piece the bot can never equip
+        if (ShieldGoesOnShieldTank(spec, slot, entry, cur_entry))
+            return true;
+        if (RaidGearActive(level))
+            return RaidEquipUpgrade(cls, spec, eval_level, slot, entry, cur_entry, mh, oh);
+        if (int8 const oe = OwnedEquipUpgrade(owned_below_cap_gear, cls, spec, eval_level, slot, entry, cur_entry, mh, oh); oe >= 0)
+            return oe == 1;
+        if (int8 const sw = SpellWeaponUpgrade(cls, spec, eval_level, slot, entry, cur_entry, oh); sw >= 0)
+            return sw == 1;
+
+        if (slot == EQUIPMENT_SLOT_MAINHAND && inv == INVTYPE_2HWEAPON)
+        {
+            Item const* worn_mh = bot->GetItemByPos(INVENTORY_SLOT_BAG_0, EQUIPMENT_SLOT_MAINHAND);
+            if (cur_entry != 0 && (!worn_mh || live_fit(item, entry) <= live_fit(worn_mh, cur_entry)))
+                return false;
+            if (oh != 0 && !TwoHandBeatsWornPair(cls, spec, eval_level, entry, mh, oh))
+                return false;
+            return true;
+        }
+        if (cur_entry == 0)
+            return true;    // any wearable piece fills an empty slot
+        Item const* worn_item = bot->GetItemByPos(INVENTORY_SLOT_BAG_0, slot);
+        return worn_item && live_fit(item, entry) > live_fit(worn_item, cur_entry);
+    };
+
+    for (size_t i = 0; i < slot_count; ++i)
+    {
+        uint8 const slot = slots[i];
+        if ((slot == EQUIPMENT_SLOT_FINGER1 || slot == EQUIPMENT_SLOT_FINGER2 ||
+             slot == EQUIPMENT_SLOT_TRINKET1 || slot == EQUIPMENT_SLOT_TRINKET2) &&
+            BlockedByTwinSlot(bot, slot, tmpl))
+            continue;
+        if (beats_slot(slot))
+            return true;
+    }
+    return false;
 }
 
 std::string PlanEquipOrder(::Playerbot::BotSnapshot const& snap, std::string const& bot_name, std::string const& arg, std::vector<EquipOrderPick>& picks,

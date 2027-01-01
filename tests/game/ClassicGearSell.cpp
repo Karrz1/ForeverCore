@@ -46,9 +46,9 @@ TEST_CASE("GearSell: white gear sells when it is not worn and not an upgrade", "
     f.upgrade = true;
     CHECK_FALSE(SellableGearCategory(f, GearSellCategory::White));
     f.upgrade = false;
-    f.for_later = true;
+    f.beats_worn = true;
     CHECK_FALSE(SellableGearCategory(f, GearSellCategory::White));
-    f.for_later = false;
+    f.beats_worn = false;
     f.in_bag = false;
     CHECK_FALSE(SellableGearCategory(f, GearSellCategory::White));
 }
@@ -180,6 +180,48 @@ TEST_CASE("GearSell: green sells both BoE and BoP non-upgrades and All is the un
     f.tool_exception = true;
     CHECK_FALSE(SellableGearCategory(f, GearSellCategory::Green));
     CHECK_FALSE(SellableGearCategory(f, GearSellCategory::All));
+}
+
+TEST_CASE("GearSell: piece that beats worn gear ignoring level is kept at any category", "[gearsell]")
+{
+    // beats_worn is set live for current and future upgrades alike; required level does not narrow it.
+    GearSellFacts f = BaseFacts();
+    f.beats_worn = true;
+    CHECK_FALSE(SellableGearCategory(f, GearSellCategory::White));
+    CHECK_FALSE(SellableGearCategory(f, GearSellCategory::Green));
+    CHECK_FALSE(SellableGearCategory(f, GearSellCategory::Bop));
+    CHECK_FALSE(SellableGearCategory(f, GearSellCategory::All));
+
+    f.soulbound = true;     // soulbound future upgrade still beats worn gear
+    CHECK_FALSE(SellableGearCategory(f, GearSellCategory::Bop));
+    CHECK_FALSE(SellableGearCategory(f, GearSellCategory::Green));
+    CHECK_FALSE(SellableGearCategory(f, GearSellCategory::All));
+
+    f.quality = 2;          // BoE green future upgrade also stays
+    f.soulbound = false;
+    CHECK_FALSE(SellableGearCategory(f, GearSellCategory::Green));
+    CHECK_FALSE(SellableGearCategory(f, GearSellCategory::All));
+
+    // The current equip-pick fact and the future-upgrade fact block independently.
+    f.quality = 1;
+    f.upgrade = true;
+    CHECK_FALSE(SellableGearCategory(f, GearSellCategory::White));
+    f.beats_worn = false;
+    CHECK_FALSE(SellableGearCategory(f, GearSellCategory::White));
+    f.upgrade = false;
+    CHECK(SellableGearCategory(f, GearSellCategory::White));
+}
+
+TEST_CASE("GearSell: no blanket near-level protection without beating worn gear", "[gearsell]")
+{
+    // The old for_later flag held every item up to 10 levels above the bot regardless of usefulness.
+    // Required level is now judged live in BeatsWornIgnoringLevel; the pure rule sells non-upgrades.
+    GearSellFacts f = BaseFacts();
+    f.quality = 2;
+    f.soulbound = true;
+    CHECK(SellableGearCategory(f, GearSellCategory::Green));
+    CHECK(SellableGearCategory(f, GearSellCategory::Bop));
+    CHECK(SellableGearCategory(f, GearSellCategory::All));
 }
 
 TEST_CASE("GearSell: an equip pick is kept only for the exact bag, slot and entry", "[gearsell]")

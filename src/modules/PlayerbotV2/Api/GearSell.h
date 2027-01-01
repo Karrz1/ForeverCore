@@ -2,9 +2,10 @@
 // GearSell - pure decision logic for the explicit gear cleanup orders (sell bop, sell white, sell green, sell gear).
 // Live facts are gathered for one bag item by the caller. Gear is only ever sold when it sits in a bag, is not a
 // protected piece (quest, heirloom/account-bound, refundable, BOP-tradeable, guild order), is a real weapon or armour
-// piece, is not a profession tool, is not an equip-pick or a near-level piece. Explicit cleanup orders sell unused
-// soulbound gear too; the equip planner's picks are passed in so a piece the bot will not equip is not kept forever.
-// Tested in tests/game/ClassicGearSell.cpp.
+// piece, is not a profession tool, is not an equip-pick or a piece that beats worn gear ignoring required level.
+// Explicit cleanup orders sell unused soulbound gear too; the equip planner's picks are passed in so a piece the bot
+// will not equip is not kept forever, and the live worn-gear comparison keeps a future upgrade until a better piece
+// is equipped. Tested in tests/game/ClassicGearSell.cpp.
 #pragma once
 
 #include <cstdint>
@@ -29,7 +30,7 @@ struct GearSellFacts
     bool bop_tradeable = false;
     bool refundable = false;
     bool tool_exception = false;    // profession tools and fishing poles
-    bool for_later = false;         // usable once the bot gains the level, within 10 levels
+    bool beats_worn = false;        // beats worn gear ignoring required level (current or future)
     bool upgrade = false;           // an equip pick the bot plans to wear first
     bool gear_held = false;         // raid resist gear or fight cloak hold gear sales (any bind state)
     std::uint32_t quality = 0;      // 0 poor, 1 normal, 2 uncommon, 3 rare, ... 7 heirloom
@@ -64,7 +65,7 @@ inline bool GearSellCommon(GearSellFacts const& f)
         return false;
     if (f.inv_type == 0 || f.inv_type == 4 || f.inv_type == 18 || f.inv_type == 19)
         return false;
-    if (f.tool_exception || f.upgrade || f.for_later)
+    if (f.tool_exception || f.upgrade || f.beats_worn)
         return false;
     if (f.quality == 0 || f.quality == 7)
         return false;
