@@ -2171,7 +2171,7 @@ bool OwnerWordOrder(Player* sender, Player* bot, std::string const& n)
         return true;
     }
 
-    // ---- train (selected trainer, else the nearest trainer within 15 yards) --------------------------------------------
+    // ---- train (selected trainer, else the nearest trainer in interact range) -----------------------------------------
     if (n == "train")
     {
         ObjectGuid selection = sender->GetTarget();
@@ -2183,7 +2183,7 @@ bool OwnerWordOrder(Player* sender, Player* bot, std::string const& n)
         {
             selection = ObjectGuid::Empty;
             Creature* best = nullptr;
-            float best_d = 15.0f;
+            float best_d = INTERACTION_DISTANCE;
             std::list<Creature*> found;
             FindCreatureOptions opt;
             opt.IgnorePhases = false;
@@ -2199,7 +2199,7 @@ bool OwnerWordOrder(Player* sender, Player* bot, std::string const& n)
         if (selection.IsEmpty())
         {
             if (MayAnswerGroupQuestion(bot))
-                say("Train: no trainer within 15 yards. Select a trainer or stand closer.");
+                say("Train: no trainer within 5 yards. Select a trainer or stand closer.");
             return true;
         }
         Push(bot, TrainerBuyAllIntent{selection, sender->GetGUID()});
@@ -2238,7 +2238,7 @@ bool OwnerWordOrder(Player* sender, Player* bot, std::string const& n)
             say(me + ": buy what? say 'buy <thing>', like 'buy fishing pole'");
             return true;
         }
-        // "buy recipes": pick the nearest vendor within 15 yards that actually sells a recipe this bot can learn, then let
+        // "buy recipes": pick the nearest vendor in interact range that actually sells a recipe this bot can learn, then let
         // API::vendor_buy_recipes buy every such recipe there and report the real result to the sender.
         if (std::find(words.begin(), words.end(), "recipe") != words.end() || std::find(words.begin(), words.end(), "recipes") != words.end())
         {
@@ -2250,12 +2250,12 @@ bool OwnerWordOrder(Player* sender, Player* bot, std::string const& n)
             for (Creature* c : found)
             {
                 if (!c || !c->IsAlive() || !c->HasNpcFlag(UNIT_NPC_FLAG_VENDOR) || c->IsHostileTo(bot)) continue;
-                if (bot->GetDistance(c) <= 15.0f) vendors.push_back(c);
+                if (bot->GetDistance(c) <= INTERACTION_DISTANCE) vendors.push_back(c);
             }
             std::sort(vendors.begin(), vendors.end(), [bot](Creature* a, Creature* b) { return bot->GetDistance(a) < bot->GetDistance(b); });
             if (vendors.empty())
             {
-                say("Recipes: no vendor within 15 yards to buy recipes from.");
+                say("Recipes: no vendor within 5 yards to buy recipes from.");
                 return true;
             }
             Creature* picked = nullptr;
