@@ -9,10 +9,12 @@
 #include "Api/ClassicSupplies.h"
 #include "Api/RemoteInventoryRules.h"
 #include "Api/RemotePrepRules.h"
+#include "Fleet/FishJobs.h"
 #include "Fleet/PlayerCraftOrders.h"
 #include "Services.h"
 #include "Util/ConfigReader.h"
 
+#include "Config.h"
 #include "GameTime.h"
 #include "Item.h"
 #include "ItemTemplate.h"
@@ -81,6 +83,7 @@ struct BotRead
     std::array<Buy, kKinds> buy{};
     std::optional<RemoteSupply::Stop> repairer;
     std::vector<ToolOf> tools_missing;
+    std::vector<Buy> tool_buys;   // those of them it can get, one each; without a stop it is delivered
 };
 
 uint32 Carried(Player* bot, CS::SupplyFamily const& fam)
@@ -113,6 +116,76 @@ Buy FindBuy(Player* bot, CS::SupplyFamily const& fam)
         }
     }
     return b;
+}
+
+// PORT(enchanting): the bots get their profession tools. Without its runed rod an enchanter cannot enchant, and the rod binds on pickup, so
+// no player can trade it to the bot.
+bool BuyToolsOn() { return sConfigMgr->GetBoolDefault("Playerbot.Remote.Prep.BuyTools", false, true); }
+
+uint64 ToolPrice(uint32 item)
+{
+    ItemTemplate const* t = sObjectMgr->GetItemTemplate(item);
+    if (!t)
+        return 0;
+    uint32 const per = std::max<uint32>(t->GetBuyCount(), 1);
+    return (uint64(t->GetBuyPrice()) + per - 1) / per;
+}
+
+bool CanPay(Player* bot, uint32 item)
+{
+    uint64 const price = ToolPrice(item);
+    return price && Affordable(1, price, bot->GetMoney());
+}
+
+Buy FindTool(Player* bot, uint32 item)
+{
+    Buy b;
+    b.item = item;
+    b.stop = RemoteSupply::VendorStop(bot, item);
+    return b;
+}
+
+// Only asked with BuyTools on: what it lacks beyond kTools, and which of all that it can get.
+void FindTools(Player* bot, BotRead& r)
+{
+    if (bot->GetSkillValue(SKILL_ENGINEERING) >= 175 && !bot->HasItemCount(10498, 1, false))   // Gyromatic Micro-Adjustor
+        r.tools_missing.push_back({ SKILL_ENGINEERING, 10498 });
+    if (bot->HasSkill(SKILL_FISHING) && !FishJobs::HasPole(bot))
+        r.tools_missing.push_back({ SKILL_FISHING, 6256 });
+    for (ToolOf const& t : r.tools_missing)
+        if (CanPay(bot, t.item))
+            r.tool_buys.push_back(FindTool(bot, t.item));
+    auto const holds = [&](uint32 item)
+    {
+        ItemTemplate const* t = sObjectMgr->GetItemTemplate(item);
+        return t && (t->GetTotemCategory() ? bot->HasItemTotemCategory(t->GetTotemCategory()) : bot->HasItemCount(item, 1, false));
+    };
+    RodPick const rod = PickRod(bot->GetSkillValue(SKILL_ENCHANTING), holds, [&](uint32 item) { return CanPay(bot, item); });
+    if (rod.missing)
+        r.tools_missing.push_back({ SKILL_ENCHANTING, rod.missing });
+    if (rod.buy)
+        r.tool_buys.push_back(FindTool(bot, rod.buy));
+}
+
+// No vendor in range sells it (none at all sells the better rods): it comes to the bot for the vendor price.
+bool DeliverTools(Player* bot, BotRead const& r)
+{
+    bool any = false;
+    for (Buy const& b : r.tool_buys)
+    {
+        ItemPosCountVec dest;
+        if (b.stop || !CanPay(bot, b.item) || bot->CanStoreNewItem(NULL_BAG, NULL_SLOT, dest, b.item, 1) != EQUIP_ERR_OK)
+            continue;
+        Item* item = bot->StoreNewItem(dest, b.item, true);
+        if (!item)
+            continue;
+        uint64 const price = ToolPrice(b.item);
+        bot->ModifyMoney(-int64(price));
+        bot->SendNewItem(item, 1, true, false);
+        TC_LOG_INFO("playerbot.v2", "[remote_prep] {} got the tool {} delivered for {} copper", bot->GetName(), b.item, price);
+        any = true;
+    }
+    return any;
 }
 
 BotRead Read(Player* bot, RemoteCamp::Summary const& camp)
@@ -168,6 +241,9 @@ BotRead Read(Player* bot, RemoteCamp::Summary const& camp)
     for (ToolOf const& t : kTools)
         if (bot->HasSkill(t.skill) && !bot->HasItemCount(t.item, 1, false))
             r.tools_missing.push_back(t);
+    if (BuyToolsOn())
+        FindTools(bot, r);
+    f.tools_sold = uint32(r.tool_buys.size());
     f.tools_missing = uint32(r.tools_missing.size());
     auto m = camp.missing_by_bot.find(bot->GetGUID().GetCounter());
     f.camp_missing = m != camp.missing_by_bot.end() ? m->second : 0;
@@ -190,6 +266,13 @@ std::vector<RemoteSupply::Stop> StopsOf(BotRead const& r)
                 s.items.emplace_back(r.buy[i].item, k);
                 left -= k;
             }
+            out.push_back(std::move(s));
+        }
+    for (Buy const& b : r.tool_buys)
+        if (b.stop && out.size() < kMaxStops)
+        {
+            RemoteSupply::Stop s = *b.stop;
+            s.items.emplace_back(b.item, 1);
             out.push_back(std::move(s));
         }
     return out;
@@ -326,17 +409,23 @@ void HandleRun(WorldSession* sess, uint32 seq, std::vector<std::string> const& f
         std::array<uint32, kKinds> stacks{};
         for (size_t i = 0; i < kKinds; ++i)
             stacks[i] = r.buy[i].stack;
-        if (!stops.empty() && SlotsFor(r.report.order, stacks) > r.facts.free_slots)
+        bool delivered = false;
+        if (HasOrder(r.report.order) && SlotsFor(r.report.order, stacks) > r.facts.free_slots)
         {
             // nothing is bought into a full bag; the repair alone still goes
             stops.erase(std::remove_if(stops.begin(), stops.end(), [](RemoteSupply::Stop const& s) { return !s.repair; }), stops.end());
             skip(low, "room");
         }
+        else
+            delivered = DeliverTools(a.bot, r);
         if (supply)
             for (RemoteSupply::Stop& s : RemoteSupply::PlanStops(account, low))
                 stops.push_back(std::move(s));
         if (stops.empty())
-            continue;   // nothing it can fetch (its y marks stay in PREP_REQ)
+        {
+            started += delivered ? 1 : 0;   // the tools came without a walk
+            continue;   // nothing else it can fetch (its y marks stay in PREP_REQ)
+        }
         if (char const* why = RemoteSupply::StartErrand(me, account, a.bot, std::move(stops), "prep"))
         {
             skip(low, why);

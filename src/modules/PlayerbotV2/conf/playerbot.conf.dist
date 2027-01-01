@@ -684,15 +684,62 @@ Playerbot.World.Gathering.TalkStyle = players
 # camp from drawing a dozen bots. 0 = off.
 Playerbot.World.QuestSiteCap = 5
 
-# Guild orders: a player whispers a world bot of their own guild "order <item link or name> [x20]" and the bot gets the item for them:
+# Guild orders: a player whispers a bot of their own guild or group "order <item link or name> [x20]" and the bot gets the item for them:
 # from its bags, by gathering herbs or ore it has the skill for on its continent (it walks to the nearest good patch and works it), by
 # making it from what it carries when it knows the recipe, or by hunting the creatures that drop it (at most 2 levels above it, the
 # ones that drop it most often), then mails the count to the player. "order list" and "order cancel" too.
 # The bot keeps the ordered item (never sells or posts it), pays nothing it doesn't have, and gives up after an hour with nothing new or
-# three hours in all. One order per bot; a bot in a group or one that belongs to a player (companion, hired) refuses.
+# three hours in all. One order per bot; a bot of another player or in another group refuses.
+# A bot of the player's group leaves it for the order and works without a time limit; it comes back into the group when it is done, the
+# order is cancelled, or it dies. The panel's order page shows what happens (order log); orders go on after a restart.
+# With this on, "/ginvite" of a bot in another guild makes it leave that guild and join (not a guild master: it whispers why).
 # Enable 0 = off (default), 1 = on. MaxCount = most items one order may ask for.
 Playerbot.GuildOrders.Enable = 0
 Playerbot.GuildOrders.MaxCount = 100
+# CraftParts 1 = an order may need several steps: for an item the bot knows the recipe of, it gets everything the recipe is made of and
+# makes the parts first (ore -> bars -> the item, up to five recipes deep). Each part comes from its bags, its mailbox, a herb or ore
+# node, a recipe it knows, a vendor (paid by the bot), or creatures that drop it or carry it as a skin (Skinning). It walks to a forge,
+# an anvil or a fire when the recipe asks for one. The log shows every step. 0 (default) = only what it can make from its bags.
+# A bot that has everything walks to the nearest mailbox and mails it there. In your group it leaves for that and comes back.
+# AuctionMaxGold = with CraftParts, the most gold of its own one order may spend at the auction house, and only for what it can get in no
+# other way (stackable goods only). 0 (default) = never.
+Playerbot.GuildOrders.CraftParts = 0
+Playerbot.GuildOrders.AuctionMaxGold = 0
+# Fish 1 = orders for what comes out of the water: the bot goes to a water that has it and that its skill allows, and fishes until it has
+# the count. Without a fishing pole it buys one first. With CraftParts it also cooks the fish an ordered dish is made of.
+# GuildBank 1 = an order may go into the guild bank instead of the mail ("order bank <item> x20", or the button in the panel), and with
+# CraftParts materials are taken from the guild bank before the bot goes looking for them. The rank's rights in the bank hold; what the
+# bank does not take is mailed. Also turns on "Guild Bank" as a target in the panel's Raid Inventory (with Playerbot.Remote.GetItems).
+# WhileOffline 1 = after a server restart a bot goes on with its order while its player is offline (the bot logs in for it), and it is not
+# pressed for time. An order that is running when the player logs out goes on in any case.
+# WhileOfflineAlts 1 = the same for a player's own characters played as bots (within PlayerbotV2.MaxAltsAsBots). They log out again a
+# minute after the order, as long as nobody plays on the account.
+Playerbot.GuildOrders.Fish = 0
+Playerbot.GuildOrders.GuildBank = 0
+Playerbot.GuildOrders.WhileOffline = 0
+Playerbot.GuildOrders.WhileOfflineAlts = 0
+# KnowSpawns 1 = a bot that gathers or hunts for an order knows which nodes and creatures are up right now. It looks once a minute and goes
+# straight to the nearest one, and two bots never go for the same one. 0 = it walks about at a farm spot until it sees something.
+Playerbot.GuildOrders.KnowSpawns = 0
+
+# Bots with Enchanting. Service = they enchant and disenchant for their player over a trade window (panel). An enchant costs the bot's own
+# materials; what a disenchant gives goes back to the player.
+# BuyReagents 1 = what an enchant is missing (the rod too) the bot buys itself, from its own money, when vendors within
+# Playerbot.Remote.Supply.VendorYards sell all of it; then it comes and enchants.
+# Collect = the bots of the group, the player's own characters among them, bring the enchanter the player picks the gear nobody would wear,
+# now or within ten levels. A preview shows every piece first. The enchanter keeps the materials. Needs Service. There is no way back: a
+# piece taken apart is gone.
+# MaxQuality = the best quality Collect takes: 2 green, 3 blue, 4 purple (default).
+Playerbot.Enchanter.Service = 0
+Playerbot.Enchanter.BuyReagents = 0
+Playerbot.Enchanter.Collect = 0
+Playerbot.Enchanter.MaxQuality = 4
+
+# Bots learn their professions by themselves. 1 = when a bot's skill or level goes up it learns, free of charge and without walking to a
+# trainer, every recipe the profession trainers of the world teach at that skill, and at 75, 150 and 225 the next rank (Journeyman from
+# level 10, Expert from 20, Artisan from 35). Recipes from drops, vendors and quests, and the specialisations, stay out. Applies to every
+# bot, a player's own characters played by the server included. 0 (default) = only at a trainer the bot comes by.
+Playerbot.Professions.AutoLearn = 0
 
 # For unattended test runs only, leave unset in a release: characters, comma-separated, that count as anchors although a bot plays them,
 # so the world fills up around them with nobody logged in. Log one in with `.playerbot login <name>` and move it with `.tele name <name>
@@ -1031,6 +1078,56 @@ Playerbot.Remote.Supply.VendorYards = 1000
 #                                        when a bot has less than half). Vendor range: Playerbot.Remote.Supply.VendorYards.
 Playerbot.Remote.Prep.MinDurability = 50
 Playerbot.Remote.Prep.MinFreeSlots = 4
+# Playerbot.Remote.Prep.BuyTools 1 = Prepare for Adventure also gets the bots the tools of their professions, paid by the bot: hammer,
+# spanner, Gyromatic Micro-Adjustor, mining pick, skinning knife, fishing pole and the best runed rod an enchanter can use and pay. From a
+# vendor within Playerbot.Remote.Supply.VendorYards, else delivered for the vendor price. 0 (default) = missing tools are only reported.
+Playerbot.Remote.Prep.BuyTools = 0
+
+# Raid Inventory (ForeverBots Panel, Session/GroupOrders.cpp): your own bots in your party or raid.
+#   Playerbot.Remote.Sales.Enable            sell from the panel (Sell on one stack, Sell for picked items). Default 0.
+#   Playerbot.Remote.Sales.Single.Enable     the single stack sale (under Sales.Enable). Default 1.
+#   Playerbot.Remote.Sales.All.Enable        the picked items of all group bots (under Sales.Enable). Default 1.
+#   Playerbot.Remote.Delete.Enable           delete picked items for good, also what no vendor buys. Every time a preview and your OK;
+#                                            what an open quest of the bot needs stays. Each deletion is written to the log. Default 0.
+#   Playerbot.Remote.GearShare.Enable        Distribute Gear: the weakest geared bot gets its best upgrade first. Default 0.
+#   Playerbot.Remote.GearShare.Auto.Enable   also by itself when the group is calm (at most every 15 s). Default 0.
+#   Playerbot.Remote.QuestShare.Enable       Share Quest Items: extra quest items go to bots that still need them. Default 0.
+#   Playerbot.Remote.QuestShare.Auto.Enable  also by itself when the group is calm. Default 0.
+#   Playerbot.Remote.QuestLoot.Enable        bots also loot ordinary drops an open quest of theirs still needs. Default 0.
+#   Playerbot.Remote.GetItems.Enable         Get Items: picked items of all group bots come to you, by trade or by mail (the bot
+#                                            pays 30 copper postage per stack). Quest items a bot needs stay with it. Default 0.
+Playerbot.Remote.Sales.Enable = 0
+Playerbot.Remote.Sales.Single.Enable = 1
+Playerbot.Remote.Sales.All.Enable = 1
+Playerbot.Remote.Delete.Enable = 0
+Playerbot.Remote.GearShare.Enable = 0
+Playerbot.Remote.GearShare.Auto.Enable = 0
+Playerbot.Remote.QuestShare.Enable = 0
+Playerbot.Remote.QuestShare.Auto.Enable = 0
+Playerbot.Remote.QuestLoot.Enable = 0
+Playerbot.Remote.GetItems.Enable = 0
+
+#   Playerbot.Remote.GoLoot.Enable       "Go Loot" in the panel: the bots of the group run to the corpses around the player, each to its
+#                                        own, once or until the player logs out. The group's loot rules hold. Default 0.
+Playerbot.Remote.GoLoot.Enable = 0
+
+#   Playerbot.Remote.Wardrobe.Enable     a fixed look (transmog) for companions: one item look per slot, only items the class can wear,
+#                                        no level needed. Looks only, the worn items and their stats stay. Default 0.
+#   Playerbot.Remote.Wardrobe.AltBots.Enable  the same for a player's own characters while they play as bots (alt bots). Their own
+#                                        transmog outfits are never changed. Default 0.
+#   Playerbot.Remote.Wardrobe.AltBots.OwnOutfitWhenPlayed  what such a character wears when the player plays it: 1 = its own outfit
+#                                        again, 0 = the look chosen for the bot stays over its armor. With 0 an outfit the player
+#                                        puts on or changes in game shows until the next login. Default 1.
+Playerbot.Remote.Wardrobe.Enable = 0
+Playerbot.Remote.Wardrobe.AltBots.Enable = 0
+Playerbot.Remote.Wardrobe.AltBots.OwnOutfitWhenPlayed = 1
+
+#   Playerbot.Remote.FishHere.Enable     "Fish Here" in the panel: the bots of the group fish where the player stands, if there is water,
+#                                        until the chosen number is caught, the player walks away or calls them. Default 0.
+#   Playerbot.Remote.FishHere.Outfit     1 = a bot of the group that cannot fish learns Fishing when it is told to fish, and one without a
+#                                        fishing pole gets one for the vendor's price out of its own purse. Default 0.
+Playerbot.Remote.FishHere.Enable = 0
+Playerbot.Remote.FishHere.Outfit = 0
 
 #   Playerbot.Gear.MaxTier       the best raid tier RaidGear may pick, as an effective item level ceiling (approximate
 #                                Classic boundaries): 0 = pre-raid / dungeon gear only (item level 63: Dire Maul, BRS,
@@ -1238,6 +1335,9 @@ Playerbot.Behavior.AmmoSupply = 1
 #                     inside an instance. Off: such pieces stay in the bags (greys and unusable soulbound pieces are sold as before).
 Playerbot.Behavior.SellOutclassedGear = 1
 Playerbot.Behavior.Formation = 1
+#   Playerbot.Behavior.LongWalksOnPath  1 = on a long way a bot walks a leg up to its end in one go when the path allows it, skips a first
+#                     leg that leads away from the goal, and takes the roads when it comes no nearer. Off: as before.
+Playerbot.Behavior.LongWalksOnPath = 0
 Playerbot.Behavior.DistanceOrder = 1
 Playerbot.Behavior.OwnerMainTank = 1
 Playerbot.Behavior.HealClaims = 1

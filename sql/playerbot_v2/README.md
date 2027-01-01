@@ -29,6 +29,8 @@ Applied in ascending numeric order; each file records itself in
 - `0082_barrens_chat.sql` — (shared DB) `suggest_barrens`: Barrens General chatter (Chuck Norris facts, Mankrik's wife) that world bots in The Barrens post alongside ike3's generic lines
 - `0083_companion_formation_spacing.sql` — `playerbot_v2_character.formation_spacing` / `spacing_yd`: a companion's spacing order (preset and "distance <n>" yards), kept across relog, `.bot call` and restart
 - `0084_barrens_chat_more.sql` — (shared DB) more `suggest_barrens` lines (Chuck Norris facts, Mankrik's wife), so a busy Barrens General does not repeat 0082's 22 within minutes
+- `0085_bot_look.sql` — `playerbot_v2_bot_look`: a bot's fixed look (transmog), one item look per slot, put on again at every login
+- `0086_guild_orders.sql` — `playerbot_v2_guild_order` / `playerbot_v2_guild_order_log`: the running guild orders, which go on after a restart, and the log the panel shows
 
 ## Discipline
 - Never edit a numbered migration after it ships. Add a new one to amend.

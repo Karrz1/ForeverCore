@@ -25,6 +25,7 @@
 #include "Api/BotSwim.h"
 #include "ScriptMgr.h"
 #include "Services.h"
+#include "Session/BotWardrobe.h"
 #include "Util/ConfigReader.h"   // Services::Config().refresh() on `.reload config`
 #include "SharedDefines.h"
 #include "Spell.h"
@@ -34,6 +35,9 @@
 #include "Bot/Raid/RaidIncoming.h"
 #include "Bot/Raid/RaidManaLedger.h"
 #include "Fleet/BotPopulationManager.h"   // NoteCompanionLoot
+#include "Fleet/GuildOrders.h"
+#include "GuildPackets.h"
+#include "ObjectMgr.h"
 #include "WorldSession.h"
 #include <algorithm>
 #include <atomic>
@@ -226,6 +230,9 @@ public:
             player->SetPreferDrawableAmmo(true);
             player->AutoSelectAmmo();
         }
+        else
+            // PORT(transmog): BotWardrobe::OnPlayerLogin, for a real player
+            Playerbot::V2::BotWardrobe::OnPlayerLogin(player);
         Module::instance().OnPlayerLogin(player);
     }
 
@@ -575,6 +582,28 @@ public:
     }
 };
 
+// PORT(guild-orders): GuildOrders::TakeIntoGuild before the core handles the guild invite
+// "/ginvite <bot>" for a bot of another guild: it leaves that guild and takes the invite. The game refuses anybody who is in a guild,
+// so the bot has to be out of it before the invite is handled. World thread (the opcode is not handled on map threads).
+class playerbot_v2_server : public ServerScript
+{
+public:
+    playerbot_v2_server() : ServerScript("playerbot_v2_server") { }
+
+    void OnPacketReceive(WorldSession* session, WorldPacket& packet) override
+    {
+        if (packet.GetOpcode() != CMSG_GUILD_INVITE_BY_NAME || !session || session->IsBot() || !session->GetPlayer() ||
+            !Playerbot::V2::GuildOrders::Enabled())
+            return;
+        WorldPackets::Guild::GuildInviteByName invite{ WorldPacket(packet) };
+        invite.Read();
+        std::string name = invite.Name;
+        Player* bot = normalizePlayerName(name) ? ObjectAccessor::FindPlayerByName(name) : nullptr;
+        if (bot && bot->GetGuildId())
+            Playerbot::V2::GuildOrders::TakeIntoGuild(session->GetPlayer(), bot, true);
+    }
+};
+
 // Playerbot.Enable = 0 turns the whole module off, as if the server were built without it: no script of the module is registered,
 // so it never starts (no bot sessions, bot database or migrations), gets no world, player, unit, group or guild hook, has no
 // commands and no world update, and the path check below is not installed. Only read at start-up: a change needs a restart.
@@ -592,6 +621,7 @@ void AddSC_playerbot_v2()
     new playerbot_v2_unit();
     new playerbot_v2_group();
     new playerbot_v2_guild();
+    new playerbot_v2_server();
     AddSC_playerbot_v2_commandscript();
 #ifdef PLAYERBOT_V2_HIRE
     AddSC_playerbot_v2_hire();

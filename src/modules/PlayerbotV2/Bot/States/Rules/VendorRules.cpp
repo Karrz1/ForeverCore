@@ -17,6 +17,7 @@
 // See ITEM_VENDOR_SYSTEM_PLAN.md §"Level 0" / Phase 2 for the rationale.
 
 #include "Bot/WorldMountPace.h"
+#include "Fleet/GuildOrders.h"
 #include "Bot/IdleRule.h"
 #include "Group/GroupSnapshot.h"
 #include "Bot/BotAI.h"
@@ -36,6 +37,7 @@
 #include "Bot/TownErrandConfig.h"
 #include "Bot/TravelForm.h"
 #include "Util/ConfigReader.h"
+#include "Bot/LongWalk.h"
 #include "Bot/World/ZonePicker.h"
 #include "Services.h"
 #include "Travel/RepairVendorIndex.h"
@@ -134,7 +136,8 @@ bool ChunkedWalkToward(BotSnapshotView const& s, BotAI& ai, BotIntentEmitter& em
     float full_leg = 60.0f;
     if (::Playerbot::V2::TownErrand::Cfg().smooth_walk && ::Playerbot::V2::World::IsVanillaCapitalZone(s.zone_id()))
         full_leg = std::max(full_leg, ::Playerbot::V2::TownErrand::Cfg().smooth_walk_yards);
-    if (dist <= full_leg && strikes == 0 && s.path_blocked_count() == 0)
+    if (::Playerbot::V2::LongWalk::WholeWay(Services::Config().behavior_long_walks_on_path(), dist, full_leg, 0)
+        && strikes == 0 && s.path_blocked_count() == 0)
     {
         emit.move_to(tx, ty, tz, /*run*/ true);
         ai.set_last_rule_fired(tag);
@@ -947,7 +950,8 @@ bool BagHearthGate(BotSnapshotView const& s, BotAI& ai, GroupSnapshotView const&
 {
     constexpr uint8 kVvBagFull = 1u << 1;
     if ((s.vendor_visit_phases_pending() & kVvBagFull) == 0) return false;
-    if (s.in_combat() || s.is_casting() || s.raw().movement.is_mounted || s.has_owner_character()) return false;
+    if (s.in_combat() || s.is_casting() || s.raw().movement.is_mounted) return false;
+    if (s.has_owner_character() && !V2::GuildOrders::IsAway(s.guid().GetCounter())) return false;   // off for an order it goes on its own
     if (s.in_group() || s.is_in_dungeon() || s.in_battleground() || s.is_in_instance() || s.on_transport()) return false;
     if (ai.bag_hearth_used() || ai.bag_recovery_backoff_until() == 0) return false;   // only once local recovery has proved futile
     if (!s.can_hearth() || s.homebind_map_id() != s.map_id()) return false;

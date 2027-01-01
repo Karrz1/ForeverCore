@@ -17,6 +17,7 @@
 #include <vector>
 
 class Item;
+struct Position;
 class Player;
 class Unit;
 class Aura;
@@ -68,6 +69,8 @@ uint32 KnownFishingCast(Player const* p);
 // direction (Spell.cpp TARGET_DEST_CASTER_FISHING: the cast's range, 17.5 degrees either side) has liquid at least 0.75 deep, and the
 // bot stands on dry land. World thread (map reads). False when there is no such water.
 bool FishingWaterAngle(Player const* p, uint32 spell_id, float& angle);
+// The same for a player standing at `from` (a place it could walk to) instead of where it is now; the facing of `from` is tried first.
+bool FishingWaterAngleFrom(Player const* p, Position const& from, uint32 spell_id, float& angle);
 
 using Ms = std::chrono::milliseconds;
 
@@ -729,6 +732,9 @@ public:
     // caller is responsible for moving the bot into loot range first.
     // quest_items_only: take only the quest drops this bot may loot (a bot a player leads leaves the rest to him).
     Result loot_corpse(ObjectGuid corpse, bool quest_items_only = false);
+    // PORT(go-loot): the only call into the game's loot code
+    // Fleet/GoLoot: opens the corpse as a player with auto loot does and takes what the group's loot rules give this bot.
+    Result go_loot(ObjectGuid corpse);
 
     // Vendor / repair
     // sell_item_by_entry: sells one stack of the given item to the nearby

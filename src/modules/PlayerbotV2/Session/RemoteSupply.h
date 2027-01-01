@@ -52,6 +52,7 @@ struct Stop
     uint64 spawn = 0;
     uint32 creature = 0;
     float x = 0, y = 0, z = 0;
+    uint32 stock = 0;                               // of the item asked for: how many it has at most (0 = no limit)
     bool repair = false;
     std::vector<std::pair<uint32, uint32>> items;   // item, count
 };
@@ -60,6 +61,9 @@ struct Stop
 // the pathfinder finds); the nearest such repair vendor.
 std::optional<Stop> VendorStop(Player* from, uint32 item);
 std::optional<Stop> RepairStop(Player* from);
+// Every vendor of the bot's map with an unlimited stock of `item` for gold (not hostile, there now), the nearest first as the crow
+// flies, at most `most` of them. For a bot on its own (guild orders): no pathfinding, no limit by the way there.
+std::vector<Stop> SellerSpots(Player* from, uint32 item, size_t most);
 
 // Your last supply plan as PREP_REQ's camp status reads it.
 struct PlanSummary

@@ -21,11 +21,13 @@
 #include "CreatureData.h"
 #include "DB2Stores.h"
 #include "DatabaseEnv.h"
+#include "GameEventMgr.h"
 #include "GameObjectData.h"
 #include "GameTime.h"
 #include "Item.h"
 #include "ItemTemplate.h"
 #include "Log.h"
+#include "Map.h"
 #include "ObjectAccessor.h"
 #include "ObjectMgr.h"
 #include "PathGenerator.h"
@@ -80,6 +82,7 @@ struct VendorSpot
     uint32 map = 0;
     float x = 0, y = 0, z = 0;
     uint32 faction = 0;
+    uint32 stock = 0;   // of the item asked for: how many it has at most (0 = no limit)
 };
 
 std::unordered_map<uint32, std::vector<VendorSpot>> const& VendorsByItem()
@@ -101,7 +104,10 @@ std::unordered_map<uint32, std::vector<VendorSpot>> const& VendorsByItem()
             ++spots;
             for (uint32 i = 0; i < items->GetItemCount(); ++i)
                 if (VendorItem const* vi = items->GetItem(i); vi && vi->item && !vi->ExtendedCost)   // gold only
+                {
                     out[vi->item].push_back(spot);
+                    out[vi->item].back().stock = vi->maxcount;
+                }
         }
         TC_LOG_INFO("playerbot.v2", "[remote_supply] vendor index: {} vendor spawns, {} items", spots, out.size());
         return out;
@@ -125,6 +131,50 @@ std::vector<VendorSpot> const& Repairers()
         return out;
     }();
     return index;
+}
+
+// The game event a spawn belongs to (game_event_creature): > 0 it stands there only while that event runs, < 0 only while it does
+// not, 0 = always. The spawn list knows every spawn, also those of a fair that is not in town: bots walked to the empty place of
+// the Darkmoon Faire's potion seller.
+int32 EventOf(uint64 spawn)
+{
+    static std::unordered_map<uint64, int32> const index = []
+    {
+        std::unordered_map<uint64, int32> out;
+        int32 const events = int32(sGameEventMgr->GetEventMap().size());
+        auto const& lists = sGameEventMgr->mGameEventCreatureGuids;
+        for (size_t i = 0; i < lists.size(); ++i)
+            for (ObjectGuid::LowType g : lists[i])
+                out[g] = int32(i) - events + 1;   // GameEventMgr's internal id: events + event - 1
+        return out;
+    }();
+    auto it = index.find(spawn);
+    return it == index.end() ? 0 : it->second;
+}
+
+// The vendor stands in the world (or will, once somebody comes near) and still has `item` (0 = not asked).
+bool Present(Player* from, VendorSpot const& v, uint32 item)
+{
+    if (int32 const ev = EventOf(v.spawn); ev && sGameEventMgr->IsActiveEvent(uint16(std::abs(ev))) != (ev > 0))
+        return false;
+    Map* map = from->GetMap();
+    if (!map->IsGridLoaded(v.x, v.y))
+        return true;   // nobody is there to look
+    auto const range = map->GetCreatureBySpawnIdStore().equal_range(v.spawn);
+    for (auto it = range.first; it != range.second; ++it)
+    {
+        Creature* c = it->second;
+        if (!c || !c->IsAlive())
+            continue;
+        if (!item || !v.stock)
+            return true;
+        if (VendorItemData const* list = c->GetVendorItems())
+            for (uint32 i = 0; i < list->GetItemCount(); ++i)
+                if (VendorItem const* vi = list->GetItem(i); vi && vi->item == item)
+                    return c->GetVendorItemCurrentCount(vi) > 0;
+        return true;
+    }
+    return false;
 }
 
 // Of `spots`, the one nearest to `from` on its map that is not hostile to it, in range, and that the pathfinder reaches.
@@ -649,7 +699,13 @@ void BuyLeg(Player* bot, Leg& leg, ObjectGuid owner, char const* tag)
     {
         leg.before[item] = bot->GetItemCount(item, false);
         ItemTemplate const* t = sObjectMgr->GetItemTemplate(item);
-        uint32 const stack = t ? std::max<uint32>(t->GetMaxStackSize(), 1) : 1;
+        uint32 stack = t ? std::max<uint32>(t->GetMaxStackSize(), 1) : 1;
+        // Limited stock (a potion vendor has 1 to 4): one at a time. The game refuses a buy above what is left as a whole, so an
+        // order of 5 at a vendor with 3 came back with nothing.
+        if (VendorItemData const* list = vendor->GetVendorItems())
+            for (uint32 i = 0; i < list->GetItemCount(); ++i)
+                if (VendorItem const* vi = list->GetItem(i); vi && vi->item == item && vi->maxcount)
+                    stack = 1;
         for (uint32 left = count; left; )
         {
             uint32 const n = std::min(left, stack);
@@ -721,6 +777,7 @@ Stop StopAt(VendorSpot const& v)
     s.spawn = v.spawn;
     s.creature = v.creature;
     s.x = v.x; s.y = v.y; s.z = v.z;
+    s.stock = v.stock;
     return s;
 }
 float Range() { return Services::Initialized() ? Services::Config().remote_supply_vendor_yards() : 1000.0f; }
@@ -733,6 +790,37 @@ std::optional<Stop> VendorStop(Player* from, uint32 item)
     if (std::optional<VendorSpot> v = VendorFor(from, item, Range()))
         return StopAt(*v);
     return std::nullopt;
+}
+
+std::vector<Stop> SellerSpots(Player* from, uint32 item, size_t most)
+{
+    std::vector<Stop> out;
+    auto const it = VendorsByItem().find(item);
+    if (!from || !from->IsInWorld() || it == VendorsByItem().end())
+        return out;
+    FactionTemplateEntry const* mine = from->GetFactionTemplateEntry();
+    std::vector<std::pair<float, VendorSpot const*>> near;
+    for (VendorSpot const& v : it->second)
+    {
+        if (v.map != from->GetMapId() || v.stock)
+            continue;
+        FactionTemplateEntry const* theirs = sFactionTemplateStore.LookupEntry(v.faction);
+        if (mine && theirs && theirs->IsHostileTo(mine))
+            continue;
+        near.emplace_back(from->GetExactDist(v.x, v.y, v.z), &v);
+    }
+    std::sort(near.begin(), near.end(), [](auto const& a, auto const& b) { return a.first < b.first; });
+    for (auto const& [d, v] : near)
+    {
+        if (out.size() >= most)
+            break;
+        if (!Present(from, *v, item))
+            continue;
+        Stop s;
+        s.spawn = v->spawn; s.creature = v->creature; s.x = v->x; s.y = v->y; s.z = v->z;
+        out.push_back(std::move(s));
+    }
+    return out;
 }
 
 std::optional<Stop> RepairStop(Player* from)
