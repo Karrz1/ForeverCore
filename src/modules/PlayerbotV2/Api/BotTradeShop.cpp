@@ -287,20 +287,8 @@ std::vector<Item*> PickGifts(Player* bot, Player* partner, std::string const& wa
 {
     std::vector<Item*> out;
     if (!bot || !partner) return out;
-    // The words of the ask, lower case.
-    std::vector<std::string> words;
-    {
-        std::string w;
-        for (char c : wanted + " ")
-        {
-            unsigned char const u = static_cast<unsigned char>(c);
-            if (std::isalnum(u) || u >= 0x80 || c == '\'') w += char(std::tolower(u));
-            else if (!w.empty()) { words.push_back(std::move(w)); w.clear(); }
-        }
-    }
-    static constexpr std::string_view kSmall[] = { "some", "me", "the", "a", "an", "your", "you", "of", "and", "my", "please", "pls",
-                                                  "give", "trade", "few", "couple", "spare", "extra", "any", "all" };
-    std::erase_if(words, [](std::string const& w) { return std::find(std::begin(kSmall), std::end(kSmall), w) != std::end(kSmall); });
+    // The words of the ask, lower case, with articles and asking verbs removed.
+    std::vector<std::string> words = BotTrade::GiftAskWords(wanted);
     auto has = [&](std::initializer_list<std::string_view> any)
     {
         for (std::string const& w : words)
@@ -331,10 +319,7 @@ std::vector<Item*> PickGifts(Player* bot, Player* partner, std::string const& wa
         {
             std::string name = NameOf(t);
             std::transform(name.begin(), name.end(), name.begin(), [](unsigned char c) { return char(std::tolower(c)); });
-            bool all = true;
-            for (std::string const& w : words)
-                if (name.find(w) == std::string::npos) { all = false; break; }
-            if (all) picks.push_back({ it, 0, 0 });
+            if (BotTrade::GiftNameMatches(words, name)) picks.push_back({ it, 0, 0 });
             return ItemSearchCallbackResult::Continue;
         }
         uint32 const cls = t->GetClass(), sub = t->GetSubClass();

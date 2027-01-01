@@ -36,6 +36,7 @@
 #include "ReputationMgr.h"
 #include "DB2Stores.h"
 #include "SpellMgr.h"         // First Aid spell check (Classic)
+#include "SpellInfo.h"        // SpellInfo::HasEffect for the trainer-style profession grant
 #include <algorithm>
 #include <unordered_map>
 #include <vector>
@@ -320,6 +321,28 @@ void BotSetupPipeline::LearnLevelKit(Player* bot)
     TC_LOG_INFO("playerbot.v2", "[BotSetupPipeline] {} levelled to {}: {} class quest spells, {} trainer spells, {} weapon skills, lockpicking {}",
         bot->GetName(), uint32(target_level), quest_spells, spells, weapon_skills, lockpicking);
     TC_LOG_INFO("playerbot.v2", "[BotSetupPipeline] {} trait spells: {}", bot->GetName(), api.describe_trait_spells());
+}
+
+uint32 BotSetupPipeline::EnsureProfessionTools(Player* bot)
+{
+    if (!bot) return 0;
+    uint32 granted = 0;
+    for (::Playerbot::V2::Creator::PrimaryProfession const& prof : ::Playerbot::V2::Creator::kPrimaryProfessions)
+    {
+        if (!prof.tool || bot->GetPureMaxSkillValue(prof.skill) == 0 || bot->GetItemCount(prof.tool))
+            continue;
+        if (!sObjectMgr->GetItemTemplate(prof.tool))
+            continue;
+        ItemPosCountVec dest;
+        if (bot->CanStoreNewItem(NULL_BAG, NULL_SLOT, dest, prof.tool, 1) != EQUIP_ERR_OK)
+            continue;
+        if (!bot->StoreNewItem(dest, prof.tool, true))
+            continue;
+        ++granted;
+        TC_LOG_INFO("playerbot.v2", "[profession_tool] {} L{}: granted tool {} for skill {}",
+            bot->GetName(), uint32(bot->GetLevel()), prof.tool, uint32(prof.skill));
+    }
+    return granted;
 }
 
 // Ensure the bot has adequate bags: every bag slot filled with a 30-slot bag,
@@ -677,11 +700,20 @@ bool BotSetupPipeline::DoLearnProfessions(Player* bot)
         }
     }
 
+    // Taught the way a trainer teaches (Trainer::TeachSpell): an apprentice spell that teaches another spell
+    // (SPELL_EFFECT_LEARN_SPELL, Apprentice Cooking -> Basic Campfire) is cast on the bot so the taught spells land too;
+    // anything else goes into the spellbook. LearnSpell alone skipped them: bots had Cooking and no campfire.
     auto grant_skill = [&](uint16 skill_id, uint32 spell_id)
     {
         if (skill_id == 0) return;
         if (spell_id != 0 && !bot->HasSpell(spell_id))
-            bot->LearnSpell(spell_id, /*dependent=*/false);
+        {
+            SpellInfo const* gsi = sSpellMgr->GetSpellInfo(spell_id, DIFFICULTY_NONE);
+            if (gsi && gsi->HasEffect(SPELL_EFFECT_LEARN_SPELL))
+                bot->CastSpell(bot, spell_id, true);
+            else
+                bot->LearnSpell(spell_id, /*dependent=*/false);
+        }
         // Only-raise. On a pipeline re-run, a bot that has organically
         // skilled this profession past our seed value (e.g. crafted up to
         // 200 while we only seed 5*level) must NOT be down-leveled. Never

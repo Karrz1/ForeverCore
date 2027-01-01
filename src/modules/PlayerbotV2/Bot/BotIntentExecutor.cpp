@@ -45,7 +45,10 @@
 #include "MotionMaster.h"
 #include "Bot/Quest/CompanionQuest.h"
 #include "Bot/Quest/QuestRefusal.h"
+#include "Bot/RecipeDifficulty.h"
 #include "Bot/ReactionTiming.h"
+#include "ObjectMgr.h"
+#include "SpellMgr.h"
 #include "Combat/Apl/ApInterrupt.h"
 #include <chrono>
 #include <variant>
@@ -221,6 +224,143 @@ bool IsContinuousEmoteState(uint32 emote_id)
     }
 }
 
+// ---- Companion training / recipe report wording and quiet-visit throttle --------------------------
+std::string JoinNames(std::vector<std::string> const& names)
+{
+    std::string out;
+    for (std::size_t i = 0; i < names.size(); ++i)
+    {
+        if (i) out += ", ";
+        out += names[i];
+    }
+    return out;
+}
+
+std::string SpellCount(uint32 n, char const* one, char const* many)
+{
+    return fmt::format("{} {}", n, n == 1 ? one : many);
+}
+
+// header + names packed into lines of at most about 210 characters; the suffix lands on the last line.
+std::vector<std::string> PackedLines(std::string const& header, std::vector<std::string> const& names, std::string const& suffix)
+{
+    std::vector<std::string> lines;
+    std::string cur = header;
+    bool any = false;
+    for (std::string const& nm : names)
+    {
+        if (nm.empty()) continue;
+        std::string const add = (any ? ", " : " ") + nm;
+        if (any && cur.size() + add.size() + suffix.size() > 210)
+        {
+            lines.push_back(cur);
+            cur = "  " + nm;
+        }
+        else
+            cur += add;
+        any = true;
+    }
+    cur += suffix;
+    lines.push_back(cur);
+    return lines;
+}
+
+std::string PetBlockReasonText(uint8 reason)
+{
+    switch (reason)
+    {
+        case 1: return "pet level too low";
+        case 2: return "not enough training points";
+        case 3: return "wrong pet family";
+        default: return {};
+    }
+}
+
+std::string PetTrainingBoughtLine(TrainerTrainReport const& rep)
+{
+    std::string const pet = rep.pet_name.empty() ? std::string("My pet") : rep.pet_name;
+    std::string line = fmt::format("Pet training bought: {}. {} learned no new abilities yet", JoinNames(rep.pet_train_spells), pet);
+    if (std::string const reason = PetBlockReasonText(rep.pet_block_reason); !reason.empty())
+        line += " (" + reason + ")";
+    line += ".";
+    return line;
+}
+
+std::vector<std::string> TrainerReportLines(TrainerTrainReport const& rep, uint8 hunter_level)
+{
+    std::vector<std::string> lines;
+    std::string const trainer = rep.trainer_name.empty() ? std::string("the trainer") : rep.trainer_name;
+    if (!rep.hunter_spells.empty())
+    {
+        std::string const header = fmt::format("Learned {} from {}:", SpellCount(uint32(rep.hunter_spells.size()), "new spell", "new spells"), trainer);
+        for (std::string& l : PackedLines(header, rep.hunter_spells, "."))
+            lines.push_back(std::move(l));
+    }
+    if (!rep.pet_spells.empty())
+        for (std::string& l : PackedLines("Pet learned:", rep.pet_spells, "."))
+            lines.push_back(std::move(l));
+    if (!rep.pet_train_spells.empty())
+    {
+        if (rep.pet_spells.empty())
+            lines.push_back(PetTrainingBoughtLine(rep));
+        else
+            lines.push_back(fmt::format("Pet training bought: {}.", JoinNames(rep.pet_train_spells)));
+    }
+    if (rep.hunter_spells.empty() && rep.pet_spells.empty() && rep.pet_train_spells.empty())
+    {
+        lines.push_back(fmt::format("Train: nothing new to learn from {} at level {}.", trainer, hunter_level));
+        if (rep.has_live_pet)
+        {
+            std::string const pet = rep.pet_name.empty() ? std::string("My pet") : rep.pet_name;
+            if (rep.pet_block_reason != 0)
+                lines.push_back(fmt::format("{} learned no new abilities yet ({}).", pet, PetBlockReasonText(rep.pet_block_reason)));
+            else if (rep.offers_pet_training && rep.pet_skipped == 0)
+                lines.push_back(fmt::format("{} already knows all pet abilities {} teaches (pet level {}).", pet, trainer, rep.pet_level));
+        }
+    }
+    return lines;
+}
+
+std::vector<std::string> VendorReportLines(VendorRecipeReport const& rep)
+{
+    std::vector<std::string> lines;
+    std::string const vendor = rep.vendor_name.empty() ? std::string("the vendor") : rep.vendor_name;
+    if (!rep.bought_items.empty())
+    {
+        std::string const header = fmt::format("Recipes: bought {} from {}:", SpellCount(uint32(rep.bought_items.size()), "recipe", "recipes"), vendor);
+        for (std::string& l : PackedLines(header, rep.bought_items, "."))
+            lines.push_back(std::move(l));
+    }
+    else
+        lines.push_back(fmt::format("Recipes: no new recipes from {} match my current skills.", vendor));
+    return lines;
+}
+
+// Autonomous "nothing new" lines: at most one per hour per bot and service NPC, re-armed by a level change or any successful
+// learn/buy (which clears the bot's entries).
+struct QuietVisitState { uint8 hunter_level = 0; uint8 pet_level = 0; uint32 ms = 0; };
+std::mutex g_quiet_mu;
+std::unordered_map<uint64, std::unordered_map<uint64, QuietVisitState>> g_quiet_state;
+
+bool ShouldSayNothing(uint64 bot_id, ObjectGuid npc, uint8 hunter_level, uint8 pet_level, uint32 now_ms)
+{
+    std::lock_guard lk(g_quiet_mu);
+    if (g_quiet_state.size() > 512) g_quiet_state.clear();
+    QuietVisitState& st = g_quiet_state[bot_id][npc.GetCounter()];
+    if (st.ms == 0 || st.hunter_level != hunter_level || st.pet_level != pet_level || now_ms - st.ms >= 60u * 60u * 1000u)
+    {
+        st = QuietVisitState{hunter_level, pet_level, now_ms ? now_ms : 1u};
+        return true;
+    }
+    return false;
+}
+
+void ClearQuietForBot(uint64 bot_id)
+{
+    std::lock_guard lk(g_quiet_mu);
+    g_quiet_state.erase(bot_id);
+}
+
 // Visitor: dispatches to one of the API methods based on the active variant.
 // Most intents are 1:1 with an API call; a few (Whisper / Group ops) accept
 // strings.
@@ -345,7 +485,28 @@ struct IntentVisitor
         }
         return r;
     }
-    Result operator()(GroundTargetSpellIntent const& i) { return api.cast_spell_at_position(i.spell_id, i.x, i.y, i.z); }
+    Result operator()(GroundTargetSpellIntent const& i)
+    {
+        Result const r = api.cast_spell_at_position(i.spell_id, i.x, i.y, i.z);
+        if (r != Result::Ok && (i.spell_id == 1307227u || i.spell_id == 818u))
+            if (Player const* bp = api.player())
+            {
+                static std::mutex s_campfire_mu;
+                static std::unordered_map<uint64, uint32> s_campfire_log_ms;
+                uint32 const now_ms = GameTime::GetGameTimeMS();
+                bool due = false;
+                {
+                    std::lock_guard<std::mutex> lk(s_campfire_mu);
+                    uint32& last = s_campfire_log_ms[bp->GetGUID().GetCounter()];
+                    due = last == 0 || now_ms - last >= 10000u;
+                    if (due) last = now_ms ? now_ms : 1u;
+                }
+                if (due)
+                    TC_LOG_INFO("playerbot.v2", "[campfire] {} cast {} at ({:.1f},{:.1f},{:.1f}) refused: {} result={}",
+                                bp->GetName(), i.spell_id, i.x, i.y, i.z, API::CastFailName(api.last_cast_fail()), int(r));
+            }
+        return r;
+    }
     Result operator()(MoveToIntent const& i)
     {
         Result const r = api.move_to(i.x, i.y, i.z, i.run, i.direct, i.drop, i.follow_drop, i.max_walk);
@@ -477,7 +638,50 @@ struct IntentVisitor
     Result operator()(ActivateSpecIntent const& i)     { return api.activate_spec(i.spec_id); }
     Result operator()(ResetCooldownsIntent const&)     { return api.reset_all_cooldowns(); }
     Result operator()(TradeDeclineIntent const& i)     { return i.accept ? api.trade_with(i.owner, i.gift, i.from_owner) : api.decline_trade(); }
-    Result operator()(UseItemByEntryIntent const& i)   { return api.use_item_by_entry(i.item_entry, i.target); }
+    Result operator()(UseItemByEntryIntent const& i)
+    {
+        Player* const bp = api.player();
+        uint32 const taught = bp ? ::Playerbot::RecipeTeachesSpellFromItem(i.item_entry) : 0;
+        ItemTemplate const* item_tmpl = sObjectMgr->GetItemTemplate(i.item_entry);
+        if (bp && item_tmpl && item_tmpl->GetClass() == ITEM_CLASS_RECIPE && taught && bp->HasSpell(taught))
+        {
+            if (!i.tell.IsEmpty())
+                if (Player* const who = ObjectAccessor::FindConnectedPlayer(i.tell))
+                {
+                    SpellInfo const* si = sSpellMgr->GetSpellInfo(taught, DIFFICULTY_NONE);
+                    std::string const recipe_name = si && si->SpellName
+                        ? std::string((*si->SpellName)[sWorld->GetDefaultDbcLocale()]) : fmt::format("spell {}", taught);
+                    api.whisper(who->GetName(), fmt::format("Already know {}.", recipe_name));
+                }
+            return Result::NotKnown;
+        }
+        if (i.tell.IsEmpty())
+            return api.use_item_by_entry(i.item_entry, i.target);
+        Result const r = api.use_item_by_entry(i.item_entry, i.target);
+        if (!bp) return r;
+        Player* const who = ObjectAccessor::FindConnectedPlayer(i.tell);
+        if (!who || !taught) return r;
+        LocaleConstant const loc = sWorld->GetDefaultDbcLocale();
+        auto spell_name = [loc](uint32 id) -> std::string
+        {
+            SpellInfo const* si = sSpellMgr->GetSpellInfo(id, DIFFICULTY_NONE);
+            return si && si->SpellName ? std::string((*si->SpellName)[loc]) : fmt::format("spell {}", id);
+        };
+        std::string const recipe_name = spell_name(taught);
+        if (bp->HasSpell(taught))
+        {
+            api.whisper(who->GetName(), fmt::format("Learned {}.", recipe_name));
+            ClearQuietForBot(bp->GetGUID().GetCounter());
+            return r;
+        }
+        ItemTemplate const* it = sObjectMgr->GetItemTemplate(i.item_entry);
+        std::string const item_name = it ? it->GetName(loc) : fmt::format("item {}", i.item_entry);
+        if (recipe_name == item_name)
+            api.whisper(who->GetName(), fmt::format("Could not learn {}.", recipe_name));
+        else
+            api.whisper(who->GetName(), fmt::format("Could not learn {} from {}.", recipe_name, item_name));
+        return r;
+    }
     Result operator()(UseItemIntent const& i)          { return api.use_item_by_slot(i.bag, i.slot, i.target); }
     Result operator()(LootIntent const& i)              { return api.loot_corpse(i.corpse_or_object, i.quest_only); }
     Result operator()(InteractWithNpcIntent const& i)  { return api.interact_with_npc(i.npc); }
@@ -502,7 +706,82 @@ struct IntentVisitor
     }
     // MailTakeMoney / MailTakeItem / MailDelete bundled into MailIntent.
     Result operator()(TrainerBuySpellIntent const& i)  { return api.trainer_buy_spell(i.trainer_npc, i.spell_id); }
-    Result operator()(TrainerBuyAllIntent const& i)    { return api.trainer_buy_all_available(i.trainer_npc); }
+    Result operator()(TrainerBuyAllIntent const& i)
+    {
+        TrainerTrainReport rep;
+        Result const r = api.trainer_buy_all_available(i.trainer_npc, &rep);
+        Player* const bp = api.player();
+        if (!bp) return r;
+        bool const learned_any = !rep.hunter_spells.empty() || !rep.pet_train_spells.empty() || !rep.pet_spells.empty();
+        if (!i.tell.IsEmpty())
+        {
+            Player* const who = ObjectAccessor::FindConnectedPlayer(i.tell);
+            if (who)
+            {
+                if (!rep.valid_trainer)
+                    api.whisper(who->GetName(), fmt::format("Train: could not reach {}.",
+                        rep.trainer_name.empty() ? std::string("the trainer") : rep.trainer_name));
+                else
+                    for (std::string const& line : TrainerReportLines(rep, bp->GetLevel()))
+                        api.whisper(who->GetName(), line);
+            }
+            if (learned_any) ClearQuietForBot(bp->GetGUID().GetCounter());
+            return r;
+        }
+        if (!rep.valid_trainer) return r;
+        BotId const bid = bp->GetGUID().GetCounter();
+        if (learned_any)
+        {
+            ClearQuietForBot(bid);
+            std::string const trainer = rep.trainer_name.empty() ? std::string("the trainer") : rep.trainer_name;
+            std::string detail, text;
+            auto add = [&](std::string const& line)
+            {
+                if (!detail.empty()) detail += " ";
+                detail += line;
+            };
+            if (!rep.hunter_spells.empty())
+            {
+                text = fmt::format("learned {} from {}: {}", SpellCount(uint32(rep.hunter_spells.size()), "new spell", "new spells"),
+                                   trainer, JoinNames(rep.hunter_spells));
+                add("you " + text);
+            }
+            if (!rep.pet_spells.empty())
+            {
+                std::string const petline = fmt::format("Pet learned: {}.", JoinNames(rep.pet_spells));
+                add(petline);
+                if (!text.empty()) text += " ";
+                text += petline;
+            }
+            if (!rep.pet_train_spells.empty())
+            {
+                std::string const line = rep.pet_spells.empty()
+                    ? PetTrainingBoughtLine(rep)
+                    : fmt::format("Pet training bought: {}.", JoinNames(rep.pet_train_spells));
+                add(line);
+                if (!text.empty()) text += " ";
+                text += line;
+            }
+            BotChatter::OnAction(bp, "train", detail, text);
+            return r;
+        }
+        uint32 const now_ms = GameTime::GetGameTimeMS();
+        if (!ShouldSayNothing(bid, i.trainer_npc, bp->GetLevel(), rep.pet_level, now_ms))
+            return r;
+        std::string const trainer = rep.trainer_name.empty() ? std::string("the trainer") : rep.trainer_name;
+        std::string text = fmt::format("nothing new to learn from {} at level {}", trainer, bp->GetLevel());
+        if (rep.has_live_pet)
+        {
+            std::string const pet = rep.pet_name.empty() ? std::string("My pet") : rep.pet_name;
+            if (rep.pet_block_reason != 0)
+                text += fmt::format(". {} learned no new abilities yet ({})", pet, PetBlockReasonText(rep.pet_block_reason));
+            else if (rep.offers_pet_training && rep.pet_skipped == 0)
+                text += fmt::format(". {} already knows all pet abilities {} teaches (pet level {})", pet, trainer, rep.pet_level);
+        }
+        text += ".";
+        BotChatter::OnAction(bp, "train", "you found nothing new to learn at " + trainer, text);
+        return r;
+    }
     Result operator()(BankDepositItemIntent const& i)  { return api.bank_deposit_item(i.banker, i.bag, i.slot); }
     Result operator()(BankWithdrawItemIntent const& i) { return api.bank_withdraw_item(i.banker, i.bag, i.slot); }
     Result operator()(DiscoverTaxiNodeIntent const& i) { return api.discover_taxi_node(i.flight_master); }
@@ -574,6 +853,54 @@ struct IntentVisitor
             else if constexpr (std::is_same_v<T, RepairAllIntent>)            return api.repair_all(op.npc, op.from_guild_bank);
             else if constexpr (std::is_same_v<T, VendorBuyByCategoryIntent>)  return api.vendor_buy_by_category(op.npc, op.item_class, op.item_subclass, op.total_count);
             else if constexpr (std::is_same_v<T, VendorBuyByEntryIntent>)     return api.vendor_buy_by_entry(op.npc, op.item_entry, op.count);
+            else if constexpr (std::is_same_v<T, VendorBuyRecipesIntent>)
+            {
+                VendorRecipeReport rep;
+                Result const r = api.vendor_buy_recipes(op.npc, &rep);
+                Player* const bp = api.player();
+                if (!bp) return r;
+                BotId const bid = bp->GetGUID().GetCounter();
+                if (!op.tell.IsEmpty())
+                {
+                    Player* const who = ObjectAccessor::FindConnectedPlayer(op.tell);
+                    if (who)
+                    {
+                        if (!rep.valid_vendor)
+                            api.whisper(who->GetName(), fmt::format("Recipes: could not reach {}.",
+                                rep.vendor_name.empty() ? std::string("the vendor") : rep.vendor_name));
+                        else
+                            for (std::string const& line : VendorReportLines(rep))
+                                api.whisper(who->GetName(), line);
+                    }
+                    if (!rep.bought_items.empty()) ClearQuietForBot(bid);
+                    return r;
+                }
+                if (!rep.valid_vendor) return r;
+                std::string const vendor = rep.vendor_name.empty() ? std::string("the vendor") : rep.vendor_name;
+                if (!rep.bought_items.empty())
+                {
+                    ClearQuietForBot(bid);
+                    std::string const names = JoinNames(rep.bought_items);
+                    std::string detail, text;
+                    if (rep.bought_items.size() == 1)
+                    {
+                        detail = fmt::format("you bought the recipe {} at {}", names, vendor);
+                        text = fmt::format("bought the recipe {} from {}", names, vendor);
+                    }
+                    else
+                    {
+                        detail = fmt::format("you bought {} at {}: {}", SpellCount(uint32(rep.bought_items.size()), "recipe", "recipes"), vendor, names);
+                        text = fmt::format("bought {} from {}: {}", SpellCount(uint32(rep.bought_items.size()), "recipe", "recipes"), vendor, names);
+                    }
+                    BotChatter::OnAction(bp, "recipe", detail, text);
+                    return r;
+                }
+                uint32 const now_ms = GameTime::GetGameTimeMS();
+                if (ShouldSayNothing(bid, op.npc, bp->GetLevel(), 0, now_ms))
+                    BotChatter::OnAction(bp, "recipe", "you found nothing new to buy at " + vendor,
+                                         "nothing new to buy from " + vendor);
+                return r;
+            }
             else                                                              return Result::Other;
         }, vi.op);
     }

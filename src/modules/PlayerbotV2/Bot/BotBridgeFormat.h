@@ -28,6 +28,16 @@ namespace Playerbot::Bridge {
 // Escapes `s` for a JSON string value (quotes, backslash, control characters). UTF-8 passes through as it is.
 std::string JsonEscape(std::string const& s);
 
+// What a bot's bags hold for the bridge prompt: consumable categories and tradeable trade goods (raw fish, cloth, ore, ...).
+// BuildCarryText sums counts by kind and name, caps food/drink/potions/bandages at 4 names each and trade goods at 12, trims the
+// goods list to keep the four legacy segments plus goods within 640 bytes, and reports hidden goods as "(+N more kinds)".
+// Goods entries with tradeable == false are skipped and not counted as hidden. The conjure note and the free-slots or bags-FULL
+// suffix are appended after the budget and are never dropped.
+enum class CarryKind : std::uint8_t { Food, Drink, Potion, Bandage, Goods };
+struct CarryEntry { CarryKind kind = CarryKind::Food; std::string name; std::uint32_t count = 1; bool tradeable = true; };
+struct CarryFacts { bool conjure_water = false; bool conjure_food = false; std::uint32_t free_slots = 0; };
+std::string BuildCarryText(std::vector<CarryEntry> const& entries, CarryFacts const& facts);
+
 struct Event
 {
     std::uint64_t id = 0;

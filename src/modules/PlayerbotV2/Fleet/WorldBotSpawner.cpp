@@ -2942,13 +2942,19 @@ void WorldBotSpawner::DriveGatherings(uint32 now_ms, std::vector<Anchor> const& 
         Player* p = ObjectAccessor::FindConnectedPlayer(ObjectGuid::Create<HighGuid::Player>(id));
         return p && p->IsInWorld() ? p : nullptr;
     };
+    auto const set_stand_state = [](Player* p, UnitStandStateType state)
+    {
+        p->SetStandState(state);
+        if (WorldSession* session = p->GetSession())
+            session->UpdateCampfireRest(static_cast<uint8>(state));
+    };
     auto const release_bot = [&](uint64 id, uint32 rest_ms)
     {
         board.Clear(id);
         if (rest_ms)
             gather_rest_[id] = now_ms + rest_ms;
         if (Player* p = find(id); p && p->GetStandState() != UNIT_STAND_STATE_STAND && p->IsAlive())
-            p->SetStandState(UNIT_STAND_STATE_STAND);
+            set_stand_state(p, UNIT_STAND_STATE_STAND);
     };
     auto const dissolve = [&](GatherRing& r, char const* why)
     {
@@ -3034,13 +3040,13 @@ void WorldBotSpawner::DriveGatherings(uint32 now_ms, std::vector<Anchor> const& 
             Spot s;
             if (!p || !board.Find(id, s)) continue;
             if (p->isMoving() && p->GetStandState() != UNIT_STAND_STATE_STAND)
-                p->SetStandState(UNIT_STAND_STATE_STAND);   // called away by another rule: get up first
+                set_stand_state(p, UNIT_STAND_STATE_STAND);   // called away by another rule: get up first
             if (p->isMoving() || Dist2D(p->GetPositionX(), p->GetPositionY(), s.x, s.y) > kArrivedYards) continue;
             float const off = std::fabs(Position::NormalizeOrientation(p->GetOrientation() - s.face));
             if (off > 0.35f && off < 6.0f)
                 p->SetFacingTo(s.face);
             if (s.sit && p->GetStandState() != UNIT_STAND_STATE_SIT)
-                p->SetStandState(UNIT_STAND_STATE_SIT);
+                set_stand_state(p, UNIT_STAND_STATE_SIT);
             arrived.push_back(p);
         }
 
@@ -3088,6 +3094,13 @@ void WorldBotSpawner::DriveGatherings(uint32 now_ms, std::vector<Anchor> const& 
                 }
             }
         }
+
+        // The ring fire can appear a pass after the first bots sit: retry each pass for seated members.
+        if (r.sit)
+            for (Player* p : arrived)
+                if (p->GetStandState() == UNIT_STAND_STATE_SIT)
+                    if (WorldSession* session = p->GetSession())
+                        session->UpdateCampfireRest(UNIT_STAND_STATE_SIT);
 
         // The talk.
         if (now_ms >= r.next_line_ms)

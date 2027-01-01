@@ -579,6 +579,17 @@ public:
     uint8      last_train_level() const { return last_train_level_; }
     void       set_last_train_level(uint8 l) { last_train_level_ = l; }
 
+    // idle:trainer: the bot's learning state (level + every skill value) at its last bulk-train pass and the time of that pass. A
+    // level-up or a skill value change since then waives the per-NPC backoff in TrainerRules.cpp, so a milestone does not wait.
+    uint32     trainer_state_stamp() const { return trainer_state_stamp_; }
+    void       set_trainer_state_stamp(uint32 v) { trainer_state_stamp_ = v; }
+    uint32     trainer_state_ms() const { return trainer_state_ms_; }
+    void       set_trainer_state_ms(uint32 v) { trainer_state_ms_ = v; }
+    uint32     buy_recipe_state_stamp() const { return buy_recipe_state_stamp_; }
+    void       set_buy_recipe_state_stamp(uint32 v) { buy_recipe_state_stamp_ = v; }
+    uint32     buy_recipe_state_ms() const { return buy_recipe_state_ms_; }
+    void       set_buy_recipe_state_ms(uint32 v) { buy_recipe_state_ms_ = v; }
+
     // Owner-pinned AOE preference. When true, spec rotations should bias
     // toward AoE abilities (Multi-Shot, Whirlwind, Consecration) even on
     // single targets that COULD be hit single-target. Default false.
@@ -3050,6 +3061,8 @@ public:
                                // every tick.
         QuestAreaTrigger = 64, // target = the AreaTrigger id. idle:quest_areatrigger:in: the bot inside an exploration trigger says so as a
                                // client does (CMSG_AREA_TRIGGER), once per trigger per 5 s while the objective stays open.
+        BuyRecipes      = 65,  // target = vendor NPC guid_low. One recipe-buy pass per vendor per 5 min, waived when the bot's
+                               // learning state (level, skills, pet) changes so reaching a recipe's skill rank rechecks at once.
     };
     static constexpr uint32 kActionRetryLockoutMs = 5u * 60u * 1000u;
     // Per-kind cooldown override — most actions use the 5 min default, but
@@ -3126,13 +3139,10 @@ public:
                 // from re-firing if pet re-engaged later in a new fight.
                 return 10u * 1000u;
             case ActionKind::TrainerLearn:
-                // After one bulk-train at a trainer, suppress re-attempt
-                // at the same NPC guid for 15 min. Long enough to outlast
-                // a typical wander-away-and-back cycle and to avoid the
-                // adjacent-trainer ping-pong, short enough that a real
-                // level-up gain visiting the trainer again works after a
-                // reasonable play window.
-                return 15u * 60u * 1000u;
+                // After one bulk-train at a trainer, suppress re-attempt at the same NPC guid for 2 min (was 15: a bot standing
+                // by a profession trainer whose recipe it could learn had to idle out the whole wait). The per-guid key still
+                // stops the adjacent-trainer ping-pong, and a level-up or skill change already waives it.
+                return 2u * 60u * 1000u;
             case ActionKind::BgMount:
                 // Fast re-mount after combat dismounts; slow enough not to
                 // spam Locked mount casts on no-mount maps (WSG tunnel).
@@ -3930,6 +3940,10 @@ private:
     // trainer post-ding emits a fresh bulk-train. Prevents the auto-train
     // rule from re-emitting trainer_buy_all every tick the bot lingers.
     ObjectGuid     last_trained_trainer_;
+    uint32         trainer_state_stamp_ = 0;
+    uint32         trainer_state_ms_ = 0;
+    uint32         buy_recipe_state_stamp_ = 0;
+    uint32         buy_recipe_state_ms_ = 0;
     uint8          last_train_level_ = 0;
     bool           aoe_preference_   = false;
     bool           aoe_denied_       = false;
@@ -4357,10 +4371,26 @@ public:
     struct FishScan
     {
         uint32 at_ms = 0; float x = 0.f, y = 0.f; uint32 cast = 0; bool water = false; float angle = 0.f;
+        uint32 party_seen_ms = 0;   // the last time a real party member right beside this bot was seen fishing (15 s hysteresis)
+        bool   party_logged = false;   // [fishing_party]: the last build's party-fishing answer, to log the rising edge once
         bool spot = false; float sx = 0.f, sy = 0.f, sz = 0.f;   // the nearest known fishing water's shore (FishingState::spot)
         uint32 spot_ms = 0; float spot_from_x = 0.f, spot_from_y = 0.f;   // when and where that search ran (once a minute, or 40 y on)
         ObjectGuid pv_guid; uint32 pole_ms = 0; bool has_pole = false; uint32 pv_entry = 0, pv_item = 0, pv_price = 0; float pvx = 0.f, pvy = 0.f, pvz = 0.f;   // FishingState pole_*
     };
+    // Party cooking (idle:cook_with_party) and the cook order (idle:cook_order): the builder's record of a real party member
+    // right beside this bot casting a Cooking recipe (15 s hysteresis); the order request and its progress; whether this
+    // session's "nothing to cook" line was said yet.
+    struct CookScan
+    {
+        uint32 party_seen_ms = 0;
+        bool   party_logged = false;
+        bool   said_nothing = false;
+        uint32 order_ms = 0;                 // a "cook" order arrived (BotCommandParser) within the last 2 minutes
+        bool   order_started = false;        // the order has cast at least one recipe
+        uint32 walk_ms = 0;                  // last move to the fire emitted while out of its reach (0 = none)
+        std::vector<std::pair<uint32, uint32>> order_base;   // consumable bag counts when the order began (the cooked list)
+    };
+    CookScan& cook_scan() { return cook_scan_; }
     FishScan& fish_scan() { return fish_scan_; }
     struct FishSession
     {
@@ -4372,6 +4402,8 @@ public:
         uint32 casts = 0;
         uint32 walk_ms = 0;       // idle:fishing_walk set off for the water (0 = not walking there)
         uint32 why_ms = 0;        // [fishing_why]: this bot was last counted (once a minute per bot)
+        bool   party = false;     // the session runs with the party's real player beside it (no fixed end, only the 30 min cap)
+        uint32 party_cap_ms = 0;  // a party session never runs past this (30 min: then a fresh one needs the player still fishing)
         uint32 buy_walk_ms = 0;   // idle:fishing_buy_pole set off for the vendor (0 = not on the way)
         uint32 move_fail_ms = 0;  // the walk (to the water or the vendor) first found no way on; 0 = the last try moved
         uint32 buy_ms = 0;        // the last pole buy went out: no other for a minute (the snapshot sees the pole up to 20 s late)
@@ -4407,6 +4439,7 @@ private:
     std::vector<BotSnapshot::UpgradeListing> cached_upgrade_listings_;
     std::array<uint32, 19> ah_upgrade_bought_ms_{};   // EQUIPMENT_SLOT_END
     FishScan         fish_scan_{};
+    CookScan         cook_scan_{};
     FishSession      fish_session_{};
     bool   spellbook_diag_logged_   = false;
     uint8  spellbook_diag_level_    = 0;

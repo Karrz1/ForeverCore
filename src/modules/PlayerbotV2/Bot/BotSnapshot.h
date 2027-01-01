@@ -2842,6 +2842,7 @@ struct CraftOrderState
 struct FishingState
 {
     uint32     cast_spell   = 0;       // the Fishing cast the bot knows (0 = it can't fish)
+    bool       party        = false;   // a real player of its party fishes: the companion fishes with him (idle:fishing)
     bool       zone_ok      = false;   // its Fishing skill reaches the zone's (Classic: no catch below it)
     bool       water        = false;   // fishable water in front of it from where it stands, within the cast's range
     float      water_angle  = 0.f;     // the facing toward that water
@@ -2861,6 +2862,14 @@ struct FishingState
     float      pole_vendor_x = 0.f, pole_vendor_y = 0.f, pole_vendor_z = 0.f;
 
     void reset() { *this = FishingState{}; }
+};
+
+// Party cooking (idle:cook_with_party): a real player of this bot's party is cooking (casting a Cooking recipe) right beside it —
+// the companion cooks its own recipe too while he does.
+struct CookingState
+{
+    bool party = false;
+    void reset() { *this = CookingState{}; }
 };
 
 // The bots that like fishing: Playerbot.World.FishingShare percent of them, always the same ones (by their id).
@@ -3286,6 +3295,7 @@ struct BotSnapshot
 
     // Fishing (idle:fishing). Appended at the END (POD-append rule).
     FishingState fishing{};
+    CookingState cooking{};
 
     // ---- Recycle-pool reset (SNAPSHOT_PERF_BACKLOG.md Tier 3.1) ----
     // Returns this object to the exact state of a freshly default-constructed
@@ -3387,6 +3397,7 @@ struct BotSnapshot
         archetype.reset();
         craft_orders.reset();
         fishing.reset();
+        cooking.reset();
     }
 };
 

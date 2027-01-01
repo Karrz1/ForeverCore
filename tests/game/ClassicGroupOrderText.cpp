@@ -170,3 +170,15 @@ TEST_CASE("GroupOrder: everyday orders in every client language", "[grouporder]"
     CHECK(EverydayOrder("Wait here!") == std::string("stay"));
     CHECK(EverydayOrder("follow me") == std::string("follow"));
 }
+
+TEST_CASE("GroupOrder: companion spell list and train phrases are owner words", "[grouporder]")
+{
+    char const* phrases[] = { "spells", "your spells", "spell list", "list spells", "what spells do you know", "train" };
+    for (char const* phrase : phrases)
+    {
+        auto const order = ClassifyGroupOrder(phrase, true);
+        REQUIRE(order.has_value());
+        CHECK(*order == phrase);
+        CHECK_FALSE(ClassifyGroupOrder(phrase, false).has_value());
+    }
+}

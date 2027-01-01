@@ -419,6 +419,11 @@ Playerbot.World.Town.CraftCast = 1
 Playerbot.World.Fishing = 0
 Playerbot.World.FishingShare = 25
 
+# Companion fishing: a companion bot (a bot grouped with its player, not a free world bot) joins its player's fishing when the
+# player fishes within 35 yards of it, and stops when he stops (idle:fishing; Playerbot.World.Fishing must be on too). It never
+# walks off far for water or a pole vendor. 1 = on (default), 0 = off.
+Playerbot.Companion.Fishing = 1
+
 # TravelJumpsPerMinute: a bot running a route now and then jumps the next few yards of its own path, as players do (live captures:
 # about 3 jumps per minute of running). Only on a straight, level, dry stretch with ground under the whole jump, never in a fight,
 # in water or walking; it lands on its route and runs on. 0 = off (default), 3 = the live rate. Read at start.
@@ -1340,6 +1345,11 @@ Playerbot.Behavior.Ike3Commands = 1
 #                     "sell grey", "repair", "summon" (with its combat / instance refusals), "passive" / "aggressive" /
 #                     "defensive". Off: none of these new words is parsed (the older verbs keep working).
 Playerbot.Behavior.OwnerCommands = 1
+#   Companion.Cooking a companion cooks beside its player when the player is cooking at a fire (idle:cook_with_party), and takes
+#                     the "cook" order ("cook", "cook what you have"): it walks to a spot 2.5 yd beside a cooking fire (clear of
+#                     the flames), casts the cooking recipes whose reagents are in its bags and says the dishes in party chat
+#                     (idle:cook_order). Off: companions neither cook beside the player nor take the cook order.
+Playerbot.Companion.Cooking = 1
 #   FlyWithOwner      a player who takes a flight takes the bots of his group that stand by him (45 y) along: they board the same
 #                     route a moment later and land with him. The ones that could not board (farther off, dead, fighting) are brought
 #                     to him when he lands. Off: the bots follow him on the ground as before.
@@ -1444,6 +1454,11 @@ Playerbot.Behavior.PullDiscipline = 1
 Playerbot.Behavior.PartyBanter = 1
 Playerbot.Behavior.SocialEmotes = 1
 Playerbot.Behavior.PoliteWorldBots = 1
+#   ActionReports   1 = a companion (a bot grouped with a player) says in party chat what it just did on its own, a beat after it
+#                   happened: a recipe learned from an item or bought at a vendor, the spells a trainer taught it. Same gates as
+#                   the other chatter (Playerbot.Chatter.Enabled, a Normal or more talkative personality, a real player in the
+#                   group), with its own 2 s gap per bot so a burst reads as a few lines in a row. 0 = no action reports.
+Playerbot.Behavior.ActionReports = 1
 #   InvitePassingPlayers  1 = a world bot (no owner, level 25+, out of town) may send a group invite to a real player who
 #                     walks past within 30 yd. 0 (default) = world bots only invite other bots; a player who wants a bot in
 #                     his group invites it himself (or whispers "invite" to it).

@@ -3,6 +3,7 @@
 #include "BotIdentityRegistry.h"
 #include "BotNamePool.h"
 #include "BotCustomizationRoll.h"
+#include "BotSetupPipeline.h"
 #include "../Creator/CreatorProfessions.h"
 #include "../Services.h"
 #include "../Session/BotSession.h"
@@ -909,6 +910,7 @@ BotCharacterFactory::Result BotCharacterFactory::Create(
         if (newChar->GetPureMaxSkillValue(skill) == 0)
             newChar->SetSkill(skill, 1, 1, 75);
     }
+    Fleet::BotSetupPipeline::EnsureProfessionTools(newChar.get());
 
     // The save commits asynchronously - the call returns before the
     // INSERT INTO characters has actually landed on the DB worker. Under

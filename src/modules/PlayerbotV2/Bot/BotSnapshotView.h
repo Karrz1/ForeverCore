@@ -6,6 +6,8 @@
 #include "BotSnapshot.h"
 #include <algorithm>
 #include <deque>
+#include <utility>
+#include <vector>
 
 namespace Playerbot {
 
@@ -174,6 +176,7 @@ public:
     { return s_->auction.upgrade_listings; }
     // Fishing where the bot stands (idle:fishing).
     FishingState const& fishing() const { return s_->fishing; }
+    CookingState const& cooking() const { return s_->cooking; }
     ObjectGuid quest_share_sender() const { return s_->social_events.quest_share_sender; }
     uint32 shared_quest_id()       const { return s_->social_events.shared_quest_id; }
     uint16 food_drink_count()      const { return s_->consumables.food_drink_count; }
@@ -979,6 +982,46 @@ public:
         for (auto const& u : s_->combat.nearby_friends)
             if ((u.npc_flags & flag_mask) != 0) return &u;
         return nullptr;
+    }
+
+    // True 3D distance squared to a nearby unit. Hub-scan entries are appended unsorted, so snapshot order alone is not distance order.
+    static float npc_dist_sq(float bx, float by, float bz, NearbyUnit const& u)
+    {
+        const float dx = u.x - bx, dy = u.y - by, dz = u.z - bz;
+        return dx * dx + dy * dy + dz * dz;
+    }
+    // Server interaction range (Player::GetNPCIfCanInteractWith: creature combat reach + 4.0 yd). Hub-scan entries carry no reach.
+    static float npc_interact_dist(NearbyUnit const& u)
+    {
+        return u.combat_reach > 0.f ? u.combat_reach + 4.0f : 5.0f;
+    }
+    // Every friendly NPC carrying any of the flag bits within max_dist yards (true 3D distance), nearest first.
+    std::vector<NearbyUnit const*> npcs_with_flag_within(uint32 flag_mask, float max_dist) const
+    {
+        float bx, by, bz;
+        position(bx, by, bz);
+        const float max_sq = max_dist * max_dist;
+        std::vector<std::pair<float, NearbyUnit const*>> hits;
+        for (auto const& u : s_->combat.nearby_friends)
+        {
+            if ((u.npc_flags & flag_mask) == 0) continue;
+            const float d2 = npc_dist_sq(bx, by, bz, u);
+            if (d2 <= max_sq) hits.emplace_back(d2, &u);
+        }
+        std::stable_sort(hits.begin(), hits.end(), [](auto const& a, auto const& b) { return a.first < b.first; });
+        std::vector<NearbyUnit const*> out;
+        out.reserve(hits.size());
+        for (auto const& h : hits) out.push_back(h.second);
+        return out;
+    }
+    // Hash of what can unlock new training: level, every skill value, pet level and pet spell count.
+    uint32 learning_state_stamp() const
+    {
+        uint32 h = 2166136261u ^ uint32(s_->identity.level);
+        for (auto const& sk : s_->progression.skills)
+            h = (h ^ (uint32(sk.skill_id) * 65537u + uint32(sk.value))) * 16777619u;
+        h = (h ^ (uint32(s_->pet.pet_level) * 65537u + uint32(s_->pet.pet_spell_count))) * 16777619u;
+        return h;
     }
 
     // Group

@@ -1,8 +1,13 @@
 #include "RecipeDifficulty.h"
 #include "DB2Stores.h"
 #include "DB2Structure.h"
+#include "ItemTemplate.h"
+#include "ObjectMgr.h"
+#include "SpellInfo.h"
+#include "SpellMgr.h"
 #include <mutex>
 #include <unordered_map>
+#include <vector>
 
 namespace Playerbot {
 
@@ -40,6 +45,51 @@ RecipeMeta const* FindRecipeMeta(uint32 spell_id)
     std::call_once(g_built, BuildIndex);
     auto it = g_index.find(spell_id);
     return it == g_index.end() ? nullptr : &it->second;
+}
+
+uint32 RecipeTeachesSpellFromItem(uint32 item_entry)
+{
+    static std::mutex mx;
+    static std::unordered_map<uint32, uint32> cache;
+    std::lock_guard lk(mx);
+    auto it = cache.find(item_entry);
+    if (it != cache.end()) return it->second;
+    uint32 recipe = 0;
+    if (ItemTemplate const* tmpl = sObjectMgr->GetItemTemplate(item_entry))
+    {
+        std::vector<RecipeEffectInfo> rows;
+        rows.reserve(tmpl->Effects.size());
+        for (ItemEffectEntry const* eff : tmpl->Effects)
+        {
+            if (!eff) continue;
+            if (eff->TriggerType != ITEM_SPELLTRIGGER_ON_USE && eff->TriggerType != ITEM_SPELLTRIGGER_ON_LEARN) continue;
+            RecipeEffectInfo row;
+            row.trigger_type = eff->TriggerType == ITEM_SPELLTRIGGER_ON_USE ? kRecipeTriggerOnUse : kRecipeTriggerOnLearn;
+            row.spell_id = uint32(eff->SpellID);
+            if (row.trigger_type == kRecipeTriggerOnUse && row.spell_id != 0)
+                if (SpellInfo const* use = sSpellMgr->GetSpellInfo(row.spell_id, DIFFICULTY_NONE))
+                    for (SpellEffectInfo const& se : use->GetEffects())
+                        if (se.IsEffect(SPELL_EFFECT_LEARN_SPELL) && se.TriggerSpell)
+                        {
+                            row.use_learn_spell = uint32(se.TriggerSpell);
+                            break;
+                        }
+            rows.push_back(row);
+        }
+        recipe = ResolveRecipeSpellFromEffects(rows.data(), rows.size());
+    }
+    cache.emplace(item_entry, recipe);
+    return recipe;
+}
+
+bool ItemRecipeRequirement(uint32 item_entry, RecipeRequirement& out_req, uint32* out_recipe)
+{
+    uint32 const recipe = RecipeTeachesSpellFromItem(item_entry);
+    if (out_recipe) *out_recipe = recipe;
+    ItemTemplate const* tmpl = sObjectMgr->GetItemTemplate(item_entry);
+    RecipeMeta const* meta = recipe ? FindRecipeMeta(recipe) : nullptr;
+    out_req = ResolveRecipeRequirement(tmpl ? tmpl->GetRequiredSkill() : 0, tmpl ? tmpl->GetRequiredSkillRank() : 0, meta);
+    return recipe != 0;
 }
 
 RecipeColor ResolveRecipeColor(uint32 spell_id, uint16 current_skill)

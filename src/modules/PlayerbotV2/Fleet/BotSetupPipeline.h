@@ -147,6 +147,10 @@ public:
     // never ran distribution (manually-created test bots) also get bags.
     static void EnsureBags(Player* bot);
 
+    // Give every primary profession tool whose skill the bot knows, skipping tools already carried. Bags full is not an
+    // error: the next upkeep retries. Returns how many tools were granted.
+    static uint32 EnsureProfessionTools(Player* bot);
+
     // The spellbook of the bot's current level, as `.bot add` companions get it: class quest abilities, every class trainer
     // spell up to the level, weapon skills. DoSetLevel runs it after GiveLevel; a caller that levels the bot itself (the
     // scenario runner) must run it too, since DoSetLevel returns early for a bot already at the target level and its

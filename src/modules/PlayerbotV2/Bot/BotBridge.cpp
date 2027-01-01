@@ -833,12 +833,14 @@ struct KnownSpell { SpellItem item; uint32 id = 0; };
 // What a spell does for a player who asks, or nullptr when it is not something a reply may cast. Only plain damage on one target,
 // heals, buffs and resurrection; never anything that moves or summons people (teleports, portals, summons, hearthstone), takes
 // control of a mind, makes or opens things, kills outright, learns, tames, duels, mounts, or has a cooldown over 10 minutes.
-// The one exception is Basic Campfire (Cooking), kind "campfire", cast where the bot stands.
-constexpr uint32 kSpellBasicCampfire = 818;   // Cooking: "make a campfire"
+// The one exception is Basic Campfire (Cooking), kind "campfire": the camping spell is placed at a spot ahead (its range), the old
+// one is cast on the bot itself.
+constexpr uint32 kSpellBasicCampfire = 818;          // Cooking: "make a campfire"
+constexpr uint32 kSpellCampfireLive = 1307227u;      // Forever camping Basic Campfire (the one live players light)
 
 char const* SpellKind(SpellInfo const* info)
 {
-    if (info && info->Id == kSpellBasicCampfire)
+    if (info && (info->Id == kSpellBasicCampfire || info->Id == kSpellCampfireLive))
         return "campfire";
     if (!info || info->IsPassive() || info->HasAttribute(SPELL_ATTR0_DO_NOT_DISPLAY_SPELLBOOK_AURA_ICON_COMBAT_LOG) || info->IsProfession())
         return nullptr;
@@ -887,7 +889,9 @@ std::vector<KnownSpell> UsableSpells(Player* bot)
         if (info->IsRanked())
             if (SpellInfo const* next = info->GetNextRankSpell(); next && bot->HasSpell(next->Id))
                 continue;
-        std::string const name = info->SpellName ? std::string(info->SpellName->Str[loc]) : std::string();
+        std::string name = info->SpellName ? std::string(info->SpellName->Str[loc]) : std::string();
+        if (name.empty() && (info->Id == kSpellBasicCampfire || info->Id == kSpellCampfireLive))
+            name = "Basic Campfire";   // a campfire spell with no name row in the data still lists as the campfire it is
         std::string const key = SpellNameKey(name);
         if (key.empty() || !seen.insert(key).second)
             continue;
@@ -1488,7 +1492,38 @@ std::string RunAction(ConfigReader::BridgeConfig const& cfg, Player* bot, Player
             {
                 if (!bot->IsOutdoors())
                     return "can't make a fire indoors";
-                PushIntent(id, CastSpellIntent{ known->id, ObjectGuid::Empty });
+                // The camping Basic Campfire (1307227) builds the fire at a spot 2 to 3 yards away, the old Cooking Basic Campfire
+                // (818) is a self spell (range 0). A bot knowing both lists the name twice over: the spell list keeps one "Basic
+                // Campfire", and a ground cast of 818 at 2 yards was answered OUT_OF_RANGE, so no fire (owner 2026-12-22: "make
+                // fire doesn't work anymore"). Take 1307227 when the bot knows it; a spell with a range goes at a spot ahead,
+                // one without is cast on the bot itself. Aim at the midpoint of the spell's strict min/max range: the 2.0 yd
+                // minimum itself fails on float rounding of the destination (OUT_OF_RANGE), so 2.5 yd lies clear of both ends.
+                uint32 const spell = bot->HasSpell(kSpellCampfireLive) ? kSpellCampfireLive : known->id;
+                SpellInfo const* si = sSpellMgr->GetSpellInfo(spell, DIFFICULTY_NONE);
+                SpellRange const range = si ? si->GetMinMaxRange(true, bot) : SpellRange{};
+                if (range.Max > 0.5f)
+                {
+                    float const margin = std::min(0.25f, (range.Max - range.Min) * 0.25f);
+                    float const d = std::clamp((range.Min + range.Max) * 0.5f, range.Min + margin, range.Max - margin);
+                    float const ang = bot->GetOrientation();
+                    float const bx = bot->GetPositionX();
+                    float const by = bot->GetPositionY();
+                    float const tx = bx + d * std::cos(ang);
+                    float const ty = by + d * std::sin(ang);
+                    float tz = bot->GetPositionZ();
+                    float const gz = bot->GetMap()->GetHeight(bot->GetPhaseShift(), tx, ty, tz + 10.0f, true, 50.0f);
+                    if (gz > INVALID_HEIGHT)
+                    {
+                        float const distSq = (tx - bx) * (tx - bx) + (ty - by) * (ty - by) + (gz - tz) * (gz - tz);
+                        if (distSq > (range.Min + margin) * (range.Min + margin) &&
+                            distSq < (range.Max - margin) * (range.Max - margin))
+                            tz = gz;
+                    }
+                    if (!PushIntent(id, GroundTargetSpellIntent{ spell, tx, ty, tz }))
+                        return "I can't make a campfire right now";
+                }
+                else if (!PushIntent(id, CastSpellIntent{ spell, ObjectGuid::Empty }))
+                    return "I can't make a campfire right now";
                 detail = "making a campfire";
                 return {};
             }
@@ -2031,63 +2066,44 @@ std::string DoingText(Player* bot)
 
 std::string CarryText(Player* bot)
 {
-    std::vector<std::pair<std::string, uint32>> food, drink, potions, bandages;
-    auto add = [](std::vector<std::pair<std::string, uint32>>& list, std::string name, uint32 count)
-    {
-        for (auto& e : list)
-            if (e.first == name)
-            {
-                e.second += count;
-                return;
-            }
-        if (list.size() < 4)
-            list.emplace_back(std::move(name), count);
-    };
+    std::vector<CarryEntry> entries;
     bot->ForEachItem(ItemSearchLocation::Inventory, [&](Item* it)
     {
         ItemTemplate const* t = it ? it->GetTemplate() : nullptr;
-        if (!t || t->GetClass() != ITEM_CLASS_CONSUMABLE)
+        if (!t)
             return ItemSearchCallbackResult::Continue;
         std::string name = t->GetName(DEFAULT_LOCALE);
+        uint32 const cls = t->GetClass();
         uint32 const sub = t->GetSubClass();
-        if (sub == ITEM_SUBCLASS_FOOD_DRINK)
+        if (cls == ITEM_CLASS_CONSUMABLE)
         {
-            bool mana = false, health = false;
-            for (ItemEffectEntry const* e : t->Effects)
-                if (e)
-                    if (SpellInfo const* si = sSpellMgr->GetSpellInfo(uint32(e->SpellID), DIFFICULTY_NONE))
-                    {
-                        mana = mana || si->HasAura(SPELL_AURA_MOD_POWER_REGEN);
-                        health = health || si->HasAura(SPELL_AURA_MOD_REGEN);
-                    }
-            add(mana && !health ? drink : food, std::move(name), it->GetCount());
+            if (sub == ITEM_SUBCLASS_FOOD_DRINK)
+            {
+                bool mana = false, health = false;
+                for (ItemEffectEntry const* e : t->Effects)
+                    if (e)
+                        if (SpellInfo const* si = sSpellMgr->GetSpellInfo(uint32(e->SpellID), DIFFICULTY_NONE))
+                        {
+                            mana = mana || si->HasAura(SPELL_AURA_MOD_POWER_REGEN);
+                            health = health || si->HasAura(SPELL_AURA_MOD_REGEN);
+                        }
+                entries.push_back({mana && !health ? CarryKind::Drink : CarryKind::Food, std::move(name), it->GetCount(), true});
+            }
+            else if (sub == ITEM_SUBCLASS_POTION || sub == ITEM_SUBCLASS_ELIXIR || sub == ITEM_SUBCLASS_FLASK)
+                entries.push_back({CarryKind::Potion, std::move(name), it->GetCount(), true});
+            else if (sub == ITEM_SUBCLASS_BANDAGE)
+                entries.push_back({CarryKind::Bandage, std::move(name), it->GetCount(), true});
         }
-        else if (sub == ITEM_SUBCLASS_POTION || sub == ITEM_SUBCLASS_ELIXIR || sub == ITEM_SUBCLASS_FLASK)
-            add(potions, std::move(name), it->GetCount());
-        else if (sub == ITEM_SUBCLASS_BANDAGE)
-            add(bandages, std::move(name), it->GetCount());
+        else if (cls == ITEM_CLASS_TRADE_GOODS)
+            entries.push_back({CarryKind::Goods, std::move(name), it->GetCount(), !it->IsNotEmptyBag() && it->CanBeTraded(false, true)});
         return ItemSearchCallbackResult::Continue;
     });
-    auto list = [](char const* what, std::vector<std::pair<std::string, uint32>> const& l)
-    {
-        std::string s = std::string(what) + ": ";
-        if (l.empty())
-            return s + "none";
-        for (size_t i = 0; i < l.size(); ++i)
-            s += (i ? ", " : "") + l[i].first + (l[i].second > 1 ? " x" + std::to_string(l[i].second) : std::string());
-        return s;
-    };
-    std::string s = list("food", food) + "; " + list("drink", drink) + "; " + list("potions", potions) + "; " + list("bandages", bandages);
     auto knows = [bot](uint32 spell) { return bot->HasSpell(spell); };
-    bool const water = Classic::BestMageConjure(Classic::ConsumableKind::Drink, knows) != 0;
-    bool const bread = Classic::BestMageConjure(Classic::ConsumableKind::Food, knows) != 0;
-    if (water || bread)
-        s += std::string("; can conjure: ") + (water ? "water" : "") + (water && bread ? ", " : "") + (bread ? "food" : "");
-    // Gun promised water three times with full bags: a conjure that cannot fit makes nothing (2026-11-09).
-    uint32 const free_slots = bot->GetFreeInventorySlotCount();
-    s += free_slots ? "; free bag slots: " + std::to_string(free_slots)
-                    : std::string("; bags FULL (0 free slots): you can't conjure, make or take anything until you sell or drop something");
-    return s;
+    CarryFacts facts;
+    facts.conjure_water = Classic::BestMageConjure(Classic::ConsumableKind::Drink, knows) != 0;
+    facts.conjure_food = Classic::BestMageConjure(Classic::ConsumableKind::Food, knows) != 0;
+    facts.free_slots = bot->GetFreeInventorySlotCount();
+    return BuildCarryText(entries, facts);
 }
 
 // ---- moments (Playerbot.Bridge.Moments): the lines a bot says on its own in party, written by the program ----

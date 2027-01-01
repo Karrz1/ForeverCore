@@ -12,6 +12,7 @@
 //                                Added in pass 12 after IdleRule signature was
 //                                extended to thread GroupSnapshotView.
 
+#include <algorithm>
 #include <atomic>
 #include <cstring>
 #include <mutex>
@@ -48,6 +49,7 @@
 #include "GameObjectData.h"
 #include "ObjectMgr.h"
 #include "Item.h"
+#include "ItemTemplate.h"            // recipe items: the use spell that teaches the recipe (learnability pre-check)
 #include "SpellInfo.h"
 #include "SpellMgr.h"
 #include "Fleet/GateDuels.h"
@@ -1299,9 +1301,12 @@ static char const* FishingBlock(BotSnapshotView const& s, bool need_water)
 {
     FishingState const& f = s.fishing();
     if (!Services::Config().world_fishing() || !f.cast_spell) return "no_cast";
-    if (s.has_owner_character() || s.in_group() || s.is_in_instance() || s.in_battleground()) return "busy";
+    // A companion whose party's player fishes may fish beside him (f.party, BotSnapshotBuilder): grouped bots and a bot with a
+    // quest are held back only while nobody of the party fishes. A fight still ends the session at once (the idle state gives
+    // way to combat).
+    if ((!f.party && (s.has_owner_character() || s.in_group())) || s.is_in_instance() || s.in_battleground()) return "busy";
     if (!s.is_alive() || s.in_combat() || s.recently_in_combat(5000) || s.hp_pct() < 60) return "combat";
-    if (s.has_actionable_quest()) return "quest";
+    if (!f.party && s.has_actionable_quest()) return "quest";
     if (!FishingPoleInHand(s) && !FishingPoleInBags(s)) return "no_pole";
     if (EnemyNear(s, 30.0f)) return "enemy";
     if (need_water && !f.water && f.bobber.IsEmpty()) return f.spot ? "walk" : "no_water";
@@ -1371,15 +1376,19 @@ bool FishingGate(BotSnapshotView const& s, BotAI& ai, GroupSnapshotView const&, 
         FishWhy::Count(ai, "fishing", now_ms);
         return true;   // the fire either fishes on or ends the session (the weapon goes back on)
     }
-    if (!LikesFishing(s)) return false;
-    if (int32(now_ms - fs.next_ms) < 0)
+    FishingState const& f = s.fishing();
+    if (!f.party && !LikesFishing(s)) return false;   // a companion fishes whenever its party's player does: no liking dice
+    if (int32(now_ms - fs.next_ms) < 0)   // also the 10 s after a party session: a player who stopped is not looped on
     {
-        FishWhy::Count(ai, "rest", now_ms);
+        if (!f.party)
+            FishWhy::Count(ai, "rest", now_ms);
         return false;
     }
     char const* why = FishingBlock(s, true);
     if (why)
     {
+        if (f.party && (fs.why_ms == 0 || now_ms - fs.why_ms >= 60000u))
+            TC_LOG_INFO("playerbot.v2", "[fishing_party] {} blocked: {}", s.name(), why);
         if (std::strcmp(why, "walk") != 0)   // idle:fishing_walk counts its own
             FishWhy::Count(ai, why, now_ms);
         return false;
@@ -1399,9 +1408,15 @@ bool FishingFire(BotSnapshotView const& s, BotAI& ai, GroupSnapshotView const&, 
         fs.why_ms = why_ms;
         fs.until_ms = now_ms + kFishMinMs + h % kFishSpanMs;
         if (!fs.until_ms) fs.until_ms = 1u;
-        TC_LOG_INFO("playerbot.v2", "[fishing] {} starts fishing for {} s (map {} zone {})", s.name(), (fs.until_ms - now_ms) / 1000u,
-            s.map_id(), s.zone_id());
+        fs.party = f.party;
+        fs.party_cap_ms = f.party ? now_ms + 30u * 60u * 1000u : 0;   // at most 30 min at a stretch; a fresh session needs him still fishing
+        TC_LOG_INFO("playerbot.v2", "[fishing] {} starts fishing for {} s (map {} zone {}){}", s.name(), (fs.until_ms - now_ms) / 1000u,
+            s.map_id(), s.zone_id(), f.party ? " with the party's player" : "");
     }
+    // A companion fishes for as long as the party's player does (the fresh snapshot: when he stops CanFishHere ends it at once),
+    // for at most 30 minutes at a stretch (fs.party_cap_ms); the clock runs on while he fishes.
+    if (fs.party && f.party && int32(now_ms - fs.until_ms) >= 0)
+        fs.until_ms = std::min<uint32>(now_ms + 60000u, fs.party_cap_ms);
 
     // The end: the time is up or the spot no longer fits (a quest came up, an enemy, a fight). The weapon goes back where the pole
     // was; a slot holding the pole means the hand was empty, nothing to put back.
@@ -1417,9 +1432,10 @@ bool FishingFire(BotSnapshotView const& s, BotAI& ai, GroupSnapshotView const&, 
         TC_LOG_INFO("playerbot.v2", "[fishing] {} stops fishing after {} casts", s.name(), fs.casts);
         uint32 const rest = kFishRestMinMs + (h >> 9) % kFishRestSpanMs;
         uint32 const why_ms = fs.why_ms;
+        bool const was_party = fs.party;
         fs = BotAI::FishSession{};
         fs.why_ms = why_ms;
-        fs.next_ms = now_ms + rest;
+        fs.next_ms = was_party ? now_ms + 10000u : now_ms + rest;   // 10 s after a party session, the usual rest after a world one
         ai.set_last_rule_fired("idle:fishing_end");
         return false;   // the rest of the cascade runs this tick
     }
@@ -1498,9 +1514,15 @@ static void FishWalkGiveUp(BotSnapshotView const& s, BotAI& ai, uint32 now_ms, c
 bool FishingWalkGate(BotSnapshotView const& s, BotAI& ai, GroupSnapshotView const&, uint32 now_ms)
 {
     BotAI::FishSession& fs = ai.fish_session();
-    if (fs.until_ms != 0 || !LikesFishing(s) || int32(now_ms - fs.next_ms) < 0)
-        return false;
     FishingState const& f = s.fishing();
+    if (fs.until_ms != 0 || (!f.party && !LikesFishing(s)) || int32(now_ms - fs.next_ms) < 0)
+        return false;
+    if (f.party)
+    {
+        float px, py, pz;
+        s.position(px, py, pz);
+        if (std::hypot(f.spot_x - px, f.spot_y - py) > 40.0f) return false;   // a companion never treks across the zone for water
+    }
     if (f.water || !f.spot || FishingBlock(s, false) != nullptr)
     {
         fs.walk_ms = 0;   // at the water, or the walk no longer fits: it starts afresh next time
@@ -1609,9 +1631,18 @@ constexpr uint32 kPoleGiveUpRestMs = 30u * 60u * 1000u;
 bool FishingBuyPoleGate(BotSnapshotView const& s, BotAI& ai, GroupSnapshotView const&, uint32 now_ms)
 {
     BotAI::FishSession& fs = ai.fish_session();
-    if (fs.until_ms != 0 || !LikesFishing(s) || int32(now_ms - fs.next_ms) < 0)
-        return false;
     FishingState const& f = s.fishing();
+    // A companion with no pole buys one while its party's player fishes: only when it has none in bags or hand (f.has_pole),
+    // one pole (count 1), only with its own gold (the check below), and only from a vendor near the fishing spot (120 y): it
+    // never walks off far and never buys a second pole.
+    if (fs.until_ms != 0 || (!f.party && !LikesFishing(s)) || int32(now_ms - fs.next_ms) < 0)
+        return false;
+    if (f.party)
+    {
+        float px, py, pz;
+        s.position(px, py, pz);
+        if (std::hypot(f.pole_vendor_x - px, f.pole_vendor_y - py) > 120.0f) return false;
+    }
     char const* why = FishingBlock(s, false);
     if (f.has_pole || f.pole_item == 0 || !why || std::strcmp(why, "no_pole") != 0 || s.gold() < int32(f.pole_price))
     {
@@ -2946,14 +2977,28 @@ bool CampfireFire(BotSnapshotView const& s, BotAI& ai, GroupSnapshotView const&,
     auto const& known = s.raw().spellbook.known_spells;
     if (!std::binary_search(known.begin(), known.end(), spell))
         emit.learn_spell(spell);
-    if (SpellInfo const* info = sSpellMgr->GetSpellInfo(spell, DIFFICULTY_NONE))
+    SpellInfo const* info = sSpellMgr->GetSpellInfo(spell, DIFFICULTY_NONE);
+    if (info)
         for (size_t i = 0; i < info->Reagent.size(); ++i)
             if (info->Reagent[i] > 0 && info->ReagentCount[i] > 0)
                 emit.give_item(uint32(info->Reagent[i]), uint16(info->ReagentCount[i]));
-    emit.cast(spell);
-    V2::TownLife::Counters().campfires.fetch_add(1, std::memory_order_relaxed);
     float bx, by, bz;
     s.position(bx, by, bz);
+    // A spot ahead of the bot, not its own feet: the camping campfire builds at a place 2 to 3 yd away and cast on the caster
+    // the server answered OUT_OF_RANGE (owner 2026-12-21). Aim at the midpoint of that range: the 2.0 yd minimum itself fails
+    // on float rounding of the destination (2.5 yd for 1307227). Keep 1.5 yd for the old Cooking self spell (818).
+    float d = 1.5f;
+    if (info)
+    {
+        SpellRange const range = info->GetMinMaxRange(true);
+        if (range.Max > 0.5f)
+        {
+            float const margin = std::min(0.25f, (range.Max - range.Min) * 0.25f);
+            d = std::clamp((range.Min + range.Max) * 0.5f, range.Min + margin, range.Max - margin);
+        }
+    }
+    emit.cast_at(spell, bx + d, by, bz);
+    V2::TownLife::Counters().campfires.fetch_add(1, std::memory_order_relaxed);
     TC_LOG_INFO("playerbot.v2", "[campfire] {} L{} lights a Basic Campfire ({}) in zone {} area {} ({:.0f},{:.0f}){}", s.raw().identity.name,
                 uint32(s.level()), spell, s.zone_id(), s.raw().area.area_id, bx, by, s.raw().identity.in_rest_area ? ", rested area" : "");
     ai.set_last_rule_fired("idle:campfire");
@@ -3263,6 +3308,338 @@ bool PartyFollowFire(BotSnapshotView const& s, BotAI& ai, GroupSnapshotView cons
 }
 
 } // anonymous namespace
+
+
+// ---------- idle:buy_recipes ----------
+// Beside a vendor that sells profession recipes: buy the ones this bot can learn (API::vendor_buy_recipes checks the recipe item's
+// own skill requirement, whether it is known or already carried, and the money) - owner 2026-12-21: "the moment we get close to
+// npc with recipes, they should buy them". Every vendor within 15 yd is tried (nearest first), each once per 5 min, and a skill
+// or level milestone waives the lockout after 10 s so reaching a recipe's rank beside the vendor rechecks at once.
+constexpr float kBuyRecipesApproachYd = 15.0f;
+constexpr uint32 kBuyRecipeMilestoneFloorMs = 10000u;
+
+static bool BuyRecipeVendorUsable(BotSnapshotView const& s, BotAI& ai, NearbyUnit const& vendor, uint32 now_ms)
+{
+    if (!ai.action_recently_tried(BotAI::ActionKind::BuyRecipes, vendor.guid.GetCounter(), now_ms))
+        return true;
+    if (s.learning_state_stamp() == ai.buy_recipe_state_stamp())
+        return false;
+    return now_ms - ai.buy_recipe_state_ms() >= kBuyRecipeMilestoneFloorMs;
+}
+
+bool BuyRecipesGate(BotSnapshotView const& s, BotAI& ai, GroupSnapshotView const&, uint32)
+{
+    if (!Services::Config().companion_cooking()) return false;
+    if (!s.is_alive() || s.in_combat() || s.is_casting() || s.raw().movement.is_mounted) return false;
+    if (s.is_in_instance() || s.in_battleground()) return false;
+    const uint32 now_ms = GameTime::GetGameTimeMS();
+    for (NearbyUnit const* vendor : s.npcs_with_flag_within(UNIT_NPC_FLAG_VENDOR, kBuyRecipesApproachYd))
+        if (vendor && BuyRecipeVendorUsable(s, ai, *vendor, now_ms))
+            return true;
+    return false;
+}
+
+bool BuyRecipesFire(BotSnapshotView const& s, BotAI& ai, GroupSnapshotView const&, BotIntentEmitter& emit, uint32)
+{
+    float bx, by, bz; s.position(bx, by, bz);
+    const uint32 now_ms = GameTime::GetGameTimeMS();
+    for (NearbyUnit const* vendor : s.npcs_with_flag_within(UNIT_NPC_FLAG_VENDOR, kBuyRecipesApproachYd))
+    {
+        if (!vendor || !BuyRecipeVendorUsable(s, ai, *vendor, now_ms))
+            continue;
+        const float d2 = BotSnapshotView::npc_dist_sq(bx, by, bz, *vendor);
+        const float interact = BotSnapshotView::npc_interact_dist(*vendor);
+        if (d2 <= interact * interact)
+        {
+            emit.vendor_buy_recipes(vendor->guid);
+            ai.note_action_retry(BotAI::ActionKind::BuyRecipes, vendor->guid.GetCounter(), now_ms);
+            ai.set_buy_recipe_state_stamp(s.learning_state_stamp());
+            ai.set_buy_recipe_state_ms(now_ms);
+            ai.walk_stall_reset();
+            ai.set_last_rule_fired("idle:buy_recipes");
+            return true;
+        }
+        const uint8 strikes = ai.walk_stall_note(bx, by, now_ms);
+        if (strikes >= 3)
+        {
+            ai.note_action_retry(BotAI::ActionKind::BuyRecipes, vendor->guid.GetCounter(), now_ms);
+            ai.set_buy_recipe_state_stamp(s.learning_state_stamp());
+            ai.set_buy_recipe_state_ms(now_ms);
+            ai.walk_stall_reset();
+            continue;
+        }
+        emit.move_to(vendor->x, vendor->y, vendor->z, true);
+        ai.set_last_rule_fired("idle:buy_recipes_approach");
+        return true;
+    }
+    return false;
+}
+
+// ---------- idle:learn_recipe_any ----------
+// A recipe item in the bags (looted, traded, bought): use it at once, wherever the bot stands. The item's use spell teaches the
+// recipe; a refused use (skill too low yet, not for this class) backs off five minutes per item.
+// A recipe item this bot could actually learn: the recipe item's own skill requirement met (RecipeMeta fallback), its profession
+// trained, the recipe unknown. No retry loop on a recipe the bot can never use (owner 2026-12-21: no spamming a recipe it can't
+// learn or already learned). A recipe with no resolvable requirement is left to the one-try-an-hour retry.
+static bool RecipeItemLearnable(BotSnapshotView const& s, uint32 item_entry)
+{
+    uint32 recipe = 0;
+    RecipeRequirement req;
+    if (!ItemRecipeRequirement(item_entry, req, &recipe)) return true;
+    bool const has_skill = req.skill_line_id && s.has_skill(req.skill_line_id);
+    uint16 const skill_value = has_skill ? s.skill_value(req.skill_line_id) : 0;
+    return RecipeRequirementSatisfied(req, has_skill, skill_value, s.knows_spell(recipe), /*fail_open_unknown*/ true);
+}
+
+bool LearnRecipeAnyGate(BotSnapshotView const& s, BotAI& ai, GroupSnapshotView const&, uint32)
+{
+    if (!s.is_alive() || s.in_combat() || s.is_casting() || s.is_moving() || s.is_mounted() || s.is_stunned() || s.is_rooted()) return false;
+    if (s.is_in_instance() || s.in_battleground()) return false;
+    uint32 const now = GameTime::GetGameTimeMS();
+    for (auto const& it : s.raw().inventory.bag_items)
+    {
+        if (it.guid.IsEmpty() || it.is_quest_item || it.item_class != 9) continue;   // ITEM_CLASS_RECIPE
+        if (!RecipeItemLearnable(s, it.entry)) continue;
+        if (!ai.action_recently_tried(BotAI::ActionKind::LearnRecipe, uint64(it.entry), now)) return true;
+    }
+    return false;
+}
+
+bool LearnRecipeAnyFire(BotSnapshotView const& s, BotAI& ai, GroupSnapshotView const&, BotIntentEmitter& emit, uint32)
+{
+    uint32 const now = GameTime::GetGameTimeMS();
+    for (auto const& it : s.raw().inventory.bag_items)
+    {
+        if (it.guid.IsEmpty() || it.is_quest_item || it.item_class != 9) continue;
+        if (!RecipeItemLearnable(s, it.entry)) continue;
+        if (ai.action_recently_tried(BotAI::ActionKind::LearnRecipe, uint64(it.entry), now)) continue;
+        emit.emit(UseItemByEntryIntent{ it.entry, ObjectGuid::Empty });
+        ai.note_action_retry(BotAI::ActionKind::LearnRecipe, uint64(it.entry), now);
+        ai.set_last_rule_fired("idle:learn_recipe_any");
+        return true;
+    }
+    return false;
+}
+
+// ---------- idle:cook_with_party ----------
+// A companion whose real party member is cooking (casting a Cooking recipe) at a fire: it cooks its own recipe too, whatever its
+// bags hold the ingredients for — the cooking mirror of party fishing. Nothing to cook: it says so once per session, the line
+// worded by the bridge (BotBridge::QueueMoment) with a fixed line as the fallback.
+bool CookWithPartyGate(BotSnapshotView const& s, BotAI&, GroupSnapshotView const&, uint32)
+{
+    return Services::Config().companion_cooking() && s.cooking().party && s.is_alive() && !s.in_combat() && !s.is_casting()
+        && !s.is_mounted() && !s.is_in_instance() && !s.in_battleground();
+}
+
+bool CookWithPartyFire(BotSnapshotView const& s, BotAI& ai, GroupSnapshotView const&, BotIntentEmitter& emit, uint32)
+{
+    for (uint32 spell_id : s.known_recipes())
+    {
+        ::Playerbot::RecipeMeta const* meta = ::Playerbot::FindRecipeMeta(spell_id);
+        if (!meta || meta->skill_line_id != 185) continue;   // Cooking
+        if (!s.is_ready(spell_id) || !s.has_reagents(spell_id)) continue;
+        if (emit.cast(spell_id))
+        {
+            ai.cook_scan().said_nothing = false;
+            ai.set_last_rule_fired("idle:cook_with_party");
+            return true;
+        }
+    }
+    BotAI::CookScan& cs = ai.cook_scan();
+    if (!cs.said_nothing)
+    {
+        cs.said_nothing = true;
+        std::string const detail = "your owner (or a party member) is cooking by a fire and you have nothing to cook: no cooking recipe "
+                                   "whose ingredients are in your bags";
+        if (!BotBridge::QueueMoment(s.bot_id(), "cook", detail, "nothing to cook here, my bags have no ingredients"))
+            emit.emit(ChatIntent{ PartyChatIntent{ "nothing to cook here, my bags have no ingredients" } });
+        ai.set_last_rule_fired("idle:cook_with_party");
+    }
+    return false;   // fall through to the other idle rules
+}
+
+// ---------- idle:cook_order ----------
+// "cook" asked: cast the cooking recipes whose reagents are in the bags, one after another, while the fire is there (a failed
+// cast leaves the reagents, so a fire that went out ends at the 2 minute deadline); when nothing cookable is left, say in party
+// chat what came out of it ("cooked 2x Brilliant Smallfish, 1x Slitherskin Mackerel"), or that nothing could be cooked.
+bool CookOrderGate(BotSnapshotView const& s, BotAI& ai, GroupSnapshotView const&, uint32)
+{
+    BotAI::CookScan const& cs = ai.cook_scan();
+    if (cs.order_ms == 0 || !Services::Config().companion_cooking()) return false;
+    return s.is_alive() && !s.in_combat() && !s.is_casting() && !s.is_mounted() && !s.is_in_instance() && !s.in_battleground();
+}
+
+static std::vector<std::pair<uint32, uint32>> ConsumableCounts(BotSnapshotView const& s)
+{
+    std::vector<std::pair<uint32, uint32>> counts;
+    for (auto const& it : s.raw().inventory.bag_items)
+    {
+        if (it.guid.IsEmpty() || it.item_class != 0) continue;   // consumables: the dishes
+        bool found = false;
+        for (auto& c : counts)
+            if (c.first == it.entry) { ++c.second; found = true; break; }
+        if (!found)
+            counts.emplace_back(it.entry, 1);
+    }
+    return counts;
+}
+
+// A spot beside a fire where the bot can cook: 2.5 yd from it on the bot's side, clear of a flame trap (the campfire's burn
+// aura shows in the snapshot as a hazard object). False when no fire of that focus type stands in the snapshot.
+static bool FireSideSpot(BotSnapshotView const& s, uint32 focus_type, float& ox, float& oy, float& oz)
+{
+    float bx = 0.f, by = 0.f, bz = 0.f;
+    s.position(bx, by, bz);
+    BotSnapshot::NearbyObject const* fire = nullptr;
+    float best = 1e9f;
+    for (auto const& go : s.raw().world_objects.nearby_objects)
+    {
+        GameObjectTemplate const* info = sObjectMgr->GetGameObjectTemplate(go.entry);
+        if (!info || info->type != GAMEOBJECT_TYPE_SPELL_FOCUS || uint32(info->GetSpellFocusType()) != focus_type) continue;
+        float const d = std::hypot(go.x - bx, go.y - by);
+        if (d < best) { best = d; fire = &go; }
+    }
+    if (!fire) return false;
+    float base = std::atan2(by - fire->y, bx - fire->x);
+    if (std::hypot(fire->x - bx, fire->y - by) < 0.5f) base = 0.0f;
+    ox = fire->x + 2.5f * std::cos(base);
+    oy = fire->y + 2.5f * std::sin(base);
+    oz = fire->z;
+    for (int k = 0; k < 12; ++k)
+    {
+        float const a = base + float(k) * (float(M_PI) / 6.0f);
+        float const px = fire->x + 2.5f * std::cos(a), py = fire->y + 2.5f * std::sin(a);
+        bool bad = false;
+        for (auto const& h : s.raw().world_objects.nearby_objects)
+        {
+            if (!h.is_hazard) continue;
+            float const r = (h.hazard_radius > 0.f ? h.hazard_radius : 2.0f) + 1.0f;
+            if (std::hypot(px - h.x, py - h.y) < r) { bad = true; break; }
+        }
+        if (bad) continue;
+        ox = px; oy = py; oz = fire->z;
+        return true;
+    }
+    return true;
+}
+
+bool CookOrderFire(BotSnapshotView const& s, BotAI& ai, GroupSnapshotView const&, BotIntentEmitter& emit, uint32 now_ms)
+{
+    BotAI::CookScan& cs = ai.cook_scan();
+    if (cs.order_ms == 0) return false;
+    if (!Services::Config().companion_cooking() || now_ms - cs.order_ms > 120000u)
+    {
+        cs.order_ms = 0;
+        cs.order_started = false;
+        cs.order_base.clear();
+        return false;
+    }
+    uint32 spell_id = 0;
+    for (uint32 sid : s.known_recipes())
+    {
+        ::Playerbot::RecipeMeta const* meta = ::Playerbot::FindRecipeMeta(sid);
+        if (!meta || meta->skill_line_id != 185) continue;
+        if (!s.is_ready(sid) || !s.has_reagents(sid)) continue;
+        spell_id = sid;
+        break;
+    }
+    if (spell_id)
+    {
+        // The recipe needs a fire: at the 2.5 yd spot beside it, clear of the flames; the bot walks there when it is not at it.
+        SpellInfo const* const ssi = sSpellMgr->GetSpellInfo(spell_id, DIFFICULTY_NONE);
+        uint32 const need_focus = ssi ? ssi->RequiresSpellFocus : 0;
+        if (need_focus != 0)
+        {
+            // Cook from the spot beside the fire (2.5 yd, clear of the flames) and walk there when the bot is not at it: out of
+            // spell-focus reach, or inside the fire's burn radius where the hazard rule pushes it away mid-cast (a Basic Campfire
+            // lit at the bot's feet ended with "nothing cooked, fire didn't take").
+            float sx = 0.f, sy = 0.f, sz = 0.f;
+            bool const have_spot = FireSideSpot(s, need_focus, sx, sy, sz);
+            float bx = 0.f, by = 0.f, bz = 0.f;
+            s.position(bx, by, bz);
+            if (!have_spot && !FocusInReach(s, need_focus))
+            {
+                cs.order_ms = 0;
+                cs.order_started = false;
+                cs.order_base.clear();
+                cs.walk_ms = 0;
+                if (!BotBridge::QueueMoment(s.bot_id(), "cook", "you were asked to cook but no cooking fire is in sight",
+                        "I need a cooking fire for that"))
+                    emit.emit(ChatIntent{ PartyChatIntent{ "I need a cooking fire for that" } });
+                return false;
+            }
+            if (have_spot && std::hypot(sx - bx, sy - by) > 0.9f)
+            {
+                if (!cs.order_started)
+                {
+                    cs.order_started = true;
+                    cs.order_base = ConsumableCounts(s);
+                }
+                if (cs.walk_ms == 0 || now_ms - cs.walk_ms >= 1500u)
+                {
+                    emit.move_to(sx, sy, sz, true);
+                    cs.walk_ms = now_ms ? now_ms : 1u;
+                }
+                ai.set_last_rule_fired("idle:cook_order");
+                return true;
+            }
+        }
+        if (!cs.order_started)
+        {
+            cs.order_started = true;
+            cs.order_base = ConsumableCounts(s);
+        }
+        if (emit.cast(spell_id))
+        {
+            ai.set_last_rule_fired("idle:cook_order");
+            return true;
+        }
+        return false;
+    }
+    // Nothing cookable left: the order is done — report the dishes in party chat (the bridge words it, the text stays as fallback).
+    std::vector<std::pair<uint32, uint32>> const after = ConsumableCounts(s);
+    std::string text, detail;
+    if (cs.order_started)
+    {
+        LocaleConstant const loc = sWorld->GetDefaultDbcLocale();
+        for (auto const& a : after)
+        {
+            uint32 before = 0;
+            for (auto const& b : cs.order_base)
+                if (b.first == a.first) { before = b.second; break; }
+            if (a.second <= before) continue;
+            uint32 const made = a.second - before;
+            ItemTemplate const* tmpl = sObjectMgr->GetItemTemplate(a.first);
+            std::string const nm = tmpl ? tmpl->GetName(loc) : fmt::format("item {}", a.first);
+            if (!text.empty()) text += ", ";
+            text += fmt::format("{}x {}", made, nm);
+        }
+        if (text.empty())
+        {
+            text = "cooked nothing, the fire did not take";
+            detail = "you were asked to cook by a fire and the casts made nothing";
+        }
+        else
+        {
+            detail = "you cooked at the fire: " + text;
+            text = "cooked " + text;
+        }
+    }
+    else
+    {
+        text = "nothing to cook here, my bags have no ingredients";
+        detail = "you were asked to cook near a fire but no cooking recipe has its reagents in your bags";
+    }
+    if (!BotBridge::QueueMoment(s.bot_id(), "cook", detail, text))
+        emit.emit(ChatIntent{ PartyChatIntent{ text } });
+    cs.order_ms = 0;
+    cs.order_started = false;
+    cs.order_base.clear();
+    cs.walk_ms = 0;
+    ai.set_last_rule_fired("idle:cook_order");
+    return false;
+}
+
 
 void RegisterAmbientRules(IdleRuleRegistry& r)
 {
@@ -3621,6 +3998,42 @@ void RegisterAmbientRules(IdleRuleRegistry& r)
         rule.priority = 136;
         rule.gate     = &CampfireGate;
         rule.fire     = &CampfireFire;
+        r.register_rule(std::move(rule));
+    }
+    {
+        IdleRule rule;
+        rule.name     = "idle:buy_recipes";
+        rule.priority = 152;
+        rule.gate     = &BuyRecipesGate;
+        rule.fire     = &BuyRecipesFire;
+        rule.min_interval_ms = 4000;
+        r.register_rule(std::move(rule));
+    }
+    {
+        IdleRule rule;
+        rule.name     = "idle:learn_recipe_any";
+        rule.priority = 151;
+        rule.gate     = &LearnRecipeAnyGate;
+        rule.fire     = &LearnRecipeAnyFire;
+        rule.min_interval_ms = 2000;
+        r.register_rule(std::move(rule));
+    }
+    {
+        IdleRule rule;
+        rule.name     = "idle:cook_with_party";
+        rule.priority = 138;
+        rule.gate     = &CookWithPartyGate;
+        rule.fire     = &CookWithPartyFire;
+        rule.min_interval_ms = 2500;
+        r.register_rule(std::move(rule));
+    }
+    {
+        IdleRule rule;
+        rule.name     = "idle:cook_order";
+        rule.priority = 153;
+        rule.gate     = &CookOrderGate;
+        rule.fire     = &CookOrderFire;
+        rule.min_interval_ms = 2500;
         r.register_rule(std::move(rule));
     }
 }
