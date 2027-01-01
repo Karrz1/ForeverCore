@@ -132,6 +132,19 @@ TEST_CASE("GearSell: soulbound usable non-upgrade gear sells in its matching cat
     f.soulbound = true;
     CHECK(SellableGearCategory(f, GearSellCategory::Bop));
     CHECK(SellableGearCategory(f, GearSellCategory::Green));
+
+    f.quality = 3;          // soulbound rare stays a sell candidate when not a planner pick
+    CHECK(SellableGearCategory(f, GearSellCategory::Bop));
+    CHECK(SellableGearCategory(f, GearSellCategory::All));
+    CHECK_FALSE(SellableGearCategory(f, GearSellCategory::White));
+    CHECK_FALSE(SellableGearCategory(f, GearSellCategory::Green));
+
+    f.quality = 4;          // soulbound epic is never a Bop or All sell candidate
+    CHECK_FALSE(SellableGearCategory(f, GearSellCategory::Bop));
+    CHECK_FALSE(SellableGearCategory(f, GearSellCategory::All));
+    f.soulbound = false;
+    CHECK_FALSE(SellableGearCategory(f, GearSellCategory::Bop));
+    CHECK_FALSE(SellableGearCategory(f, GearSellCategory::All));
 }
 
 TEST_CASE("GearSell: resist gear or fight cloak holds all gear sales regardless of bind state", "[gearsell]")

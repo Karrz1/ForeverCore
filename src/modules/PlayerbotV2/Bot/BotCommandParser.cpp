@@ -1587,17 +1587,17 @@ static bool OrderSellGearCategory(Player* sender, Player* bot, GearSellCategory 
     std::string const label = GearCategoryWords(category);
     if (v.dist > 5.0f)
     {
-        uint32 const count = ::Playerbot::CountSellableGear(bot, category);
+        uint32 const count = ::Playerbot::CountSellableGear(bot, category, {});
         Push(bot, MoveToIntent{v.x, v.y, v.z, /*run=*/true});
         if (BotAI* ai = Services::Registry().ai(bid))
             ai->enter_manual(BotAI::OwnerCommand::Stay, ObjectGuid::Empty, GameTime::GetGameTimeMS());
         NoteVendorRun(bid, v.guid, sender->GetName(), {}, true, uint8(category), sender->GetGUID());
         if (count)
-            say(fmt::format("{}: walking to {} ({:.0f} yards) to sell {} {} item(s)", me, v.name, v.dist, count, label));
+            say(fmt::format("{}: walking to {} ({:.0f} yards) to sell {} {} item(s) (before equipping upgrades)", me, v.name, v.dist, count, label));
         else
             say(fmt::format("{}: walking to {} ({:.0f} yards) to sell {}", me, v.name, v.dist, label));
-        TC_LOG_INFO("playerbot.v2", "[owner_order] {} <- {}: sell {} ({} sellable) - walking {:.0f} y to {}", me, sender->GetName(),
-                    label, count, v.dist, v.name);
+        TC_LOG_INFO("playerbot.v2", "[owner_order] {} <- {}: sell {} ({} sellable before equipping upgrades) - walking {:.0f} y to {}",
+                    me, sender->GetName(), label, count, v.dist, v.name);
         return true;
     }
     uint32 picks = 0;
@@ -11264,7 +11264,7 @@ bool BotCommandParser::ProbeSellGearOrder(Player* bot, GearSellCategory category
     }
     if (v.dist > 5.0f)
     {
-        uint32 const count = ::Playerbot::CountSellableGear(bot, category);
+        uint32 const count = ::Playerbot::CountSellableGear(bot, category, {});
         Push(bot, MoveToIntent{v.x, v.y, v.z, /*run=*/true});
         if (BotAI* ai = Services::Registry().ai(bid))
             ai->enter_manual(BotAI::OwnerCommand::Stay, ObjectGuid::Empty, GameTime::GetGameTimeMS());

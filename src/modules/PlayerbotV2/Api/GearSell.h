@@ -74,7 +74,8 @@ inline bool GearSellCommon(GearSellFacts const& f)
 inline bool SellableGearCategory(GearSellFacts const& f, GearSellCategory category)
 {
     bool const common = GearSellCommon(f);
-    bool const bop = common && f.soulbound && f.quality >= 1;
+    // Soulbound sales stay capped at Rare, as the old outclassed gate was; epics and legendaries are never explicit pickups.
+    bool const bop = common && f.soulbound && f.quality >= 1 && f.quality <= 3;
     bool const white = common && f.quality == 1;
     bool const green = common && f.quality == 2;
     switch (category)

@@ -129,8 +129,8 @@ struct GreyDestroyReport
 };
 
 // Number of bag pieces an explicit gear cleanup category would sell right now (world thread). `keep` are the equip
-// planner's picks that must stay in the bags.
-uint32 CountSellableGear(Player* bot, GearSellCategory category, std::span<GearSellKeepInfo const> keep = {});
+// planner's picks that must stay in the bags; pass an empty span only for a pre-equip count.
+uint32 CountSellableGear(Player* bot, GearSellCategory category, std::span<GearSellKeepInfo const> keep);
 
 // API: thin facade over Player and friends. Constructed transiently per call
 // (cheap - just a pointer wrapper). All methods run on the world thread; calling
@@ -772,7 +772,7 @@ public:
     // Explicit gear cleanup: sells unused gear of one category to `npc` after protections (GearSell.h). `keep` are the
     // equip planner's picks from the same order; all other matching bag gear sells.
     Result sell_gear_category(ObjectGuid npc, GearSellCategory category, GearSellReport& out,
-                              std::span<GearSellKeepInfo const> keep = {});
+                              std::span<GearSellKeepInfo const> keep);
     // Destroys non-quest grey junk in the bags immediately, anywhere, with no vendor. Bags, containers and guild holds stay.
     Result destroy_grey_junk(GreyDestroyReport& out);
     // Clears bag rot until `min_free` bag slots are free, with no vendor needed (see BotTrade::kKeepFreeSlots).
