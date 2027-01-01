@@ -1274,6 +1274,18 @@ std::string PlanEquipOrder(::Playerbot::BotSnapshot const& snap, std::string con
         // shield in the off hand (a two-hander here pushed the shield off and the tank rule swapped back, every pass).
         uint8 const dst = AutoEquipSlot(spec, it.equip_slot, it.entry);
         if (dst == 0xFF) continue;
+        // A unique ring/trinket already worn on its twin slot cannot be equipped a second time: leave the
+        // duplicate out of the picks and keep list so an explicit sale clears it instead of keeping it forever.
+        if (ItemTemplate const* t = sObjectMgr->GetItemTemplate(it.entry); t && t->HasFlag(ITEM_FLAG_UNIQUE_EQUIPPABLE) &&
+            (dst == EQUIPMENT_SLOT_FINGER1 || dst == EQUIPMENT_SLOT_FINGER2 || dst == EQUIPMENT_SLOT_TRINKET1 || dst == EQUIPMENT_SLOT_TRINKET2))
+        {
+            bool const finger = dst == EQUIPMENT_SLOT_FINGER1 || dst == EQUIPMENT_SLOT_FINGER2;
+            uint8 const a = finger ? EQUIPMENT_SLOT_FINGER1 : EQUIPMENT_SLOT_TRINKET1;
+            uint8 const b = finger ? EQUIPMENT_SLOT_FINGER2 : EQUIPMENT_SLOT_TRINKET2;
+            uint8 const other = dst == a ? b : a;
+            if (other < equipped.size() && equipped[other].entry == it.entry)
+                continue;
+        }
         cands.push_back({ &it, dst });
     }
     auto score_of = [&](InventoryItem const& it, uint8 slot) -> int32
