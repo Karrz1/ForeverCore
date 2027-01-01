@@ -1486,7 +1486,7 @@ static bool IsSellJunkWords(std::string const& n)
            n == "sell" || n == "sell all" || n == "sell *" || n == "sell everything";
 }
 
-static std::vector<std::string> BuyWords(std::string asked)
+static std::vector<std::string> PetOrderWords(std::string asked)
 {
     std::vector<std::string> out;
     if (size_t const a = asked.find('['); a != std::string::npos)
@@ -1764,7 +1764,7 @@ bool OwnerWordOrder(Player* sender, Player* bot, std::string const& n)
         say("Orders (whisper me, or say it in party / raid chat): follow, stay, come, summon, attack, flee, hold, resume, passive, aggressive.");
         say("Ask: who, stats, gear, quests, inv, money. Quests: accept [all], drop <quest>, turn in, share.");
         say("Town and loot: sell grey, repair, loot / loot all, report all on|off. Raid: pull, pull back, fall back, rally here, formation <x>, spacing <x>, distance <n>, assign, rti.");
-        say("Pets and selling: pet, is your pet fed, pet switch, pet revert, sell bop, sell white, sell green, sell gear, destroy grey.");
+        say("Pets: pet, is your pet fed, pet switch, pet revert.");
         say("The whole verb index: 'commands'. Address several bots: all: / tank: / healer: / dps: / <class>: / <Name>: before the order.");
         return true;
     }
@@ -1900,7 +1900,7 @@ bool OwnerWordOrder(Player* sender, Player* bot, std::string const& n)
 
     // ---- pet switch / revert and pet questions ----------------------------------------------------------------------
     {
-        std::vector<std::string> const words = BuyWords(n);
+        std::vector<std::string> const words = PetOrderWords(n);
         bool const switch_order = IsPetSwitchOrder(words);
         bool const revert_order = IsPetRevertOrder(n);
         if (switch_order || revert_order)
@@ -1925,7 +1925,7 @@ bool OwnerWordOrder(Player* sender, Player* bot, std::string const& n)
         }
     }
     {
-        std::vector<std::string> const words = BuyWords(n);
+        std::vector<std::string> const words = PetOrderWords(n);
         auto has = [&words](char const* w) { return std::find(words.begin(), words.end(), w) != words.end(); };
         bool const pet_word = has("pet") || has("pets");
         bool const feeding = has("feed") || has("feeds") || has("feeding") || has("fed") || has("food") || has("hungry") ||
