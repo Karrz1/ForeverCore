@@ -315,6 +315,10 @@ struct FeedPetIntent { uint32 food_item_entry; };
 // Permanently abandon the active hunter pet (Player::RemovePet with
 // PET_SAVE_AS_DELETED). Refused mid-combat.
 struct AbandonPetIntent {};
+// Convert the active hunter pet into the selected wild tameable beast, or restore its saved default form.
+// The outcome line is whispered to `tell`.
+struct PetSwitchIntent { ObjectGuid target; ObjectGuid tell; };
+struct PetRevertIntent { ObjectGuid tell; };
 // ---- Guild bank ----
 // All four require the bot is in a guild and `banker` is a Guild Vault
 // (GAMEOBJECT_TYPE_GUILD_BANK) in interact range.
@@ -628,7 +632,8 @@ struct HunterPetIntent
     std::variant<
         SwapPetToSlotIntent, DeleteStabledPetIntent, SummonPetByNumberIntent,
         FeedPetIntent, AbandonPetIntent, PetSetReactStateIntent,
-        PetSetCommandStateIntent, RenamePetIntent, PetToggleAutocastIntent
+        PetSetCommandStateIntent, RenamePetIntent, PetToggleAutocastIntent,
+        PetSwitchIntent, PetRevertIntent
     > op;
 };
 struct QueueIntent
@@ -833,7 +838,9 @@ auto WrapForIntentBody(T&& body)
                        std::is_same_v<U, PetSetReactStateIntent>   ||
                        std::is_same_v<U, PetSetCommandStateIntent> ||
                        std::is_same_v<U, RenamePetIntent>          ||
-                       std::is_same_v<U, PetToggleAutocastIntent>)
+                       std::is_same_v<U, PetToggleAutocastIntent>  ||
+                       std::is_same_v<U, PetSwitchIntent>          ||
+                       std::is_same_v<U, PetRevertIntent>)
         return HunterPetIntent{std::forward<T>(body)};
     else if constexpr (std::is_same_v<U, BgQueueIntent>             ||
                        std::is_same_v<U, BgLeaveIntent>             ||

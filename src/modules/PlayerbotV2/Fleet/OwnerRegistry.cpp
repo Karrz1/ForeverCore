@@ -21,7 +21,7 @@ auto& Db() { return CharacterDatabase; }
 size_t OwnerRegistry::LoadFromDb()
 {
     auto result = Db().Query(
-        "SELECT character_guid_low, owner_account_id, owner_player_guid, companion_saved, starter_pet_granted, gear_varied, companion_role, companion_subgroup, companion_spec, companion_order, companion_saved_by, companion_talents "
+        "SELECT character_guid_low, owner_account_id, owner_player_guid, companion_saved, starter_pet_granted, gear_varied, companion_role, companion_subgroup, companion_spec, companion_order, companion_saved_by, companion_talents, taming_chain_done "
         "FROM playerbot_v2_character "
         "WHERE owner_account_id != 0 OR companion_role != 0");
     auto gear_modes = Db().Query("SELECT owner_account_id, gear_mode FROM playerbot_v2_owner_gear");
@@ -40,6 +40,7 @@ size_t OwnerRegistry::LoadFromDb()
         } while (tactics->NextRow());
     owners_.clear();
     starter_pet_granted_.clear();
+    taming_chain_done_.clear();
     gear_varied_.clear();
     gear_varied_raid_.clear();
     declared_role_.clear();
@@ -64,6 +65,8 @@ size_t OwnerRegistry::LoadFromDb()
             owners_[bot] = b;
         if (f[4].GetUInt8() != 0)
             starter_pet_granted_.insert(bot);
+        if (f[12].GetUInt8() != 0)
+            taming_chain_done_.insert(bot);
         if (f[5].GetUInt8() != 0)
             gear_varied_.insert(bot);
         if (f[5].GetUInt8() >= 2)
@@ -255,6 +258,22 @@ void OwnerRegistry::MarkStarterPetGranted(BotId bot)
             return;
     }
     Db().DirectPExecute("UPDATE playerbot_v2_character SET starter_pet_granted = 1 WHERE character_guid_low = {}", bot);
+}
+
+bool OwnerRegistry::TamingChainDone(BotId bot) const
+{
+    std::shared_lock lk(mtx_);
+    return taming_chain_done_.contains(bot);
+}
+
+void OwnerRegistry::MarkTamingChainDone(BotId bot)
+{
+    {
+        std::unique_lock lk(mtx_);
+        if (!taming_chain_done_.insert(bot).second)
+            return;
+    }
+    Db().DirectPExecute("UPDATE playerbot_v2_character SET taming_chain_done = 1 WHERE character_guid_low = {}", bot);
 }
 
 bool OwnerRegistry::GearVariedRaid(BotId bot) const

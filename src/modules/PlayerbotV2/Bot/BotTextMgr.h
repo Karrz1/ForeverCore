@@ -189,6 +189,17 @@ void OnQuestStatusChange(Player* bot, uint32 quest_id);
 void OnCreatureKilled(Player* bot, Creature* killed);
 // The bot killed an enemy player (ike3 broadcast_killed_player).
 void OnPlayerKilled(Player* bot, Player* killed);
+
+// Action reports (Playerbot.Behavior.ActionReports): a companion (bot grouped with a real player) says in party chat what it
+// just did on its own: what a level taught it, the talent point it spent, what it sold, bought or repaired at a vendor, the
+// gear it put on, the junk it cleared from its bags. Gathering is never reported. Same gates as the ike3 broadcasts
+// (chatter on, Normal or more talkative personality, a real player in the group) and a 2 s gap per bot; the text is not a
+// text-table key. `what` is the bridge moment kind ("sell", "buy", "repair", "equip", "talent", "bag_clear", "level_up",
+// "quest") and `detail` the same event told to the model in the third person ("you sold 9 junk items to a vendor for 43s"):
+// with the bot bridge's moments on (Playerbot.Bridge.Moments) and room under MomentsPerMinute the program writes the line
+// instead, and `text` is only the fallback. `every` skips the gap: every quest taken / handed in must be named, even three
+// turn-ins at one NPC. World/map thread; pushes at most one ChatIntent.
+void OnAction(Player* bot, std::string const& what, std::string const& detail, std::string text, bool every = false);
 // `.bot dismiss`: the companion whispers its owner goodbye. The line is pushed undeferred and is
 // flushed by Module::OnPlayerLogout (FlushPendingChat) before the bot leaves the world.
 void SayGoodbye(Player* bot, Player* owner);

@@ -403,12 +403,14 @@ public:
     bool behavior_warrior_stance_dance() const { return bhv_warrior_stance_dance_; }
     bool behavior_bot_whisperable()     const { return bhv_bot_whisperable_; }
     bool chatter_conversation()         const { return chatter_conversation_; }
-    // Playerbot.ChatModel.*: bots answer whispers and party chat through a local Ollama server (off by default).
+    // Playerbot.ChatModel.*: bots answer whispers, party, guild and /say chat through a local Ollama server or the bot bridge
+    // (off by default).
     struct ChatModelConfig
     {
         bool        enable            = false;
         bool        whispers          = true;
         bool        party             = true;
+        bool        guild             = true;
         bool        say_reply         = true;
         std::string host              = "127.0.0.1";
         uint32      port              = 11434;

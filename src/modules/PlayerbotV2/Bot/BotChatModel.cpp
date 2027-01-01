@@ -247,7 +247,9 @@ std::string BuildFacts(Player* bot, V2::ConversationContext const& ctx, BotChatM
         p += " You are in " + ctx.zone + ".";
     if (!ctx.activity.empty())
         p += " Right now you are " + ctx.activity + ".";
-    if (!ctx.quest_title.empty())
+    if (!ctx.quest_facts.empty())
+        p += " Your quests: " + ctx.quest_facts + ".";
+    else if (!ctx.quest_title.empty())
         p += " One quest in your log is \"" + ctx.quest_title + "\".";
     if (!ctx.guild_name.empty())
         p += " Your guild is <" + ctx.guild_name + ">.";
@@ -264,8 +266,12 @@ std::string BuildFacts(Player* bot, V2::ConversationContext const& ctx, BotChatM
         p += " " + ctx.sender_name + (ctx.knows_sender ? ", who is in your group," : ", a player you don't know,") + " whispers you.";
     else if (channel == BotChatModel::Channel::Raid)
         p += " You are in a raid group and " + ctx.sender_name + " says something in raid chat.";
+    else if (channel == BotChatModel::Channel::Guild)
+        p += " You are in guild chat and " + ctx.sender_name + " says something in guild chat.";
     else
         p += " You are in a party and " + ctx.sender_name + " says something in party chat.";
+    if (std::string const pet = BotBridge::PetFactsText(bot); !pet.empty())
+        p += " " + pet;
     if (date)
     {
         // The server's real clock: a small model otherwise makes a date up.
@@ -317,6 +323,12 @@ bool BotChatModel::PartyOn()
 {
     auto const& c = Services::Config().chat_model();
     return c.party && (BotBridge::ChatOn() || (c.enable && !IsDown()));
+}
+
+bool BotChatModel::GuildOn()
+{
+    auto const& c = Services::Config().chat_model();
+    return c.guild && (BotBridge::ChatOn() || (c.enable && !IsDown()));
 }
 
 bool BotChatModel::SayReplyOn()
@@ -415,7 +427,7 @@ bool BotChatModel::Ask(Player* bot, Player* sender, V2::ConversationContext cons
     {
         // Same limits as the model above; the outside program answers in replies.jsonl and BotBridge says the answer.
         char const* const ch = channel == Channel::Whisper ? "whisper" : channel == Channel::Party ? "party"
-                             : channel == Channel::Raid ? "raid" : "say";
+                             : channel == Channel::Raid ? "raid" : channel == Channel::Guild ? "guild" : "say";
         // Only the facts: the program has its own rules for how to answer, the language and the bot's manner. This prompt's
         // rules went in as "facts" too, and its "say you don't know" won over them (GitHub #12).
         std::string prompt = BuildFacts(bot, ctx, channel, cfg.date_in_prompt);
@@ -547,6 +559,7 @@ void BotChatModel::DeliverReplies(uint32 now_ms)
         std::string const target = d.channel == Channel::Whisper ? "whisper to " + d.sender_name
                                  : d.channel == Channel::Party   ? std::string("party chat")
                                  : d.channel == Channel::Raid    ? std::string("raid chat")
+                                 : d.channel == Channel::Guild   ? std::string("guild chat")
                                                                  : std::string("/say");
         TC_LOG_INFO("playerbot.v2", "[conv] {} <- {} \"{}\": chat model ({} ms) -> {}: \"{}\"", d.bot_name, d.sender_name, d.question,
                     d.took_ms, target, d.answer);
@@ -574,6 +587,8 @@ void BotChatModel::DeliverReplies(uint32 now_ms)
             it.body = ChatIntent{RaidChatIntent{std::move(d.answer)}};
         else if (d.channel == Channel::Party)
             it.body = ChatIntent{PartyChatIntent{std::move(d.answer)}};
+        else if (d.channel == Channel::Guild)
+            it.body = ChatIntent{GuildChatIntent{std::move(d.answer)}};
         else
             it.body = ChatIntent{SayChatIntent{std::move(d.answer)}};
         it.defer_until_ms = now_ms + typing_ms + d.extra_delay_ms;

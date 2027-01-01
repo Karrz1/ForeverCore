@@ -1,0 +1,7 @@
+# Bot chat voice settings. Leave a value empty to fall through to the next setting or the default.
+# chat_style: default (classic bot writing styles) or grounded (clean, natural player chat)
+# typos: on or off (injected letter-swap typos). grounded forces typos off even when this is on.
+# Command line options override this file. server\BotBridge\chat.txt takes priority over chat.txt next to the program.
+# This template ships as chat.txt in the repack. Put per-server overrides in server\BotBridge\chat.txt.
+chat_style =
+typos =

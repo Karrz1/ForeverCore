@@ -138,7 +138,8 @@ void PersistOwnerOrders(Player const* p, ::Playerbot::BotAI const* ai)
         return;
     using OR = ::Playerbot::OwnerRegistry;
     uint8 const orders = (ai->loot_all() ? OR::kOwnerOrderLootAll : 0) | (ai->gather_ordered() ? OR::kOwnerOrderGather : 0) |
-        uint8((uint8(ai->ordered_stance()) << OR::kOwnerOrderStanceShift) & OR::kOwnerOrderStance);
+        uint8((uint8(ai->ordered_stance()) << OR::kOwnerOrderStanceShift) & OR::kOwnerOrderStance) |
+        OR::EncodeNothingNewReports(ai->nothing_new_reports());
     ::Playerbot::Services::Owners().SaveOwnerOrders(id, orders);
 }
 
@@ -1485,6 +1486,42 @@ static bool IsSellJunkWords(std::string const& n)
            n == "sell" || n == "sell all" || n == "sell *" || n == "sell everything";
 }
 
+static std::vector<std::string> PetOrderWords(std::string asked)
+{
+    std::vector<std::string> out;
+    if (size_t const a = asked.find('['); a != std::string::npos)
+        if (size_t const b = asked.find(']', a); b != std::string::npos)
+            asked = asked.substr(a + 1, b - a - 1);
+    std::string w;
+    for (unsigned char c : asked)
+    {
+        if (std::isalnum(c) || c >= 0x80) w += char(std::tolower(c));
+        else if (!w.empty()) { out.push_back(w); w.clear(); }
+    }
+    if (!w.empty()) out.push_back(w);
+    static constexpr char const* kLead[] = { "a", "an", "the", "my", "some", "one" };
+    if (out.size() > 1)
+        for (char const* s : kLead)
+            if (out.front() == s) { out.erase(out.begin()); break; }
+    return out;
+}
+
+static bool IsPetRevertOrder(std::string const& n)
+{
+    return n == "pet revert" || n == "pet default" || n == "pet back" || n == "pet original" ||
+           n == "restore pet" || n == "restore your pet" || n == "restore your old pet" ||
+           n == "bring back your pet" || n == "bring back your old pet" || n == "old pet back" || n == "your old pet";
+}
+
+static bool IsPetSwitchOrder(std::vector<std::string> const& words)
+{
+    auto has = [&words](char const* w) { return std::find(words.begin(), words.end(), w) != words.end(); };
+    bool const pet_or_beast = has("pet") || has("pets") || has("beast");
+    if (pet_or_beast && (has("switch") || has("change") || has("swap")))
+        return true;
+    return (has("take") || has("tame")) && (has("that") || has("this")) && (has("beast") || has("pet"));
+}
+
 // The vendor a sell order goes to: the sender's selected vendor, or the nearest the bot sees (60 yards), or the nearest friendly one
 // in the town (200 yards: a bank square, a market street).
 static VendorPick PickSellVendor(Player* sender, Player* bot)
@@ -1692,6 +1729,27 @@ bool OwnerWordOrder(Player* sender, Player* bot, std::string const& n)
         return true;
     }
 
+    if (std::optional<bool> const report = V2::ParseReportAllToggle(n))
+    {
+        BotAI* ai = Services::Registry().ai(bid);
+        if (!ai)
+            return true;
+        bool const on = *report;
+        ai->set_nothing_new_reports(on ? 1 : 0);
+        PersistOwnerOrders(bot, ai);
+        TC_LOG_INFO("playerbot.v2", "[owner_order] {} <- {}: report all {}", me, sender->GetName(), on ? "on" : "off");
+        if (!t_direct_whisper)
+        {
+            uint64 lowest = bid;
+            ForEachGroupBot(bot, [&](Player const* p) { lowest = std::min<uint64>(lowest, p->GetGUID().GetCounter()); });
+            if (bid != lowest)
+                return true;
+        }
+        say(me + (on ? ": Report all on: I'll post here when a trainer or vendor has nothing new for me."
+                     : ": Report all off: no automatic trainer or vendor updates. Whisper train, learn, or buy recipes anytime."));
+        return true;
+    }
+
     // ---- help / who -------------------------------------------------------------------------------------------------
     if (n == "help" || n == "?")
     {
@@ -1705,7 +1763,8 @@ bool OwnerWordOrder(Player* sender, Player* bot, std::string const& n)
         }
         say("Orders (whisper me, or say it in party / raid chat): follow, stay, come, summon, attack, flee, hold, resume, passive, aggressive.");
         say("Ask: who, stats, gear, quests, inv, money. Quests: accept [all], drop <quest>, turn in, share.");
-        say("Town and loot: sell grey, repair, loot / loot all. Raid: pull, pull back, fall back, rally here, formation <x>, spacing <x>, distance <n>, assign, rti.");
+        say("Town and loot: sell grey, repair, loot / loot all, report all on|off. Raid: pull, pull back, fall back, rally here, formation <x>, spacing <x>, distance <n>, assign, rti.");
+        say("Pets: pet, is your pet fed, pet switch, pet revert.");
         say("The whole verb index: 'commands'. Address several bots: all: / tank: / healer: / dps: / <class>: / <Name>: before the order.");
         return true;
     }
@@ -1837,6 +1896,84 @@ bool OwnerWordOrder(Player* sender, Player* bot, std::string const& n)
         Push(bot, RepairAllIntent{v.guid, /*from_guild_bank*/ false});
         say(fmt::format("{}: repairing at {}", me, v.name));
         return true;
+    }
+
+    // ---- pet switch / revert and pet questions ----------------------------------------------------------------------
+    {
+        std::vector<std::string> const words = PetOrderWords(n);
+        bool const switch_order = IsPetSwitchOrder(words);
+        bool const revert_order = IsPetRevertOrder(n);
+        if (switch_order || revert_order)
+        {
+            if (bot->GetClass() != CLASS_HUNTER)
+            {
+                if (t_direct_whisper)
+                    say(me + ": I am no hunter, I cannot tame a new beast.");
+                TC_LOG_INFO("playerbot.v2", "[owner_order] {} <- {}: {} -> not a hunter", me, sender->GetName(),
+                            switch_order ? "pet switch" : "pet revert");
+                return true;
+            }
+            if (switch_order)
+                Push(bot, PetSwitchIntent{sender->GetTarget(), sender->GetGUID()});
+            else
+                Push(bot, PetRevertIntent{sender->GetGUID()});
+            ++t_whisper_replies;   // the executor whispers the real result
+            TC_LOG_INFO("playerbot.v2", "[owner_order] {} <- {}: {} (target {})", me, sender->GetName(),
+                        switch_order ? "pet switch" : "pet revert",
+                        switch_order ? (sender->GetTarget().IsEmpty() ? std::string("none") : sender->GetTarget().ToString()) : std::string("-"));
+            return true;
+        }
+    }
+    {
+        std::vector<std::string> const words = PetOrderWords(n);
+        auto has = [&words](char const* w) { return std::find(words.begin(), words.end(), w) != words.end(); };
+        bool const pet_word = has("pet") || has("pets");
+        bool const feeding = has("feed") || has("feeds") || has("feeding") || has("fed") || has("food") || has("hungry") ||
+                             has("happiness") || has("happy") || has("diet") || has("eat") || has("eats") || has("eaten") ||
+                             has("need") || has("needs");
+        bool const status = has("dead") || has("died") || has("alive") || has("die") || n == "pet" || n == "your pet" || n == "pet status";
+        if (pet_word && (feeding || status))
+        {
+            if (!MayAnswerGroupQuestion(bot))
+                return true;
+            if (bot->GetClass() != CLASS_HUNTER)
+            {
+                say(me + (feeding ? ": I have no pet to feed, only hunters keep beasts." : ": I have no pet, only hunters keep beasts."));
+                return true;
+            }
+            Pet* pet = bot->GetPet();
+            if (!pet)
+            {
+                PetStable const* stable = bot->GetPetStable();
+                if (!bot->GetPetGUID().IsEmpty() || bot->GetTemporaryUnsummonedPetNumber() || (stable && stable->GetCurrentPet()))
+                {
+                    say(me + ": still waking up");
+                    return true;
+                }
+                say(me + (feeding ? ": no pet out right now, and pets stay happy on their own." : ": no pet out right now."));
+                return true;
+            }
+            if (pet->getPetType() != HUNTER_PET)
+            {
+                say(me + (feeding ? ": I have no pet to feed, only hunters keep beasts." : ": I have no pet, only hunters keep beasts."));
+                return true;
+            }
+            CreatureTemplate const* tpl = sObjectMgr->GetCreatureTemplate(pet->GetEntry());
+            CreatureFamilyEntry const* family = tpl && tpl->family ? sCreatureFamilyStore.LookupEntry(tpl->family) : nullptr;
+            std::string const family_name = family && family->Name[DEFAULT_LOCALE] && family->Name[DEFAULT_LOCALE][0]
+                ? std::string(family->Name[DEFAULT_LOCALE]) : std::string("beast");
+            if (!pet->IsAlive())
+            {
+                say(fmt::format("{}: {} is dead, not hungry. It needs Revive Pet.", me, pet->GetName()));
+                return true;
+            }
+            if (feeding)
+                say(fmt::format("{}: {} is happy and does not need feeding, pets stay happy on their own.", me, pet->GetName()));
+            else
+                say(fmt::format("{}: {} is level {} {}, {}/{} health. Happy, no feeding needed.", me, pet->GetName(),
+                                uint32(pet->GetLevel()), family_name, pet->GetHealth(), pet->GetMaxHealth()));
+            return true;
+        }
     }
 
     // ---- summon (the owner's call, with the summoning refusals) -----------------------------------------------------
@@ -3907,6 +4044,29 @@ bool BotCommandParser::DispatchSingleImpl(Player* sender, Player* bot, std::stri
     // repair, summon, invite, aggressive, defensive), ahead of the older verbs of the same name below.
     if (Services::Config().behavior_owner_commands() && OwnerWordOrder(sender, bot, normalized))
         return true;
+
+    // Pet switch/revert aliases (the canonical owner words above already handled their plain forms).
+    {
+        bool const pet_switch = cmd == "petswitch" ||
+            (cmd == "pet" && (parsed.tail == "switch" || parsed.tail == "change" || parsed.tail == "swap"));
+        bool const pet_revert = cmd == "petrevert" ||
+            (cmd == "pet" && (parsed.tail == "revert" || parsed.tail == "default" || parsed.tail == "restore"));
+        if (pet_switch || pet_revert)
+        {
+            if (bot->GetClass() != CLASS_HUNTER)
+            {
+                if (t_direct_whisper)
+                    Push(bot, WhisperIntent{sender->GetName(), bot->GetName() + ": I am no hunter, I cannot tame a new beast."});
+                return true;
+            }
+            if (pet_switch)
+                Push(bot, PetSwitchIntent{sender->GetTarget(), sender->GetGUID()});
+            else
+                Push(bot, PetRevertIntent{sender->GetGUID()});
+            ++t_whisper_replies;
+            return true;
+        }
+    }
 
     // Multi-arg commands first so the single-word matchers below don't
     // swallow a "fly 5" / "bg 2" / "auction 12345 100g" with their leading
@@ -6264,9 +6424,10 @@ bool BotCommandParser::DispatchSingleImpl(Player* sender, Player* bot, std::stri
         ai->set_aoe_preference(false);
         ai->set_aoe_denied(false);
         ai->set_gather_ordered(false);
+        ai->set_nothing_new_reports(-1);
         PersistOwnerOrders(bot, ai);
         Push(bot, WhisperIntent{sender->GetName(),
-            "Clearprefs: focus, role, follow_distance, verbose, aoe, gather reset."});
+            "Clearprefs: focus, role, follow_distance, verbose, aoe, gather, nothing-new reports reset."});
         return true;
     }
     if (cmd == "clearprefs_all" || cmd == "clearprefsall" || cmd == "clear_prefs_all")
@@ -6284,6 +6445,7 @@ bool BotCommandParser::DispatchSingleImpl(Player* sender, Player* bot, std::stri
             ai->set_aoe_preference(false);
             ai->set_aoe_denied(false);
             ai->set_gather_ordered(false);
+            ai->set_nothing_new_reports(-1);
             PersistOwnerOrders(p, ai);
         });
         Push(bot, WhisperIntent{sender->GetName(),
@@ -11011,7 +11173,7 @@ done_dispel:
         Push(bot, WhisperIntent{sender->GetName(),
             "emotes: dance, wave, salute, perform/doemote <emote_id>, lookat/face, distance/dist"});
         Push(bot, WhisperIntent{sender->GetName(),
-            "pet ext: pet (status), petattack/petatk, petcast/petspell <id> [tgt], petdismiss/dismisspet"});
+            "pet ext: pet (status), pet switch, pet revert, petattack/petatk, petcast/petspell <id> [tgt], petdismiss/dismisspet"});
         Push(bot, WhisperIntent{sender->GetName(),
             "stable: stable [list|swap <num> <slot>|summon <num>|abandon|delete <num>|feed <entry>], feed <entry>"});
         Push(bot, WhisperIntent{sender->GetName(),

@@ -4,7 +4,9 @@
 
 #include "BotChatReactor.h"
 #include "BotChatModel.h"
+#include "BotBridgeFormat.h"
 #include "BotConversation.h"
+#include "Quest/QuestOrders.h"
 #include "TownLife.h"
 #include "../Api/BotLanguage.h"
 #include "../Fleet/GateDuels.h"
@@ -451,6 +453,7 @@ V2::ConversationContext MakeConvContext(Player* bot, BotAI* ai, Player* sender)
                 break;
             }
     }
+    ctx.quest_facts = Bridge::BuildQuestFactsText(QuestOrders::LogFacts(bot));
     ctx.guild_name = bot->GetGuildName();
     static constexpr std::pair<uint32, char const*> kProfessions[] = {
         { SKILL_ALCHEMY, "alchemy" }, { SKILL_BLACKSMITHING, "blacksmithing" }, { SKILL_ENCHANTING, "enchanting" },
@@ -1206,6 +1209,9 @@ void BotChatReactor::ReactGuild(Player* sender, uint64 guild_id, std::string con
     // Skip command prefixes / addon traffic that isn't social chat.
     if (msg.front() == ';' || msg.front() == '.' || msg.front() == '/') return;
 
+    // Playerbot.ChatModel: the model answers guild chat instead (ReactGuildModel, from Module::OnGuildChat).
+    if (BotChatModel::GuildOn()) return;
+
     Guild* g = sGuildMgr->GetGuildById(guild_id);
     if (!g) return;
 
@@ -1316,6 +1322,110 @@ void BotChatReactor::ReactGuild(Player* sender, uint64 guild_id, std::string con
     const uint32 jitter3   = (uint32(chosen.id) * 2654435761u) % 800u;
     it.defer_until_ms = now_ms + read_ms3 + type_ms3 + jitter3;
     Services::Intents(chosen.id).push(std::move(it));
+}
+
+// Playerbot.ChatModel guild path. Called from Module::OnGuildChat after ReactGuild (which returns early while the model
+// answers). One online guild bot answers through BotChatModel on the guild channel; a bot named in the line, the only
+// online bot in the guild, or a bot already talking with the speaker answers whatever its verbosity, other lines get one
+// bot (PartyChance) and maybe a second. No-op when the model's guild replies are off.
+void BotChatReactor::ReactGuildModel(Player* sender, uint64 guild_id, std::string const& msg)
+{
+    if (!sender || guild_id == 0 || msg.empty() || !BotChatModel::GuildOn()) return;
+    if (sender->GetSession() && sender->GetSession()->IsBot()) return;
+    if (msg.front() == ';' || msg.front() == '.' || msg.front() == '/') return;
+    const std::string norm = Normalize(msg);
+    if (norm.size() < 2) return;
+
+    Guild* g = sGuildMgr->GetGuildById(guild_id);
+    if (!g) return;
+
+    BotRegistry& reg = Services::Registry();
+    struct Candidate { Player* bot; BotAI* ai; bool addressed; bool named; };
+    std::vector<Candidate> candidates;
+    static constexpr uint32 kTalkWindowMs = 90000;
+    static std::unordered_map<uint64, uint32> s_guild_talk;   // (bot << 32 | speaker) -> when the bot was last asked; world thread
+    uint32 const now_ms = GameTime::GetGameTimeMS();
+    uint32 const sender_low = sender->GetGUID().GetCounter();
+    auto const talk_key = [sender_low](Player const* bot) { return (uint64(bot->GetGUID().GetCounter()) << 32) | uint64(sender_low); };
+    struct Heard { Player* bot; BotAI* ai; };
+    std::vector<Heard> heard;
+    for (auto const& [mguid, member] : g->GetMembers())
+    {
+        if (!member.IsOnline()) continue;
+        if (mguid == sender->GetGUID()) continue;
+        Player* mp = ObjectAccessor::FindConnectedPlayer(mguid);
+        if (!mp || !mp->GetSession() || !mp->GetSession()->IsBot()) continue;
+        if (!mp->IsAlive()) continue;
+        const BotId mid = mguid.GetCounter();
+        if (!reg.has(mid)) continue;
+        BotAI* ai = reg.ai(mid);
+        if (!ai) continue;
+        heard.push_back({mp, ai});
+    }
+    for (auto const& [member, ai] : heard)
+    {
+        const std::string first = FirstNameLower(member->GetName());
+        const bool named = first.size() >= 3 && ContainsWord(norm, first.c_str());
+        auto const talk = s_guild_talk.find(talk_key(member));
+        const bool talking = talk != s_guild_talk.end() && now_ms - talk->second < kTalkWindowMs;
+        const bool addr = named || talking || heard.size() == 1;
+        // A bot the line is said to answers whatever its verbosity; a quiet bot speaks up unprompted only QuietChance of the time.
+        if (!addr && ai->personality().verbosity <= Verbosity::Terse &&
+            urand(0, 99) >= Services::Config().chat_model().quiet_chance)
+        {
+            TC_LOG_INFO("playerbot.v2", "[conv] guild <- {} \"{}\": {} is quiet, stays out (QuietChance {}%)", sender->GetName(), msg,
+                        member->GetName(), Services::Config().chat_model().quiet_chance);
+            continue;
+        }
+        candidates.push_back({member, ai, addr, named});
+    }
+    if (candidates.empty()) return;
+    if (s_guild_talk.size() > 4096)
+        s_guild_talk.clear();
+
+    Candidate const* chosen = nullptr;
+    for (auto const& c : candidates)
+        if (c.named) { chosen = &c; break; }
+    if (!chosen)
+        for (auto const& c : candidates)
+            if (c.addressed) { chosen = &c; break; }
+    if (!chosen)
+    {
+        auto const& cfg = Services::Config().chat_model();
+        if (urand(0, 99) >= cfg.party_chance)
+        {
+            TC_LOG_INFO("playerbot.v2", "[conv] guild <- {} \"{}\": no bot named, skipped (PartyChance {}%)", sender->GetName(), msg,
+                        cfg.party_chance);
+            return;
+        }
+        static std::unordered_map<uint64, uint32> s_guild_last;   // world thread only
+        if (auto it = s_guild_last.find(guild_id); it != s_guild_last.end() && now_ms - it->second < cfg.group_cooldown_ms)
+        {
+            TC_LOG_INFO("playerbot.v2", "[conv] guild <- {} \"{}\": no bot named, skipped (GroupCooldownMs {})", sender->GetName(), msg,
+                        cfg.group_cooldown_ms);
+            return;
+        }
+        if (s_guild_last.size() > 1024)
+            s_guild_last.clear();
+        std::vector<std::pair<Player*, BotAI*>> pool;
+        for (auto const& c : candidates)
+            pool.emplace_back(c.bot, c.ai);
+        std::vector<Player*> asked;
+        if (AskOneOrTwo(std::move(pool), sender, BotChatModel::Channel::Guild, msg, &asked))
+        {
+            s_guild_last[guild_id] = now_ms ? now_ms : 1u;
+            for (Player* b : asked)
+                s_guild_talk[talk_key(b)] = now_ms;
+        }
+        else
+            TC_LOG_INFO("playerbot.v2", "[conv] guild <- {} \"{}\": no bot took it (cooldown / per-minute cap / queue)", sender->GetName(), msg);
+        return;
+    }
+    if (BotChatModel::Ask(chosen->bot, sender, MakeConvContext(chosen->bot, chosen->ai, sender), BotChatModel::Channel::Guild, msg))
+        s_guild_talk[talk_key(chosen->bot)] = now_ms;
+    else
+        TC_LOG_INFO("playerbot.v2", "[conv] guild <- {} \"{}\": {} did not take it (cooldown / per-minute cap / queue)", sender->GetName(),
+                    msg, chosen->bot->GetName());
 }
 
 namespace {

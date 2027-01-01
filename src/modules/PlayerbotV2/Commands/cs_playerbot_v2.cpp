@@ -831,6 +831,7 @@ public:
             { "formprobe",     HandleFormProbe,     rbac::RBAC_PERM_COMMAND_GM, Console::Yes },
             { "setrole",       HandleSetRole,       rbac::RBAC_PERM_COMMAND_GM, Console::Yes },
             { "petspells",     HandlePetSpells,     rbac::RBAC_PERM_COMMAND_GM, Console::Yes },
+            { "petformprobe",  HandlePetFormProbe,  rbac::RBAC_PERM_COMMAND_GM, Console::Yes },
             { "inspectprobe",  HandleInspectProbe,  rbac::RBAC_PERM_COMMAND_GM, Console::Yes },
             { "equipprobe",    HandleEquipProbe,    rbac::RBAC_PERM_COMMAND_GM, Console::Yes },
             { "pairprobe",     HandlePairProbe,     rbac::RBAC_PERM_COMMAND_GM, Console::Yes },
@@ -7592,6 +7593,104 @@ public:
         SpellCastResult const r = p->CastSpell(beast, SPELL_TAME_BEAST, false);
         handler->PSendSysMessage("tameprobe: cast 1515 on the beast: result %u%s", uint32(r), r == SPELL_CAST_OK ? " (channel started)" : "");
         TC_LOG_INFO("playerbot.v2", "[tameprobe] {} cast 1515 on entry {} result {}", p->GetName(), entry, uint32(r));
+        return true;
+    }
+
+    // .playerbot petformprobe <player> switch <creature entry> | .playerbot petformprobe <player> revert
+    // Runs the same API path as the "pet switch" / "pet revert" owner orders on a world character and prints the outcome,
+    // the reply, and the persisted character_pet, pet_spell and playerbot_v2_pet_default rows. The probe summon is despawned
+    // right after the switch. Pet reload is async: run petprobe a moment later for the live pet.
+    static bool HandlePetFormProbe(ChatHandler* handler, std::string name, std::string action, Optional<uint32> entryArg)
+    {
+        Player* p = normalizePlayerName(name) ? ObjectAccessor::FindPlayerByName(name) : nullptr;
+        if (!p || !p->IsInWorld())
+        {
+            handler->SendSysMessage("petformprobe: no such player in the world");
+            handler->SetSentErrorMessage(true);
+            return false;
+        }
+        Pet* pet = p->GetPet();
+        uint32 petNumber = pet && pet->GetCharmInfo() ? pet->GetCharmInfo()->GetPetNumber() : 0;
+        Playerbot::PetSwitchReport rep;
+        if (action == "revert")
+        {
+            rep = Playerbot::API(p).pet_revert_to_default();
+            handler->PSendSysMessage("petformprobe: revert outcome %u entry %u reply \"%s\"", uint32(rep.outcome), rep.entry, rep.reply.c_str());
+            TC_LOG_INFO("playerbot.v2", "[petformprobe] {} revert outcome {} entry {} reply {}", p->GetName(), uint32(rep.outcome), rep.entry, rep.reply);
+        }
+        else if (action == "switch")
+        {
+            if (!entryArg)
+            {
+                handler->SendSysMessage("petformprobe: needs a creature entry: petformprobe <player> switch <entry>");
+                handler->SetSentErrorMessage(true);
+                return false;
+            }
+            Position pos = p->GetPosition();
+            p->MovePosition(pos, 4.0f, 0.0f);
+            TempSummon* beast = p->GetMap()->SummonCreature(*entryArg, pos, nullptr, 60s);
+            if (!beast)
+            {
+                handler->SendSysMessage("petformprobe: the beast could not be set down");
+                handler->SetSentErrorMessage(true);
+                return false;
+            }
+            beast->SetFacingToObject(p);
+            rep = Playerbot::API(p).pet_switch_to_beast(beast->GetGUID());
+            handler->PSendSysMessage("petformprobe: switch outcome %u entry %u reply \"%s\"", uint32(rep.outcome), rep.entry, rep.reply.c_str());
+            TC_LOG_INFO("playerbot.v2", "[petformprobe] {} switch {} outcome {} entry {} reply {}", p->GetName(), *entryArg, uint32(rep.outcome), rep.entry, rep.reply);
+            beast->DespawnOrUnsummon();
+        }
+        else
+        {
+            handler->SendSysMessage("petformprobe: action must be switch or revert");
+            handler->SetSentErrorMessage(true);
+            return false;
+        }
+        if (rep.pet_number)
+            petNumber = rep.pet_number;
+        if (petNumber)
+        {
+            QueryResult row = CharacterDatabase.PQuery("SELECT entry, modelid FROM character_pet WHERE id = {}", petNumber);
+            if (row)
+            {
+                Field* f = row->Fetch();
+                handler->PSendSysMessage("petformprobe: row pet %u entry %u modelid %u", petNumber, f[0].GetUInt32(), f[1].GetUInt32());
+            }
+            else
+                handler->PSendSysMessage("petformprobe: row pet %u missing", petNumber);
+            QueryResult def = CharacterDatabase.PQuery(
+                "SELECT entry, display_id FROM playerbot_v2_pet_default WHERE character_guid_low = {} AND pet_number = {}",
+                p->GetGUID().GetCounter(), petNumber);
+            if (def)
+            {
+                Field* f = def->Fetch();
+                handler->PSendSysMessage("petformprobe: default pet %u entry %u display %u", petNumber, f[0].GetUInt32(), f[1].GetUInt32());
+            }
+            QueryResult spells = CharacterDatabase.PQuery("SELECT spell, active FROM pet_spell WHERE guid = {} ORDER BY spell", petNumber);
+            std::string list;
+            uint32 n = 0;
+            if (spells)
+            {
+                do
+                {
+                    Field* sf = spells->Fetch();
+                    list += Trinity::StringFormat("{}{}:{}", list.empty() ? "" : ", ", sf[0].GetUInt32(), sf[1].GetUInt32());
+                    ++n;
+                } while (spells->NextRow());
+            }
+            handler->PSendSysMessage("petformprobe: pet_spell rows %u: %s", n, list.c_str());
+        }
+        PetStable const* stable = p->GetPetStable();
+        if (stable)
+        {
+            if (Optional<uint32> idx = stable->GetCurrentActivePetIndex())
+                if (stable->ActivePets[*idx])
+                    handler->PSendSysMessage("petformprobe: stable current slot %u pet %u entry %u display %u", *idx,
+                        stable->ActivePets[*idx]->PetNumber, stable->ActivePets[*idx]->CreatureId, stable->ActivePets[*idx]->DisplayId);
+        }
+        Pet* live = p->GetPet();
+        handler->PSendSysMessage("petformprobe: live pet %s%s", live ? "out" : "none", live && live->IsLoading() ? " (loading)" : "");
         return true;
     }
 

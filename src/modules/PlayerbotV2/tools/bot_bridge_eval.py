@@ -137,6 +137,9 @@ def main():
     ap.add_argument("--out", default="", help="result file (default eval-<model>-<date>.json here)")
     ap.add_argument("--compare", default="", help="an earlier result file: cases that got worse are listed")
     ap.add_argument("--think", action="store_true")
+    ap.add_argument("--chat-style", choices=("default", "grounded"), default="default",
+                    help="bot chat voice: default (classic) or grounded (clean natural preset)")
+    ap.add_argument("--no-typos", action="store_true", help="turn off injected letter-swap typos")
     opts = ap.parse_args()
 
     b = load_program(opts.program)
@@ -150,7 +153,8 @@ def main():
     minds = b.Minds(os.path.join(folder, "minds"))
     replies = []
     b.write_reply = lambda _folder, reply: replies.append(reply)      # nothing goes to a server
-    run_opts = argparse.Namespace(no_swearing=True, no_typing_delay=True, workers=1)
+    run_opts = argparse.Namespace(no_swearing=True, no_typing_delay=True, workers=1,
+                                  chat_style=opts.chat_style, no_typos=opts.no_typos)
     b.log = lambda *a: None
     api_calls = []
     orig_chat = api.chat

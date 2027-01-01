@@ -31,6 +31,7 @@
 #include "OutclassedGear.h"
 #include "Bot/BotAI.h"
 #include "Bot/BotRegistry.h"
+#include "Bot/BotTextMgr.h"   // BotChatter::OnAction: the party-chat action reports (Playerbot.Behavior.ActionReports)
 #include "Fleet/GuildOrders.h"
 #include "Player.h"
 #include "Corpse.h"
@@ -82,12 +83,16 @@
 #include "Fleet/BotAccountMgr.h"   // is_pool_account: a player's own alt gets no free gold or repair
 #include "Util/ConfigReader.h"
 #include "Fleet/OwnerRegistry.h"
+#include "Fleet/HunterTamingChain.h"   // companion hunter Taming the Beast chain gate
 #include "BotTrade.h"
 #include "BotTradeShop.h"
 #include "SocialMgr.h"  // SOCIAL_FLAG_FRIEND/IGNORED for friend ops
 #include "CalendarMgr.h"  // sCalendarMgr for calendar_rsvp_all_pending
 #include "SpellAuraDefines.h"
 #include "Pet.h"
+#include "PetFormSpells.h"
+#include "PetPackets.h"
+#include "DatabaseEnv.h"
 #include "PetAI.h"
 #include "CreatureAI.h"
 #include "CharmInfo.h"
@@ -6708,6 +6713,8 @@ Result API::swap_pet_to_slot(uint32 pet_number, uint8 dst_slot)
     return Result::Ok;
 }
 
+namespace { void DeletePetDefaultForm(uint64 character_low, uint32 pet_number); }
+
 Result API::delete_stabled_pet(uint32 pet_number)
 {
     if (!p_) return Result::Other;
@@ -6738,6 +6745,7 @@ Result API::delete_stabled_pet(uint32 pet_number)
     (void)srcSlot;
 
     p_->DeletePetFromDB(pet_number);
+    DeletePetDefaultForm(p_->GetGUID().GetCounter(), pet_number);
     return Result::Ok;
 }
 
@@ -6806,6 +6814,436 @@ Result API::feed_pet(uint32 food_item_entry)
     return Result::Ok;
 }
 
+namespace
+{
+struct PetDefaultForm
+{
+    bool found = false;
+    uint32 pet_number = 0;
+    uint32 entry = 0;
+    uint32 display_id = 0;
+};
+
+PetDefaultForm ReadPetDefaultForm(uint64 character_low, uint32 pet_number)
+{
+    PetDefaultForm out;
+    if (!character_low || !pet_number)
+        return out;
+    QueryResult res = CharacterDatabase.PQuery(
+        "SELECT pet_number, entry, display_id FROM playerbot_v2_pet_default WHERE character_guid_low = {} AND pet_number = {}",
+        character_low, pet_number);
+    if (!res)
+        return out;
+    Field* f = res->Fetch();
+    out.found = true;
+    out.pet_number = f[0].GetUInt32();
+    out.entry = f[1].GetUInt32();
+    out.display_id = f[2].GetUInt32();
+    return out;
+}
+
+bool SavePetDefaultForm(uint64 character_low, uint32 pet_number, uint32 entry, uint32 display_id)
+{
+    CharacterDatabaseTransaction trans = CharacterDatabase.BeginTransaction();
+    trans->PAppend("REPLACE INTO playerbot_v2_pet_default (character_guid_low, pet_number, entry, display_id) VALUES ({}, {}, {}, {})",
+        character_low, pet_number, entry, display_id);
+    TransactionCallback cb = CharacterDatabase.AsyncCommitTransaction(trans);
+    try { return cb.m_future.get(); }
+    catch (...) { return false; }
+}
+
+void DeletePetDefaultForm(uint64 character_low, uint32 pet_number)
+{
+    if (!character_low || !pet_number)
+        return;
+    CharacterDatabase.DirectPExecute(
+        "DELETE FROM playerbot_v2_pet_default WHERE character_guid_low = {} AND pet_number = {}", character_low, pet_number);
+}
+
+struct PetSpellRow
+{
+    uint32 id = 0;
+    uint8 active = 0;
+};
+
+std::string PetFamilyName(uint32 creature_entry)
+{
+    CreatureTemplate const* tpl = creature_entry ? sObjectMgr->GetCreatureTemplate(creature_entry) : nullptr;
+    CreatureFamilyEntry const* family = tpl && tpl->family ? sCreatureFamilyStore.LookupEntry(tpl->family) : nullptr;
+    if (family)
+    {
+        std::string name = family->Name[DEFAULT_LOCALE];
+        if (!name.empty())
+            return name;
+    }
+    return "beast";
+}
+
+uint32 PetChainRankOf(uint32 spell_id)
+{
+    uint32 const first = sSpellMgr->GetFirstSpellInChain(spell_id);
+    if (!first)
+        return 0;
+    uint32 rank = 0;
+    for (uint32 cur = first; cur && cur != spell_id; cur = sSpellMgr->GetNextSpellInChain(cur))
+        ++rank;
+    return rank;
+}
+
+PetForm::Spell MakePetFormSpell(uint32 id, uint8 active)
+{
+    PetForm::Spell s;
+    s.id = id;
+    s.active = active;
+    s.cost = Pet::GetSpellTrainingPoints(id);
+    s.trainer_taught = Pet::IsTrainerTaughtPetSpell(id);
+    s.chain_first = sSpellMgr->GetFirstSpellInChain(id);
+    if (!s.chain_first)
+        s.chain_first = id;
+    s.chain_rank = PetChainRankOf(id);
+    return s;
+}
+
+uint8 PetDefaultActiveState(SpellInfo const* info)
+{
+    if (!info || !info->IsAutocastable())
+        return ACT_PASSIVE;
+    return info->IsAutocastEnabledByDefault() ? ACT_ENABLED : ACT_DISABLED;
+}
+
+std::set<uint32> PetIdentitySpellIds(uint32 creature_entry, uint8 level)
+{
+    std::set<uint32> ids;
+    if (std::vector<uint32> const* tame = Pet::GetTameSpells(creature_entry))
+        ids.insert(tame->begin(), tame->end());
+    CreatureTemplate const* tpl = sObjectMgr->GetCreatureTemplate(creature_entry);
+    if (tpl && tpl->family)
+        if (PetLevelupSpellSet const* levelup = sSpellMgr->GetPetLevelupSpellList(tpl->family))
+            for (auto const& [lvl, spellId] : *levelup)
+                if (lvl <= level && sSpellMgr->GetSpellInfo(spellId, DIFFICULTY_NONE))
+                    ids.insert(spellId);
+    if (PetDefaultSpellsEntry const* def = sSpellMgr->GetPetDefaultSpellsEntry(int32(creature_entry)))
+        for (uint32 spellId : def->spellid)
+            if (spellId)
+                if (SpellInfo const* si = sSpellMgr->GetSpellInfo(spellId, DIFFICULTY_NONE))
+                    if (si->SpellLevel <= level)
+                        ids.insert(spellId);
+    return ids;
+}
+
+bool WritePetFormRows(uint32 pet_number, uint32 entry, uint32 display_id, std::vector<PetSpellRow> const& rows)
+{
+    CharacterDatabaseTransaction trans = CharacterDatabase.BeginTransaction();
+    trans->PAppend("UPDATE character_pet SET entry = {}, modelid = {} WHERE id = {}", entry, display_id, pet_number);
+    auto del = [&](auto stmtId)
+    {
+        CharacterDatabasePreparedStatement* stmt = CharacterDatabase.GetPreparedStatement(stmtId);
+        stmt->setUInt32(0, pet_number);
+        trans->Append(stmt);
+    };
+    del(CHAR_DEL_PET_AURA_EFFECTS);
+    del(CHAR_DEL_PET_AURAS);
+    del(CHAR_DEL_PET_SPELLS);
+    del(CHAR_DEL_PET_SPELL_COOLDOWNS);
+    del(CHAR_DEL_PET_SPELL_CHARGES);
+    for (PetSpellRow const& row : rows)
+    {
+        CharacterDatabasePreparedStatement* stmt = CharacterDatabase.GetPreparedStatement(CHAR_INS_PET_SPELL);
+        stmt->setUInt32(0, pet_number);
+        stmt->setUInt32(1, row.id);
+        stmt->setUInt8(2, row.active);
+        trans->Append(stmt);
+    }
+    // The character pool commits asynchronously. Wait for this transaction so the verify reads the new rows, the
+    // rollback can never land after it, and the reload below sees the new spell rows.
+    TransactionCallback cb = CharacterDatabase.AsyncCommitTransaction(trans);
+    bool committed = false;
+    try { committed = cb.m_future.get(); }
+    catch (...) { committed = false; }
+    if (!committed)
+        return false;
+    QueryResult check = CharacterDatabase.PQuery("SELECT entry, modelid FROM character_pet WHERE id = {}", pet_number);
+    if (!check)
+        return false;
+    Field* f = check->Fetch();
+    if (f[0].GetUInt32() != entry || f[1].GetUInt32() != display_id)
+        return false;
+    std::map<uint32, uint8> expected;
+    for (PetSpellRow const& row : rows)
+        expected.emplace(row.id, row.active);
+    QueryResult spells = CharacterDatabase.PQuery("SELECT spell, active FROM pet_spell WHERE guid = {} ORDER BY spell", pet_number);
+    std::size_t seen = 0;
+    if (spells)
+    {
+        do
+        {
+            Field* sf = spells->Fetch();
+            auto it = expected.find(sf[0].GetUInt32());
+            if (it == expected.end() || it->second != sf[1].GetUInt8())
+                return false;
+            ++seen;
+        } while (spells->NextRow());
+    }
+    return seen == expected.size();
+}
+
+// Detach the live pet without SavePetToDB: that save would write the old entry/model into character_pet and its
+// insert could land after the morph update. Keep the pet's live state in its stable slot so the reload brings back
+// level, XP, loyalty, happiness, training points, action bar and name on the same pet number.
+void DetachPetForFormSwap(Player* p, Pet* pet, PetStable* stable, uint32 active_index)
+{
+    PetStable::PetInfo* info = &stable->ActivePets[active_index].value();
+    pet->FillPetInfo(info, p->GetTemporaryPetReactState());
+    pet->CombatStop();
+    pet->ExitAllAreaTriggers();
+    stable->CurrentPetIndex.reset();
+    p->SetMinion(pet, false);
+    pet->AddObjectToRemoveList();
+    pet->m_removed = true;
+    if (pet->isControlled())
+    {
+        WorldPackets::Pet::PetSpells petSpellsPacket;
+        p->SendDirectMessage(petSpellsPacket.Write());
+        if (p->GetGroup())
+            p->SetGroupUpdateFlag(GROUP_UPDATE_FLAG_PET);
+    }
+}
+
+bool ReloadMorphedPet(Player* p, uint32 active_index, uint32 pet_number, uint32 entry, uint32 display_id)
+{
+    PetStable* stable = p ? p->GetPetStable() : nullptr;
+    if (!stable || active_index >= stable->ActivePets.size() || !stable->ActivePets[active_index] ||
+        stable->ActivePets[active_index]->PetNumber != pet_number)
+        return false;
+    PetStable::PetInfo& info = *stable->ActivePets[active_index];
+    info.CreatureId = entry;
+    info.DisplayId = display_id;
+    Pet* fresh = new Pet(p);
+    if (!fresh->LoadPetFromDB(p, 0, pet_number, true))
+    {
+        delete fresh;
+        p->SetTemporaryUnsummonedPetNumber(pet_number);
+        return false;
+    }
+    return true;
+}
+
+// Morphs the active hunter pet into `new_entry`/`new_display` on the same pet number. The old form is saved and detached
+// first, then the pet row and its persistent spell rows are rewritten in one transaction, and the pet is reloaded through
+// the normal load path so family passives, attack speed and owner scaling are rebuilt for the new beast.
+bool ApplyPetForm(Player* p, Pet* pet, uint32 pet_number, uint32 active_index, uint32 new_entry, uint32 new_display)
+{
+    if (!p || !pet)
+        return false;
+    PetStable* stable = p->GetPetStable();
+    if (!stable || active_index >= stable->ActivePets.size() || !stable->ActivePets[active_index] ||
+        stable->ActivePets[active_index]->PetNumber != pet_number)
+        return false;
+    std::vector<PetForm::Spell> carried;
+    std::vector<PetSpellRow> original_rows;
+    for (auto const& [spell_id, ps] : pet->m_spells)
+    {
+        if (ps.state == PETSPELL_REMOVED || ps.type == PETSPELL_FAMILY)
+            continue;
+        original_rows.push_back(PetSpellRow{ spell_id, uint8(ps.active) });
+        carried.push_back(MakePetFormSpell(spell_id, uint8(ps.active)));
+    }
+    uint32 const level = pet->GetLevel();
+    uint32 const loyalty = pet->GetLoyaltyLevel();
+    uint32 const old_entry = pet->GetEntry();
+    uint32 const old_display = pet->GetNativeDisplayId();
+
+    std::set<uint32> const strip_set = PetIdentitySpellIds(old_entry, level);
+    std::set<uint32> const add_set = PetIdentitySpellIds(new_entry, level);
+    std::vector<uint32> strip_ids(strip_set.begin(), strip_set.end());
+    std::vector<PetForm::Spell> added;
+    for (uint32 id : add_set)
+        if (SpellInfo const* si = sSpellMgr->GetSpellInfo(id, DIFFICULTY_NONE))
+            added.push_back(MakePetFormSpell(id, PetDefaultActiveState(si)));
+    PetForm::PlanResult planned = PetForm::PlanPetFormSpells(carried, strip_ids, added, level, loyalty);
+    std::vector<PetSpellRow> rows;
+    rows.reserve(planned.spells.size());
+    for (PetForm::PlannedSpell const& r : planned.spells)
+        rows.push_back(PetSpellRow{ r.id, r.active });
+    std::size_t const stripped_count = planned.stripped.size();
+    std::size_t const budget_dropped_count = planned.budget_dropped.size();
+
+    DetachPetForFormSwap(p, pet, stable, active_index);
+    bool const committed = WritePetFormRows(pet_number, new_entry, new_display, rows);
+    if (!committed)
+    {
+        TC_LOG_ERROR("playerbot.v2", "[pet_form] {} pet {} write failed for entry {} display {}; restoring entry {} display {}",
+            p->GetName(), pet_number, new_entry, new_display, old_entry, old_display);
+        if (!WritePetFormRows(pet_number, old_entry, old_display, original_rows))
+            TC_LOG_ERROR("playerbot.v2", "[pet_form] {} pet {} rollback write failed", p->GetName(), pet_number);
+        if (!ReloadMorphedPet(p, active_index, pet_number, old_entry, old_display))
+            TC_LOG_ERROR("playerbot.v2", "[pet_form] {} pet {} rollback reload failed", p->GetName(), pet_number);
+        return false;
+    }
+    if (!ReloadMorphedPet(p, active_index, pet_number, new_entry, new_display))
+    {
+        TC_LOG_ERROR("playerbot.v2", "[pet_form] {} pet {} reload failed for entry {} display {}; kept for resummon",
+            p->GetName(), pet_number, new_entry, new_display);
+        return false;
+    }
+    TC_LOG_INFO("playerbot.v2", "[pet_form] {} pet {} entry {} display {} -> entry {} display {}: {} rows, stripped {}, budget_dropped {}",
+        p->GetName(), pet_number, old_entry, old_display, new_entry, new_display, rows.size(), stripped_count, budget_dropped_count);
+    return true;
+}
+} // anonymous namespace
+
+PetSwitchReport API::pet_switch_to_beast(ObjectGuid target)
+{
+    PetSwitchReport rep;
+    if (!p_)
+        return rep;
+    std::string const me = p_->GetName();
+    auto finish = [&](PetSwitchOutcome outcome, std::string text)
+    {
+        rep.outcome = outcome;
+        rep.reply = me + ": " + std::move(text);
+        return rep;
+    };
+    if (p_->GetClass() != CLASS_HUNTER)
+        return finish(PetSwitchOutcome::NotHunter, "I am no hunter, I cannot tame a new beast.");
+    if (!p_->IsAlive())
+        return finish(PetSwitchOutcome::BotDead, "I am dead, revive me first.");
+    if (p_->IsInCombat() || p_->HasUnitState(UNIT_STATE_CASTING) || p_->IsNonMeleeSpellCast(false, true, true))
+        return finish(PetSwitchOutcome::InCombat, "can't switch in combat, wait until we are out of combat.");
+    Pet* pet = p_->GetPet();
+    if (pet && pet->IsInCombat())
+        return finish(PetSwitchOutcome::InCombat, "can't switch in combat, wait until we are out of combat.");
+    if (!pet)
+    {
+        PetStable const* stable = p_->GetPetStable();
+        if (!p_->GetPetGUID().IsEmpty() || p_->GetTemporaryUnsummonedPetNumber() || (stable && stable->GetCurrentPet()))
+            return finish(PetSwitchOutcome::PetLoading, "my pet is still settling, try again in a moment.");
+        return finish(PetSwitchOutcome::NoPet, "no pet out right now, call one before switching.");
+    }
+    if (pet->IsLoading())
+        return finish(PetSwitchOutcome::PetLoading, "my pet is still settling, try again in a moment.");
+    if (pet->getPetType() != HUNTER_PET)
+        return finish(PetSwitchOutcome::NoPet, "no pet out right now, call one before switching.");
+    if (!pet->IsAlive())
+        return finish(PetSwitchOutcome::PetDead, pet->GetName() + std::string(" is dead, revive it first."));
+    if (target.IsEmpty())
+        return finish(PetSwitchOutcome::NoTarget, "select a wild beast first, then say pet switch.");
+    Unit* unit = ObjectAccessor::GetUnit(*p_, target);
+    if (!unit || !unit->IsAlive())
+        return finish(PetSwitchOutcome::TargetGone, "that beast is gone.");
+    if (!unit->IsCreature())
+        return finish(PetSwitchOutcome::NotWildBeast, "that is not a wild beast, target a wild tameable beast.");
+    Creature* beast = unit->ToCreature();
+    if (!beast || beast->IsPet() || beast->IsCharmed() || !beast->GetOwnerGUID().IsEmpty())
+        return finish(PetSwitchOutcome::NotWildBeast, "that is not a wild beast, target a wild tameable beast.");
+    CreatureTemplate const* tpl = beast->GetCreatureTemplate();
+    CreatureDifficulty const* diff = tpl ? tpl->GetDifficulty(DIFFICULTY_NONE) : nullptr;
+    if (!tpl || !diff || !tpl->IsTameable(p_->CanTameExoticPets(), diff))
+    {
+        if (tpl && diff && tpl->IsTameable(true, diff) && !p_->CanTameExoticPets())
+            return finish(PetSwitchOutcome::ExoticLocked, beast->GetName() + std::string(" is exotic and I cannot control exotics."));
+        return finish(PetSwitchOutcome::NotTameable, beast->GetName() + std::string(" can't be tamed, pick a wild beast."));
+    }
+    if (beast->GetLevel() > p_->GetLevel())
+        return finish(PetSwitchOutcome::TargetTooHighLevel,
+            fmt::format("{} is level {}, too high for me at {}.", beast->GetName(), uint32(beast->GetLevel()), uint32(p_->GetLevel())));
+    if (beast->GetMap() != p_->GetMap() || !beast->InSamePhase(p_))
+        return finish(PetSwitchOutcome::TargetWrongPhase, beast->GetName() + std::string(" is not in my phase or area, I can't reach it."));
+    float range = 30.0f;
+    if (SpellInfo const* tame = sSpellMgr->GetSpellInfo(1515, DIFFICULTY_NONE))
+        range = std::max(5.0f, tame->GetMaxRange(false, p_));
+    if (p_->GetDistance(beast) > range)
+        return finish(PetSwitchOutcome::TargetOutOfRange, beast->GetName() + std::string(" is too far away. Get within Tame Beast range."));
+    if (!p_->IsWithinLOSInMap(beast))
+        return finish(PetSwitchOutcome::TargetNoLineOfSight, std::string("I can't see ") + beast->GetName() + " clearly. Move into line of sight.");
+    if (beast->IsInCombat() || beast->GetVictim() || !beast->getAttackers().empty())
+        return finish(PetSwitchOutcome::TargetInCombat, "that beast is in combat, pick one that is not fighting.");
+    if (beast->GetEntry() == pet->GetEntry() && beast->GetDisplayId() == pet->GetNativeDisplayId())
+        return finish(PetSwitchOutcome::AlreadyThatBeast, pet->GetName() + std::string(" is already a ") + beast->GetName() + ".");
+
+    PetStable* stable = p_->GetPetStable();
+    CharmInfo* ci = pet->GetCharmInfo();
+    uint32 const pet_number = ci ? ci->GetPetNumber() : 0;
+    std::optional<uint32> const active_index = stable ? stable->GetCurrentActivePetIndex() : std::nullopt;
+    if (!stable || !pet_number || !active_index)
+        return finish(PetSwitchOutcome::LoadFailed, "the switch failed, my pet will come back in a moment.");
+    uint32 const new_entry = beast->GetEntry();
+    uint32 const new_display = beast->GetDisplayId();
+    uint32 const old_entry = pet->GetEntry();
+    uint32 const old_display = pet->GetNativeDisplayId();
+    std::string const pet_name = pet->GetName();
+    std::string const family = PetFamilyName(new_entry);
+
+    uint64 const char_low = p_->GetGUID().GetCounter();
+    PetDefaultForm def = ReadPetDefaultForm(char_low, pet_number);
+    if (!def.found && !SavePetDefaultForm(char_low, pet_number, old_entry, old_display))
+    {
+        TC_LOG_ERROR("playerbot.v2", "[pet_form] {} pet {} default form {} display {} was not saved; switch aborted",
+            me, pet_number, old_entry, old_display);
+        return finish(PetSwitchOutcome::LoadFailed, "the switch failed, my pet will come back in a moment.");
+    }
+
+    if (!ApplyPetForm(p_, pet, pet_number, *active_index, new_entry, new_display))
+        return finish(PetSwitchOutcome::LoadFailed, "the switch failed, my pet will come back in a moment.");
+    rep.pet_number = pet_number;
+    rep.entry = new_entry;
+    return finish(PetSwitchOutcome::Switched,
+        fmt::format("{} is now a {}. Level, name and training carry over.", pet_name, family));
+}
+
+PetSwitchReport API::pet_revert_to_default()
+{
+    PetSwitchReport rep;
+    if (!p_)
+        return rep;
+    std::string const me = p_->GetName();
+    auto finish = [&](PetSwitchOutcome outcome, std::string text)
+    {
+        rep.outcome = outcome;
+        rep.reply = me + ": " + std::move(text);
+        return rep;
+    };
+    if (p_->GetClass() != CLASS_HUNTER)
+        return finish(PetSwitchOutcome::NotHunter, "I am no hunter, I cannot tame a new beast.");
+    if (!p_->IsAlive())
+        return finish(PetSwitchOutcome::BotDead, "I am dead, revive me first.");
+    if (p_->IsInCombat() || p_->HasUnitState(UNIT_STATE_CASTING) || p_->IsNonMeleeSpellCast(false, true, true))
+        return finish(PetSwitchOutcome::InCombat, "can't switch in combat, wait until we are out of combat.");
+    Pet* pet = p_->GetPet();
+    if (pet && pet->IsInCombat())
+        return finish(PetSwitchOutcome::InCombat, "can't switch in combat, wait until we are out of combat.");
+    if (!pet)
+    {
+        PetStable const* stable = p_->GetPetStable();
+        if (!p_->GetPetGUID().IsEmpty() || p_->GetTemporaryUnsummonedPetNumber() || (stable && stable->GetCurrentPet()))
+            return finish(PetSwitchOutcome::PetLoading, "my pet is still settling, try again in a moment.");
+        return finish(PetSwitchOutcome::NoPet, "no pet out right now to revert.");
+    }
+    if (pet->IsLoading())
+        return finish(PetSwitchOutcome::PetLoading, "my pet is still settling, try again in a moment.");
+    if (pet->getPetType() != HUNTER_PET)
+        return finish(PetSwitchOutcome::NoPet, "no pet out right now to revert.");
+    if (!pet->IsAlive())
+        return finish(PetSwitchOutcome::PetDead, pet->GetName() + std::string(" is dead, revive it first."));
+
+    PetStable* stable = p_->GetPetStable();
+    CharmInfo* ci = pet->GetCharmInfo();
+    uint32 const pet_number = ci ? ci->GetPetNumber() : 0;
+    std::optional<uint32> const active_index = stable ? stable->GetCurrentActivePetIndex() : std::nullopt;
+    PetDefaultForm def = pet_number ? ReadPetDefaultForm(p_->GetGUID().GetCounter(), pet_number) : PetDefaultForm{};
+    if (!stable || !pet_number || !active_index || !def.found || !def.entry)
+        return finish(PetSwitchOutcome::NoDefault, "no original form saved to go back to.");
+    std::string const family = PetFamilyName(def.entry);
+    std::string const pet_name = pet->GetName();
+    if (pet->GetEntry() == def.entry && pet->GetNativeDisplayId() == def.display_id)
+        return finish(PetSwitchOutcome::AlreadyThatBeast, fmt::format("{} is already the original {}.", pet_name, family));
+    if (!ApplyPetForm(p_, pet, pet_number, *active_index, def.entry, def.display_id))
+        return finish(PetSwitchOutcome::LoadFailed, "the switch failed, my pet will come back in a moment.");
+    rep.pet_number = pet_number;
+    rep.entry = def.entry;
+    return finish(PetSwitchOutcome::Reverted, fmt::format("{} is back to the original {}. Level and training stay.", pet_name, family));
+}
+
 Result API::abandon_pet()
 {
     if (!p_) return Result::Other;
@@ -6815,9 +7253,11 @@ Result API::abandon_pet()
     if (pet->getPetType() != HUNTER_PET) return Result::InvalidTarget;
     if (p_->IsInCombat()) return Result::ServerRefused;
 
-    // PET_SAVE_AS_DELETED is the canonical untame path Ã¢Â€Â” RemovePet handles
+    // PET_SAVE_AS_DELETED is the canonical untame path: RemovePet handles
     // updatefield purge, character_pet row delete, and tame-skill bookkeeping.
+    uint32 const pet_number = pet->GetCharmInfo() ? pet->GetCharmInfo()->GetPetNumber() : 0;
     p_->RemovePet(pet, PET_SAVE_AS_DELETED);
+    DeletePetDefaultForm(p_->GetGUID().GetCounter(), pet_number);
     return Result::Ok;
 }
 
@@ -7388,10 +7828,19 @@ Result API::sell_trash(ObjectGuid npc)
         return ItemSearchCallbackResult::Continue;
     });
 
+    if (to_sell.empty())
+        return Result::InvalidTarget;
+    uint64 const money_before = p_->GetMoney();
     for (Item* it : to_sell)
         p_->SellItemToVendor(it, it->GetCount());
-
-    return to_sell.empty() ? Result::InvalidTarget : Result::Ok;
+    uint64 const money_after = p_->GetMoney();
+    {
+        std::string const items = fmt::format("{} junk item{}", to_sell.size(), to_sell.size() == 1 ? "" : "s");
+        std::string const money = BotTrade::FormatMoney(money_after > money_before ? money_after - money_before : 0);
+        BotChatter::OnAction(p_, "sell", fmt::format("you sold {} to a vendor for {}", items, money),
+                             fmt::format("sold {} for {}", items, money));
+    }
+    return Result::Ok;
 }
 
 // Frees bag slots with no vendor in reach, the way a player running with a group does it: the cheapest bag rot goes first (see
@@ -7429,6 +7878,13 @@ bool MakeBagRoom(Player* bot, uint32 min_free)
         ++cleared;
     }
     if (paid) bot->ModifyMoney(int64(paid), false);
+    if (cleared)
+    {
+        std::string const items = fmt::format("{} junk item{}", cleared, cleared == 1 ? "" : "s");
+        std::string const money = BotTrade::FormatMoney(paid);
+        BotChatter::OnAction(bot, "bag_clear", fmt::format("you cleared {} from your bags for {}", items, money),
+                             fmt::format("cleared {} from my bags for {}", items, money));
+    }
     TC_LOG_INFO("playerbot.v2", "[bag_room] bot={} free={} wanted={} cleared={} paid={}c rot_left={}", bot->GetGUID().GetCounter(), free_now,
         min_free, cleared, paid, rot.size() - cleared);
     if (cleared < want)
@@ -7536,6 +7992,7 @@ Result API::repair_all(ObjectGuid npc, bool from_guild_bank)
     }
 
     bool any = false;
+    uint64 spent = 0;
     for (auto const& [pos, cost] : repairables)
     {
         // Cheapest-first: once the bot can't afford the next item, every costlier
@@ -7543,7 +8000,13 @@ Result API::repair_all(ObjectGuid npc, bool from_guild_bank)
         if (!p_->HasEnoughMoney(cost))
             break;
         p_->DurabilityRepair(pos, /*takeCost*/ true, /*discountMod*/ 1.0f);
+        spent += cost;
         any = true;
+    }
+    if (any)
+    {
+        std::string const money = BotTrade::FormatMoney(spent);
+        BotChatter::OnAction(p_, "repair", fmt::format("you repaired your gear for {}", money), fmt::format("repaired my gear for {}", money));
     }
     // Locked == too poor to repair even the cheapest item; the rule treats this
     // as "tried" (5s lockout) and the bot keeps questing/earning until it can.
@@ -8662,6 +9125,13 @@ Result API::accept_quest(ObjectGuid quest_giver, uint32 quest_id)
         if (ce.begin() == ce.end() && ge.begin() == ge.end())
         { log_reject("no_ender_or_objectives", QuestRefusal::Unfinishable);  return Result::Locked; }
     }
+    // Companion hunters do not accept Taming the Beast chain quests: the login/setup reconciliation rewards them through the
+    // normal turn-in path, and the snapshot picker filters the offers. This also closes owner-order and shared-quest accepts.
+    if (V2::Fleet::IsAutoTamingHunter(p_) && V2::Fleet::IsHunterTamingQuest(quest_id))
+    {
+        log_reject("taming_chain_auto", QuestRefusal::Other);
+        return Result::Locked;
+    }
     if (!p_->CanTakeQuest(quest, true))                 { log_reject("cant_take_quest", why_cant_take_quest(quest_id)); return Result::Locked; }
     if (!p_->SatisfyQuestLog(false))                    { log_reject("quest_log_full", QuestRefusal::LogFull);          return Result::InventoryFull; }
     if (!p_->CanAddQuest(quest, true))                  { log_reject("src_item_no_bag_space", QuestRefusal::BagsFull);  return Result::InventoryFull; }
@@ -9014,6 +9484,7 @@ Result API::complete_quest(ObjectGuid quest_giver, uint32 quest_id, uint32 rewar
             if (p_->GetQuestStatus(follow_qid) != QUEST_STATUS_NONE) continue;
             Quest const* follow_q = sObjectMgr->GetQuestTemplate(follow_qid);
             if (!follow_q) continue;
+            if (V2::Fleet::IsAutoTamingHunter(p_) && V2::Fleet::IsHunterTamingQuest(follow_qid)) continue;
             if (!p_->CanTakeQuest(follow_q, false)) continue;
             if (!p_->CanAddQuest(follow_q, false)) continue;
             p_->AddQuestAndCheckCompletion(follow_q, object);
@@ -9343,6 +9814,16 @@ Result API::accept_shared_quest()
     Quest const* quest = sObjectMgr->GetQuestTemplate(quest_id);
     if (!quest) { p_->ClearQuestSharingInfo(); last_quest_refusal_ = QuestRefusal::Other; return Result::NotKnown; }
     Player* sender = ObjectAccessor::FindConnectedPlayer(sender_guid);
+    if (V2::Fleet::IsAutoTamingHunter(p_) && V2::Fleet::IsHunterTamingQuest(quest_id))
+    {
+        last_quest_refusal_ = QuestRefusal::Other;
+        TC_LOG_INFO("playerbot.v2", "[quest_share] {} refused auto-completed Taming quest {} from {}", p_->GetName(), quest_id,
+            sender ? sender->GetName() : std::string("?"));
+        if (sender)
+            sender->SendPushToPartyResponse(p_, QuestPushReason::Invalid);
+        p_->ClearQuestSharingInfo();
+        return Result::Locked;
+    }
     if (!p_->CanTakeQuest(quest, false) || !p_->CanAddQuest(quest, false))
     {
         last_quest_refusal_ = why_cant_take_quest(quest_id);
@@ -9405,16 +9886,26 @@ Result API::vendor_buy_by_category(ObjectGuid npc, uint8 item_class, uint8 item_
     // units are bought. Each call deducts gold + verifies bag space; we stop
     // on the first failure (out of money / bag full / vendor restock).
     VendorItem const* slot = items->GetItem(best_slot);
+    uint64 const money_before = p_->GetMoney();
     uint32 bought = 0;
     while (bought < total_count)
     {
         const uint32 chunk = std::min<uint32>(best_buy_count, total_count - bought);
         if (!p_->BuyItemFromVendorSlot(npc, best_slot, slot->item, chunk, NULL_BAG, NULL_SLOT))
         {
-            if (bought > 0) return Result::Ok;            // partial buy is fine
+            if (bought > 0) break;                        // partial buy is fine
             return Result::NotEnoughResource;
         }
         bought += chunk;
+    }
+    if (bought > 0)
+    {
+        ItemTemplate const* bought_tmpl = sObjectMgr->GetItemTemplate(slot->item);
+        uint64 const cost = p_->GetMoney() < money_before ? money_before - p_->GetMoney() : 0;
+        std::string const name = bought_tmpl ? bought_tmpl->GetName(sWorld->GetDefaultDbcLocale()) : std::to_string(slot->item);
+        std::string const money = BotTrade::FormatMoney(cost);
+        BotChatter::OnAction(p_, "buy", fmt::format("you bought {}x {} for {} at a vendor", bought, name, money),
+                             fmt::format("bought {}x {} for {}", bought, name, money));
     }
     return Result::Ok;
 }
@@ -9435,8 +9926,15 @@ Result API::vendor_buy_by_entry(ObjectGuid npc, uint32 item_entry, uint32 count)
     {
         VendorItem const* vi = items->GetItem(slot_i);
         if (!vi || vi->item != item_entry) continue;
+        uint64 const money_before = p_->GetMoney();
         if (!p_->BuyItemFromVendorSlot(npc, slot_i, item_entry, count, NULL_BAG, NULL_SLOT))
             return Result::ServerRefused;
+        ItemTemplate const* bought_tmpl = sObjectMgr->GetItemTemplate(item_entry);
+        uint64 const cost = p_->GetMoney() < money_before ? money_before - p_->GetMoney() : 0;
+        std::string const name = bought_tmpl ? bought_tmpl->GetName(sWorld->GetDefaultDbcLocale()) : std::to_string(item_entry);
+        std::string const money = BotTrade::FormatMoney(cost);
+        BotChatter::OnAction(p_, "buy", fmt::format("you bought {}x {} for {} at a vendor", count, name, money),
+                             fmt::format("bought {}x {} for {}", count, name, money));
         return Result::Ok;
     }
     return Result::OutOfRange;
@@ -9454,8 +9952,15 @@ Result API::vendor_buy_by_slot(ObjectGuid npc, uint32 vendor_slot, uint32 count)
     if (!slot || !slot->item) return Result::InvalidTarget;
     // BuyItemFromVendorSlot does the full checks (gold, conditions, faction,
     // inventory space, vendor restock); auto-store via NULL_BAG/NULL_SLOT.
+    uint64 const money_before = p_->GetMoney();
     if (!p_->BuyItemFromVendorSlot(npc, vendor_slot, slot->item, count, NULL_BAG, NULL_SLOT))
         return Result::ServerRefused;
+    ItemTemplate const* bought_tmpl = sObjectMgr->GetItemTemplate(slot->item);
+    uint64 const cost = p_->GetMoney() < money_before ? money_before - p_->GetMoney() : 0;
+    std::string const name = bought_tmpl ? bought_tmpl->GetName(sWorld->GetDefaultDbcLocale()) : std::to_string(slot->item);
+    std::string const money = BotTrade::FormatMoney(cost);
+    BotChatter::OnAction(p_, "buy", fmt::format("you bought {}x {} for {} at a vendor", count, name, money),
+                         fmt::format("bought {}x {} for {}", count, name, money));
     return Result::Ok;
 }
 
@@ -9800,6 +10305,7 @@ Result API::apply_talent_build(uint8 context)
 {
     if (!p_) return Result::Other;
     if (p_->IsInCombat()) return Result::Locked;
+    uint32 const ranks_before = CountActiveTraitRanks(p_);   // ActionReports: "spent a talent point" when the count grows
     if (::Playerbot::Classic::IsSingleSpecClass(p_->GetClass()))
         return apply_classic_talents();
 
@@ -9862,6 +10368,9 @@ Result API::apply_talent_build(uint8 context)
                 TC_LOG_INFO("playerbot.api",
                     "[API::talents] {} curated build (ctx {}) committed: {} ranks active",
                     p_->GetName(), uint32(context), ranks);
+                if (ranks > ranks_before)
+                    BotChatter::OnAction(p_, "talent", fmt::format("you spent a talent point ({} placed now)", ranks),
+                                         fmt::format("spent a talent point ({} placed)", ranks));
                 return ranks > 0 ? Result::Ok : Result::Locked;
             }
             new_cfg = WorldPackets::Traits::TraitConfig(*active);   // reset before starter fallback
@@ -9877,6 +10386,9 @@ Result API::apply_talent_build(uint8 context)
         TC_LOG_INFO("playerbot.api",
             "[API::talents] {} starter build (ctx {} fallback) committed: {} ranks active",
             p_->GetName(), uint32(context), ranks);
+        if (ranks > ranks_before)
+            BotChatter::OnAction(p_, "talent", fmt::format("you spent a talent point ({} placed now)", ranks),
+                                 fmt::format("spent a talent point ({} placed)", ranks));
         return ranks > 0 ? Result::Ok : Result::Locked;
     }
 }
@@ -10089,6 +10601,7 @@ Result API::apply_classic_talents()
 {
     if (!p_) return Result::Other;
     if (p_->IsInCombat()) return Result::Locked;
+    uint32 const ranks_before = CountActiveTraitRanks(p_);   // ActionReports: compare after the commit below
 
     UF::TraitConfig const* active = p_->GetTraitConfig(p_->m_activePlayerData->ActiveCombatTraitConfigID);
     if (!active) return Result::NotKnown;
@@ -10501,7 +11014,16 @@ Result API::apply_classic_talents()
                         heldRanks += fmt::format("{}{}={}/{}", heldRanks.empty() ? "" : ", ", n, e.Rank, node->MaxRanks);
 
     if (!already)
+    {
         p_->UpdateTraitConfig(std::move(cfg), 0, /*withCastTime*/ false);
+        uint32 const ranks_now = CountActiveTraitRanks(p_);
+        if (ranks_now > ranks_before)
+        {
+            uint32 const delta = ranks_now - ranks_before;
+            BotChatter::OnAction(p_, "talent", fmt::format("you spent {} talent point{} ({} placed now)", delta, delta == 1 ? "" : "s", ranks_now),
+                                 fmt::format("spent {} talent point{} ({} placed)", delta, delta == 1 ? "" : "s", ranks_now));
+        }
+    }
     if (!unresolved.empty() && p_->GetLevel() >= 60)
     {
         // once per class and process: the names the client data gives this class's talents, to correct the build's
@@ -12640,8 +13162,25 @@ uint32 API::learn_class_quest_spells_free()
     if (p_->GetClass() != CLASS_HUNTER || level < 10)
         return learned;
 
-    for (uint32 spellId : kHunterPetSpells)
-        learn(spellId, nullptr);
+    // Bot hunters never visit a trainer or play the Taming quests, and the class-quest loop above does not grant four
+    // of the pet bar spells in this data: live hunter characters held only Call Pet and Tame Beast. Teach all six to
+    // bot hunters directly at level 10, as Tranquilizing Shot is taught below. Real players stay manual.
+    if (WorldSession const* sess = p_->GetSession(); sess && sess->IsBot())
+    {
+        for (uint32 spellId : kHunterPetSpells)
+        {
+            SpellInfo const* info = sSpellMgr->GetSpellInfo(spellId, DIFFICULTY_NONE);
+            if (!info || info->SpellLevel > level || KnowsSpellOrHigherRank(p_, info))
+                continue;
+            p_->LearnSpell(spellId, false);
+            if (p_->HasSpell(spellId))
+            {
+                ++learned;
+                TC_LOG_DEBUG("playerbot.api", "[API::class_quest_spells] {} (L{}) learned hunter pet spell {}", p_->GetName(),
+                    uint32(level), spellId);
+            }
+        }
+    }
 
     // Tranquilizing Shot 19801 is a book (a Molten Core drop) that no trainer and no quest teaches, and every raiding hunter of the
     // tier has read it: without it a bot hunter cannot shoot off a boss's Frenzy (Chromaggus, Magmadar, Flamegor; bwl_chromaggus on

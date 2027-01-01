@@ -944,7 +944,7 @@ void Module::Init()
     // The newest migration this build's queries need. run_all applies the files it finds in sql/playerbot_v2/ under the
     // SourceDirectory; a deploy whose folder lacks a newer file would start with an old schema, and every bot login would fail on
     // the missing column. Say so once, here, and stay off.
-    constexpr uint32 kRequiredCharactersMigration = 83;   // 0083_companion_formation_spacing.sql: playerbot_v2_character.formation_spacing
+    constexpr uint32 kRequiredCharactersMigration = 86;   // 0086_taming_chain_done.sql: playerbot_v2_character.taming_chain_done
     if (!migrations.applied_versions(MigrationTarget::Characters).contains(kRequiredCharactersMigration))
     {
         TC_LOG_ERROR("server.loading", "[PlayerbotV2] Bot migration {} is not applied: sql/playerbot_v2/ under SourceDirectory is older "
@@ -3627,6 +3627,7 @@ void Module::OnPlayerLogin(Player* p)
                         std::string("Welcome back!")}};
                     Services::Intents(bot_id).push(std::move(it));
                 }
+                Services::Population().ReconcileHunterTaming(bot_id, obot, /*loop_all*/ true);
             }
         }
 
@@ -3748,6 +3749,7 @@ void Module::OnPlayerLogin(Player* p)
     for (int guard = 0; guard < 40; ++guard)
         if (V2::Fleet::JunkQuestResolver::RunFor(p).done)
             break;
+    Services::Population().ReconcileHunterTaming(id, p, /*loop_all*/ true);
 
     BotPersonality personality = Services::Config().random_personality()
         ? RandomPersonality(SeedForBot(id))
@@ -3790,9 +3792,12 @@ void Module::OnPlayerLogin(Player* p)
         ai->set_loot_all((orders & OwnerRegistry::kOwnerOrderLootAll) != 0);
         ai->set_gather_ordered((orders & OwnerRegistry::kOwnerOrderGather) != 0);
         ai->set_owner_stance(BotAI::OwnerStance((orders & OwnerRegistry::kOwnerOrderStance) >> OwnerRegistry::kOwnerOrderStanceShift));
+        int8_t const nothing_new = OwnerRegistry::DecodeNothingNewReports(orders);
+        ai->set_nothing_new_reports(nothing_new);
         if (orders)
-            TC_LOG_INFO("playerbot.v2", "[owner_orders] {} back with its stored orders: loot all {}, gather {}, stance {}", p->GetName(),
-                ai->loot_all() ? "on" : "off", ai->gather_ordered() ? "on" : "off", uint32(ai->ordered_stance()));
+            TC_LOG_INFO("playerbot.v2", "[owner_orders] {} back with its stored orders: loot all {}, gather {}, stance {}, nothing-new reports {}", p->GetName(),
+                ai->loot_all() ? "on" : "off", ai->gather_ordered() ? "on" : "off", uint32(ai->ordered_stance()),
+                nothing_new > 0 ? "on" : nothing_new == 0 ? "off" : "default");
 
         // The role the owner gave a companion lives in the bot logic and the Classic virtual spec, both memory only: pin it
         // again so a relog (or a restart) does not hand the bot's role back to a talent inference.
@@ -3925,6 +3930,8 @@ void Module::OnLevelUp(Player* p, uint8 new_level)
     ::Playerbot::API api(p);
     api.purge_foreign_class_spells();
     uint32 const quest_spells = api.learn_class_quest_spells_free();
+    if (new_level >= 10)
+        Services::Population().ReconcileHunterTaming(p->GetGUID().GetCounter(), p, /*loop_all*/ true);
     uint32 const spells = api.learn_trainer_spells_free();
     uint32 const weapon_skills = api.learn_weapon_skills_free();
     // Riding (vanilla: apprentice and the race's mount at 40, journeyman and the swift mount at 60). The call does nothing below 40 and
@@ -3932,6 +3939,25 @@ void Module::OnLevelUp(Player* p, uint8 new_level)
     uint32 const riding = new_level >= 40 ? api.learn_riding_free() : 0;
     TC_LOG_INFO("playerbot.v2", "[levelup] {} reached L{} (class {} zone {}): +{} trainer spells, +{} class quest spells, +{} weapon skills, +{} riding",
         p->GetName(), uint32(new_level), uint32(p->GetClass()), p->GetZoneId(), spells, quest_spells, weapon_skills, riding);
+    // ActionReports: the party hears what the level opened (BotChatter::OnAction keeps world bots and silent personalities out).
+    {
+        std::string parts;
+        auto add = [&parts](uint32 n, char const* one, char const* many)
+        {
+            if (!n) return;
+            if (!parts.empty()) parts += ", ";
+            parts += fmt::format("{} {}", n, n == 1 ? one : many);
+        };
+        add(spells, "new spell", "new spells");
+        add(quest_spells, "class quest spell", "class quest spells");
+        add(weapon_skills, "weapon skill", "weapon skills");
+        add(riding, "riding skill", "riding skills");
+        BotChatter::OnAction(p, "level_up",
+            parts.empty() ? fmt::format("you reached level {}", uint32(new_level))
+                          : fmt::format("you reached level {} and learned {}", uint32(new_level), parts),
+            parts.empty() ? fmt::format("level {}!", uint32(new_level))
+                          : fmt::format("level {}: learned {}", uint32(new_level), parts));
+    }
 }
 
 namespace {
@@ -4313,6 +4339,7 @@ void Module::OnGuildChat(Player* sender, uint64 guild_id, std::string const& msg
     // officer pick).
     if (!initialized_ || !sender || guild_id == 0 || msg.empty()) return;
     BotChatReactor::ReactGuild(sender, guild_id, msg);
+    BotChatReactor::ReactGuildModel(sender, guild_id, msg);
 }
 
 void Module::OnChannelChat(Player* sender, Channel* channel, std::string const& msg)

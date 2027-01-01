@@ -18,6 +18,7 @@
 #include "tc_catch2.h"
 
 #include "../../src/modules/PlayerbotV2/Bot/GroupOrderText.h"
+#include "../../src/modules/PlayerbotV2/Fleet/OwnerRegistry.h"
 
 using namespace Playerbot::V2;
 
@@ -169,4 +170,64 @@ TEST_CASE("GroupOrder: everyday orders in every client language", "[grouporder]"
     // The English words keep working through the same table.
     CHECK(EverydayOrder("Wait here!") == std::string("stay"));
     CHECK(EverydayOrder("follow me") == std::string("follow"));
+}
+
+TEST_CASE("GroupOrder: companion pet phrases are owner words", "[grouporder]")
+{
+    char const* phrases[] = { "pet", "your pet", "pet switch", "pet revert", "pet default" };
+    for (char const* phrase : phrases)
+    {
+        auto const order = ClassifyGroupOrder(phrase, true);
+        REQUIRE(order.has_value());
+        CHECK(*order == phrase);
+        CHECK_FALSE(ClassifyGroupOrder(phrase, false).has_value());
+    }
+    CHECK_FALSE(ClassifyGroupOrder("nice pet", true).has_value());
+    CHECK_FALSE(ClassifyGroupOrder("sell my pet", true).has_value());
+    CHECK_FALSE(ClassifyGroupOrder("feed the pet please", true).has_value());
+}
+
+TEST_CASE("GroupOrder: report all on|off is an owner word and parses the toggle", "[grouporder]")
+{
+    CHECK(ClassifyGroupOrder("report all on", true) == "report all on");
+    CHECK(ClassifyGroupOrder("report all off", true) == "report all off");
+    CHECK(ClassifyGroupOrder("  Report All OFF \t", true) == "report all off");
+    CHECK(ClassifyGroupOrder("Report On", true) == "report on");
+    CHECK_FALSE(ClassifyGroupOrder("report all on", false).has_value());
+    CHECK_FALSE(ClassifyGroupOrder("report all", true).has_value());
+    CHECK_FALSE(ClassifyGroupOrder("report all on please", true).has_value());
+
+    CHECK(ParseReportAllToggle("report all on") == true);
+    CHECK(ParseReportAllToggle("report all off") == false);
+    CHECK(ParseReportAllToggle("  REPORT ON \t") == true);
+    CHECK(ParseReportAllToggle("Report Off") == false);
+    CHECK_FALSE(ParseReportAllToggle("report all").has_value());
+    CHECK_FALSE(ParseReportAllToggle("report all on please").has_value());
+    CHECK_FALSE(ParseReportAllToggle("").has_value());
+}
+
+TEST_CASE("OwnerRegistry: nothing-new report tri-state round-trips without disturbing other orders", "[grouporder]")
+{
+    using OR = Playerbot::OwnerRegistry;
+    uint8 const base = OR::kOwnerOrderLootAll | OR::kOwnerOrderGather | uint8(2u << OR::kOwnerOrderStanceShift);
+    CHECK(OR::DecodeNothingNewReports(0) == -1);
+    CHECK(OR::DecodeNothingNewReports(base) == -1);
+    CHECK_FALSE(OR::NothingNewReportsOn(0, false));
+    CHECK(OR::NothingNewReportsOn(0, true));
+
+    uint8 const forced_on = base | OR::EncodeNothingNewReports(1);
+    CHECK(OR::DecodeNothingNewReports(forced_on) == 1);
+    CHECK(OR::NothingNewReportsOn(forced_on, false));
+    CHECK((forced_on & uint8(~OR::kOwnerOrderNothingNewMask)) == base);
+
+    uint8 const forced_off = base | OR::EncodeNothingNewReports(0);
+    CHECK(OR::DecodeNothingNewReports(forced_off) == 0);
+    CHECK_FALSE(OR::NothingNewReportsOn(forced_off, true));
+    CHECK((forced_off & uint8(~OR::kOwnerOrderNothingNewMask)) == base);
+
+    // Reserved raw value 3 decodes as server default.
+    uint8 const invalid = base | uint8(3u << OR::kOwnerOrderNothingNewShift);
+    CHECK(OR::DecodeNothingNewReports(invalid) == -1);
+    CHECK(OR::NothingNewReportsOn(invalid, true));
+    CHECK_FALSE(OR::NothingNewReportsOn(invalid, false));
 }

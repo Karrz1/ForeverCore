@@ -30,8 +30,11 @@
 
 #include "Cell.h"
 #include "CellImpl.h"
+#include "CharmInfo.h"
 #include "Creature.h"
+#include "DatabaseEnv.h"
 #include "DB2Stores.h"
+#include "Pet.h"
 #include "GameObject.h"
 #include "GameTime.h"
 #include "GridNotifiers.h"
@@ -138,7 +141,8 @@ struct ChatAsk { BotId bot = 0; std::string sender; ObjectGuid sender_guid; bool
                  uint64 talk_key = 0;         // a bot-to-bot talk line (AskTalk), kept for TakeTalk
                  std::vector<BotId> group;    // a group order (AskGroupOrder): the other bots that take the answer's action too
                  uint32 deadline_ms = 0;      // a raid line (AskRaidLine): an answer at or after this time is dropped (the fixed line was said)
-                 std::vector<std::string> speakers; };   // AskTalk: the speakers of the talk so far (StripSpeakerLabel)
+                 std::vector<std::string> speakers;       // AskTalk: the speakers of the talk so far (StripSpeakerLabel)
+                 std::string text; };                     // the player's message, used to resolve a quest named in a turn-in ask
 // Raid lines the program answered in time (AskRaidLine / RaidLineAnswered), by event id.
 std::unordered_set<uint64> g_raid_answered;
 // The group's part of a group order: each other bot runs the answer's action a moment after the first (HandleGroupFollowups).
@@ -313,6 +317,7 @@ void FillBot(Event& e, Player* p, uint32 quest_id)
         if (Quest const* q = sObjectMgr->GetQuestTemplate(quest_id))
             e.quest_name = q->GetLogTitle();
     }
+    e.quests = QuestOrders::LogFacts(p);
 }
 
 void Write(Event& e)
@@ -557,6 +562,8 @@ void Say(BotId bot, std::string const& channel, std::string const& to, std::stri
         it.body = ChatIntent{PartyChatIntent{std::move(text)}};
     else if (channel == "raid")
         it.body = ChatIntent{RaidChatIntent{std::move(text)}};
+    else if (channel == "guild")
+        it.body = ChatIntent{GuildChatIntent{std::move(text)}};
     else if (channel == "yell")
         it.body = ChatIntent{YellChatIntent{std::move(text)}};
     else if (channel == "general" || channel == "trade")
@@ -732,7 +739,8 @@ std::string BuildNear(Player* p, uint32 now_ms)
     return BuildNearJson(items);
 }
 
-void WriteActionResult(BotId bot, std::string const& bot_name, uint64 reply_to, Act act, std::string const& why, std::string const& detail)
+void WriteActionResult(BotId bot, std::string const& bot_name, uint64 reply_to, Act act, std::string const& why, std::string const& detail,
+                       std::string const& from = std::string())
 {
     Event e;
     e.type = "action_result";
@@ -741,6 +749,8 @@ void WriteActionResult(BotId bot, std::string const& bot_name, uint64 reply_to, 
     else
         e.bot = bot_name;
     e.fields.emplace_back("act", ActName(act));
+    if (!from.empty())
+        e.fields.emplace_back("from", from);
     if (!why.empty())
         e.fields.emplace_back("why", why);
     if (!detail.empty())
@@ -1166,8 +1176,8 @@ std::string RunTrade(Player* bot, Player* speaker, std::string const& items, std
 // or the program acting by itself) the same intents are queued directly, with shorter holds.
 Petition* CharterOf(Player* player);
 
-std::string RunAction(ConfigReader::BridgeConfig const& cfg, Player* bot, Player* speaker, Action const& a, uint32 now_ms, std::string& detail,
-                      bool& speaks_later)
+std::string RunAction(ConfigReader::BridgeConfig const& cfg, Player* bot, Player* speaker, std::string const& ask_text, Action const& a,
+                      uint32 now_ms, std::string& detail, bool& speaks_later)
 {
     BotId const id = bot->GetGUID().GetCounter();
     BotAI* ai = Services::Registry().ai(id);
@@ -1396,10 +1406,23 @@ std::string RunAction(ConfigReader::BridgeConfig const& cfg, Player* bot, Player
         }
         case Act::TurnIn:
         {
-            std::vector<std::string> const lines = QuestOrders::TurnIn(speaker, bot, a.quest ? std::to_string(a.quest) : std::string());
-            detail = JoinLines(lines);
-            if (!lines.empty() && lines.front().rfind("I can't", 0) == 0)
-                return lines.front();
+            std::vector<QuestFact> const facts = QuestOrders::LogFacts(bot);
+            uint32 want = a.quest;
+            std::string needle;
+            if (!want && !a.quest_name.empty())
+            {
+                if (uint32 const id = FindQuestIdInText(facts, a.quest_name); id)
+                    want = id;
+                else
+                    needle = a.quest_name;
+            }
+            if (!want && needle.empty() && !ask_text.empty())
+                if (uint32 const id = FindQuestIdInText(facts, ask_text); id)
+                    want = id;
+            QuestOrders::TurnInResult const result = QuestOrders::TurnInResolved(speaker, bot, want, needle);
+            detail = JoinLines(result.lines);
+            if (result.refused)
+                return detail.empty() ? std::string("can't turn that in right now") : detail;
             return {};
         }
         case Act::DropQuest:
@@ -1408,10 +1431,27 @@ std::string RunAction(ConfigReader::BridgeConfig const& cfg, Player* bot, Player
             detail = JoinLines(QuestOrders::Drop(speaker, bot, std::to_string(a.quest)));
             return {};
         case Act::ShareQuest:
+        {
             if (!bot->GetGroup())
                 return "I'm not in a group";
-            detail = JoinLines(QuestOrders::Share(speaker, bot, a.quest ? std::to_string(a.quest) : std::string()));
+            std::vector<QuestFact> const facts = QuestOrders::LogFacts(bot);
+            uint32 want = a.quest;
+            std::string arg;
+            if (!want && !a.quest_name.empty())
+            {
+                if (uint32 const id = FindQuestIdInText(facts, a.quest_name); id)
+                    want = id;
+                else
+                    arg = a.quest_name;
+            }
+            if (!want && arg.empty() && !ask_text.empty())
+                if (uint32 const id = FindQuestIdInText(facts, ask_text); id)
+                    want = id;
+            if (want)
+                arg = std::to_string(want);
+            detail = JoinLines(QuestOrders::Share(speaker, bot, arg));
             return {};
+        }
         case Act::Unstuck:
             PushIntent(id, UnstuckIntent{ 5.0f });
             detail = "nudged 5 yards";
@@ -1640,11 +1680,12 @@ ActionOutcome HandleAction(ConfigReader::BridgeConfig const& cfg, BotId bot_id, 
                            Reply const& r, uint32 read_ms, uint32 now_ms)
 {
     Action const& a = r.action;
+    std::string const from = ask ? ask->sender : std::string();
     auto refuse = [&](std::string why)
     {
         g_act_gate.NoteRefused(bot_id, now_ms);
         TC_LOG_INFO("playerbot.v2", "[bridge] action {} for {} refused: {}", a.act == Act::None ? "?" : ActName(a.act), bot_name, why);
-        WriteActionResult(bot_id, bot_name, reply_to, a.act, why, {});
+        WriteActionResult(bot_id, bot_name, reply_to, a.act, why, {}, from);
         ActionOutcome out;
         out.why = std::move(why);
         return out;
@@ -1684,12 +1725,12 @@ ActionOutcome HandleAction(ConfigReader::BridgeConfig const& cfg, BotId bot_id, 
 
     std::string detail;
     ActionOutcome out;
-    std::string const why = RunAction(cfg, bot, speaker, a, now_ms, detail, out.speaks_later);
+    std::string const why = RunAction(cfg, bot, speaker, ask ? ask->text : std::string(), a, now_ms, detail, out.speaks_later);
     if (!why.empty())
         return refuse(why);
     TC_LOG_INFO("playerbot.v2", "[bridge] action {} for {}{}: {}", ActName(a.act), bot_name,
                 speaker ? " (asked by " + speaker->GetName() + ")" : std::string(), detail);
-    WriteActionResult(bot_id, bot_name, reply_to, a.act, {}, detail);
+    WriteActionResult(bot_id, bot_name, reply_to, a.act, {}, detail, from);
     out.ok = true;
     return out;
 }
@@ -1858,6 +1899,8 @@ void HandleReplies(ConfigReader::BridgeConfig const& cfg, uint32 now_ms)
                 channel = "say";
             if ((channel == "party" || channel == "raid") && !p->GetGroup())
                 text.clear();
+            if (channel == "guild" && !p->GetGuild())
+                text.clear();
             if (channel == "general" || channel == "trade")
                 text.clear();   // a bot posts in a channel only when the server asked for that post
             // Lines a bot says on its own: at most one every BotLineGapMs.
@@ -1866,6 +1909,12 @@ void HandleReplies(ConfigReader::BridgeConfig const& cfg, uint32 now_ms)
         }
         if (!Services::HasIntents(bot))
             continue;
+        if (channel == "guild")
+        {
+            Player* p = FindBot(bot);
+            if (!p || !p->GetGuild())
+                text.clear();
+        }
         // The action runs first: the line is said only when it is true (LineAfterAction).
         if (has_action && !ask.talk_key)
         {
@@ -2088,6 +2137,70 @@ std::string CarryText(Player* bot)
     s += free_slots ? "; free bag slots: " + std::to_string(free_slots)
                     : std::string("; bags FULL (0 free slots): you can't conjure, make or take anything until you sell or drop something");
     return s;
+}
+
+std::string PetLoyaltyName(uint8 loyalty)
+{
+    switch (loyalty)
+    {
+        case Pet::REBELLIOUS:   return "Rebellious";
+        case Pet::UNRULY:       return "Unruly";
+        case Pet::SUBMISSIVE:   return "Submissive";
+        case Pet::DEPENDABLE:   return "Dependable";
+        case Pet::FAITHFUL:     return "Faithful";
+        case Pet::BEST_FRIEND:  return "Best Friend";
+        default:                return "Unknown";
+    }
+}
+
+std::string PetFamilyNameForEntry(uint32 creature_entry)
+{
+    CreatureTemplate const* tpl = creature_entry ? sObjectMgr->GetCreatureTemplate(creature_entry) : nullptr;
+    CreatureFamilyEntry const* family = tpl && tpl->family ? sCreatureFamilyStore.LookupEntry(tpl->family) : nullptr;
+    if (family)
+    {
+        std::string name = family->Name[DEFAULT_LOCALE];
+        if (!name.empty())
+            return name;
+    }
+    return "beast";
+}
+
+bool PetHasSavedDefaultForm(uint64 character_low, uint32 pet_number, uint32 entry)
+{
+    if (!character_low || !pet_number)
+        return false;
+    QueryResult res = CharacterDatabase.PQuery(
+        "SELECT entry FROM playerbot_v2_pet_default WHERE character_guid_low = {} AND pet_number = {}", character_low, pet_number);
+    if (!res)
+        return false;
+    return res->Fetch()[0].GetUInt32() != entry;
+}
+
+std::string BuildPetFactsText(Player* bot)
+{
+    if (!bot)
+        return {};
+    if (Pet* pet = bot->GetPet())
+    {
+        std::string const name = pet->GetName();
+        std::string const family = PetFamilyNameForEntry(pet->GetEntry());
+        if (!pet->IsAlive())
+            return fmt::format("Pet: {} is dead and needs Revive Pet. It is not hungry: bot pets stay happy on their own.", name);
+        std::string text = fmt::format("Pet: {}, a level {} {} (loyalty {}), health {}/{}. It stays happy on its own and never needs feeding.",
+            name, uint32(pet->GetLevel()), family, PetLoyaltyName(pet->GetLoyaltyLevel()), pet->GetHealth(), pet->GetMaxHealth());
+        uint32 const pet_number = pet->GetCharmInfo() ? pet->GetCharmInfo()->GetPetNumber() : 0;
+        if (pet->getPetType() == HUNTER_PET && PetHasSavedDefaultForm(bot->GetGUID().GetCounter(), pet_number, pet->GetEntry()))
+            text += " Swapped from its original beast; pet revert brings the original back.";
+        return text;
+    }
+    PetStable const* stable = bot->GetPetStable();
+    if (stable)
+        if (PetStable::PetInfo const* info = stable->GetCurrentPet())
+            if (info->Type == HUNTER_PET)
+                return fmt::format("Pet: {}, level {} {}, {}.", info->Name, uint32(info->Level), PetFamilyNameForEntry(info->CreatureId),
+                    bot->GetPetGUID().IsEmpty() ? "put away right now" : "still settling right now");
+    return "Pet: none right now.";
 }
 
 // ---- moments (Playerbot.Bridge.Moments): the lines a bot says on its own in party, written by the program ----
@@ -2592,6 +2705,8 @@ std::string BotBridge::Trade(Player* bot, Player* speaker, std::string const& it
     return RunTrade(bot, speaker, items, detail, speaks_later);
 }
 
+std::string BotBridge::PetFactsText(Player* bot) { return BuildPetFactsText(bot); }
+
 bool BotBridge::Enabled() { return g_enabled.load(std::memory_order_relaxed); }
 
 bool BotBridge::MomentsOn() { return g_moments_on.load(std::memory_order_relaxed); }
@@ -2823,6 +2938,7 @@ uint64 BotBridge::ReportChat(Player* bot, Player* sender, std::string const& cha
                                                        lp->second.channel, lp->second.text));
     if (std::string const doing = DoingText(bot); !doing.empty())
         e.fields.emplace_back("doing", doing);
+    e.fields.emplace_back("pet", BuildPetFactsText(bot));
     // Guild and group: "want to join my guild?", "sign my charter?", "wanna quest?" get a true answer (also without actions).
     if (!from_bot)
         e.fields.emplace_back("social", SocialText(bot, sender));
@@ -2835,6 +2951,7 @@ uint64 BotBridge::ReportChat(Player* bot, Player* sender, std::string const& cha
     if (g_chat.size() > 2048)
         g_chat.clear();
     g_chat[e.id] = ChatAsk{ bot_id, sender->GetName(), sender->GetGUID(), from_bot, channel, now_ms, 0, std::move(others) };
+    g_chat[e.id].text = text.substr(0, 500);
     return e.id;
 }
 

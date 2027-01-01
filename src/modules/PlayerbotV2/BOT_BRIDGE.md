@@ -33,11 +33,14 @@ The server only reads complete lines (ending in a newline), so your program can 
 ## Events
 
 Every bot event has: `id`, `t` (UTC time), `type`, `bot`, `guid`, `class`, `race`, `level`, `zone`, `area` (when it differs),
-`map`, `pos` `[x, y, z]`, and `quest` `{id, name}` (the quest it was asked about, or its first unfinished quest).
+`map`, `pos` `[x, y, z]`, `quest` `{id, name}` (the quest it was asked about, or its first unfinished quest), and `quests`
+(all quests in its log: `id`, `name`, `level`, `ready`, and `objectives` with `progress`, `amount`, `name`; up to 4
+objectives per quest). `quests` is the full quest state: `ready` is true only when the quest can be turned in, and each
+objective shows its real progress.
 
 | type | When | Extra fields |
 |---|---|---|
-| `chat_in` | a player whispers a bot, talks in its party or raid, or says something to it in /say (the same lines `Playerbot.ChatModel` answers, with its switches and limits) | `channel`, `from`, `from_is_bot`, `locale` (his game client's language, `ruRU`, `enUS`...: answer a Russian client in Russian when his line shows no language of its own), `doing` (what the bot is busy with right now, in words: "doing a quest", "fighting Defias Thug", "on the way to a vendor to sell junk", "following you"; left out when the bot logic says nothing a player would tell), `group_order` and `group` (1 and the other bots' names: a party or raid order the bot commands don't know, "all go to the bank and wait"; every bot named takes the action this answer picks, when it is one a group can take: moving, stopping, fighting, emotes, orders, signing a charter), `text`, `prompt` (a description of the bot and how to answer, the one the built-in chat model uses), `weather` (the zone's: clear, rain, snow, ...), `time_of_day` (morning, afternoon, evening, night), `swearing` (1 when the realm allows everyday bad language, `Playerbot.Bridge.Swearing`), `social` (from a player: the bot's guild and his, the guild charter he carries with its signatures and whether this bot signed it or can, and what the bot would do with his group invite, in words) |
+| `chat_in` | a player whispers a bot, talks in its party, raid or guild chat, or says something to it in /say (the same lines `Playerbot.ChatModel` answers, with its switches and limits) | `channel`, `from`, `from_is_bot`, `locale` (his game client's language, `ruRU`, `enUS`...: answer a Russian client in Russian when his line shows no language of its own), `doing` (what the bot is busy with right now, in words: "doing a quest", "fighting Defias Thug", "on the way to a vendor to sell junk", "following you"; left out when the bot logic says nothing a player would tell), `group_order` and `group` (1 and the other bots' names: a party or raid order the bot commands don't know, "all go to the bank and wait"; every bot named takes the action this answer picks, when it is one a group can take: moving, stopping, fighting, emotes, orders, signing a charter), `text`, `prompt` (a description of the bot and how to answer, the one the built-in chat model uses), `weather` (the zone's: clear, rain, snow, ...), `time_of_day` (morning, afternoon, evening, night), `swearing` (1 when the realm allows everyday bad language, `Playerbot.Bridge.Swearing`), `social` (from a player: the bot's guild and his, the guild charter he carries with its signatures and whether this bot signed it or can, and what the bot would do with his group invite, in words) |
 | `moment` | a bot grouped with a real player would say a line on its own in party (it looted something, gained a level, the group wiped or killed a boss, came to a new zone, a ready check, it died or was brought back, it joined the group). Only while a program answers chat and `Moments` is on; the bots' usual chance and cooldowns (`Playerbot.Chatter.*`, `PartyBanter`) decide when, at most `MomentsPerMinute` (6) for the server. Answer it like a `chat_in` (`reply_to` = its `id`; it goes to party; an empty `say` means the bot says nothing). Without a program, or past the limit, the bot says its fixed line as before | `what` (`loot`, `quest`, `kill`, `player_kill`, `level_up`, `greet`, `ready_check`, `wipe`, `rezzed`, `died`, `boss_kill`, `new_zone`, and `need` / `offer`: an owned bot near its owner whose bags are full or gear nearly broken says so, and one that carries an upgrade or a quest item for him offers it, at most one per owner every 5 minutes), `detail` (what happened, in plain words), `example` (the fixed line the bot would have said, an idea; missing for `new_zone`), `to` (the player it is said to: the bot's owner when he is in the group), `to_is_owner`, `can` (with actions on, checked for `to`), `weather`, `time_of_day`, `swearing` |
 | `talk` | world bots chat with each other in /say (the gatherings outside the city gates and the street chats inside the capitals, `Playerbot.World.Gathering.*`): the bot's next line. Only while a program answers chat and `Talk` is on, at most `Gathering.ChatModelPerMinute` (4) a minute, and not while two players' lines wait for an answer. Answer it like a `chat_in` (`reply_to` = its `id`, `say` the line); the next bot's `talk` carries it. No answer within 25 s ends that talk | `channel` (say), `scene` (who the bot is, where, with whom, what about), `talk` (the lines so far, `Name: line` each; empty: start the talk), `weather`, `time_of_day`, `swearing`. With `channel` `general` or `trade` it is a world bot's post there (WTS, WTB, LFM, a question; at most `MomentsPerMinute` a minute, the bots' usual suggestion cooldowns decide when) or another bot's answer to one (two posts in five, at most `AnswersPerMinute` (2) a minute; in The Barrens also three in five of the Barrens chat lines bots post as written, Chuck Norris facts and Mankrik's wife, where the `scene` asks for a line that plays along): answer with that `channel`. An item's or quest's name in a post becomes its link; a post that leaves the name out is the bot's fixed line instead. A player who then whispers the bot gets `your_post` in his `chat_in` (its post of the last 15 minutes). A `talk` whose scene says a player walks past is a bot that just waved at him: one short /say line to him, or an empty `say`. `locale`: the language most real players on that map play in (else the realm's): write the line in it |
 | `raid_line` | the raid leader bot reacts to a mistake in a raid with a real player (stood in the bad stuff, a cast nobody kicked, a broken crowd control, an extra pull, the wipe, the kill), or another bot answers after a wipe (`Playerbot.Raid.Banter`, see BOT_COMMANDS.md). Only while a program answers chat, and not while two players' lines wait. Answer it like a `chat_in` (`reply_to` = its `id`, `say` one short line, empty = the fixed line). **It has a deadline**: an answer that comes later than `wait_ms` after the event is dropped and the bot says `example` instead, so answer fast (a small model, a few words) | `what` (`stood_in_bad`, `missed_kick`, `broke_cc`, `extra_pull`, `wipe`, `boss_down`), `detail` (what happened, in plain words), `example` (the fixed line), `mood` (`mild` teasing or `harsh` freak-out, in good fun: game mistakes only, never about the person, never a slur), `role` (`raid leader` or `raider`), `channel` (`raid` or `party`), `locale` (the group's players' language: write the line in it), `delay_ms`, `wait_ms`, `swearing` |
@@ -48,7 +51,7 @@ Every bot event has: `id`, `t` (UTC time), `type`, `bot`, `guid`, `class`, `race
 | `start` | server start | `unclean_stop` (1 = the last run did not shut down cleanly), `last_crash` (the newest file in `Crashes`), `last_crash_age_s` |
 | `stop` | clean shutdown, or the bridge turned off | `detail` |
 | `dropped` | events left out because more than `MaxEventsPerSec` came in one second | `count` |
-| `action_result` | after every action in a reply (only with actions on, see below) | `act`, `ok` (1 or 0), `why` (when refused), `detail` (what was done), `reply_to` |
+| `action_result` | after every action in a reply (only with actions on, see below) | `act`, `ok` (1 or 0), `why` (when refused), `detail` (what was done), `reply_to`, `from` (the player who asked, when the action answered a `chat_in`) |
 
 Example:
 
@@ -74,7 +77,7 @@ Files are written on their own thread. If the disk can't keep up, the oldest lin
 - `reply_to` answers one `chat_in`. The answer goes on the same channel (a whisper goes back to the sender) unless `channel` says otherwise.
   There's one answer per event, and an answer older than `ReplyMaxAgeSec` (60) isn't said (a `raid_line` answer: older than its `wait_ms`).
 - Without `reply_to`, the line is one the bot says on its own. `bot` must be a bot's name (never a real player). `channel` can be `say`
-  (the default), `yell`, `party`, `raid`, or `whisper` with `to`. A bot says at most one of these every `BotLineGapMs` (8 s).
+  (the default), `yell`, `party`, `raid`, `guild`, or `whisper` with `to`. A bot says at most one of these every `BotLineGapMs` (8 s).
 - `delay_ms` (optional, 0 to 10000) is how long the bot waits before the text shows: the time a person needs to type it. Send the
   reply as soon as you have it and put the typing time here; an action in the same reply happens at once and only the text waits.
   Without `delay_ms` the server waits 30 ms a letter, at most 2.5 s.
@@ -112,9 +115,9 @@ Off by default. Turn it on with `Playerbot.Bridge.Actions.Enable = 1` (the bridg
 | `stop_attack` / `flee` | stops fighting / runs to a player | `flee`: `target` like `follow`. |
 | `go_to` | walks somewhere | `ref` (a quest giver, NPC or object from `near`), `"target":"speaker"`, `place`, or `x`, `y` (and `z`). `place` names a place of the zone: a role (`inn`, `mailbox`, `flight master`, `vendor`, `repair`, `bank`, `trainer`, `stable`, `auction house`, `graveyard`), maybe with an area (`"inn at Goldshire"`), or an NPC's, object's or area's name (`"Goldshire"`); the nearest one within `MaxGoToYards` is used. Same map, at most `MaxGoToYards`, a walking path must exist. Never a teleport, flight or ship. |
 | `accept_quest` | takes a quest | `quest` (id). Only a quest someone close offers this bot right now (`near` lists them). |
-| `turn_in` | hands in finished quests | `quest` optional. |
+| `turn_in` | hands in finished quests | `quest` (id from `quests`, or a title) or `quest_name` (title; core accepts part of one) optional. A named quest that is missing or not complete is refused with its real progress; without one, hands in or walks to every ready quest. |
 | `drop_quest` | abandons a quest | `quest` (id), only one in its log. |
-| `share_quest` | shares quests with its group | `quest` optional. |
+| `share_quest` | shares quests with its group | `quest` (id from `quests`, or a title) or `quest_name` (title; core accepts part of one) optional. |
 | `unstuck` | nudges 5 yards forward | one per 2 minutes. |
 | `sit`, `stand`, `mount`, `dismount` | | `mount`: outdoors only. |
 | `emote` | plays an emote | `emote`: wave, hello, bye, bow, thank, cheer, laugh, dance, salute, point, yes, nod, no, cry, roar, flex, kneel, applaud, shy, talk, question, exclamation, rude, chicken, beg, shout, eat. One per 10 s. |
@@ -194,7 +197,8 @@ that API works too (LM Studio, Open WebUI, a model on a second PC; `--url`, `--m
   not in `spells` and quests nobody offers are left out.
 - Lines that give the bot away as a program, slurs, threats and sexual lines are never said. Swearing is kept only when the
   chat_in says `swearing`, otherwise it is masked the way the game's filter does (`f***`); `--no-swearing` masks it always.
-- An answer waits as long as a person needs to type it (`--no-typing-delay` turns that off), with now and then a small typo.
+- An answer waits as long as a person needs to type it (`--no-typing-delay` turns that off), with now and then a small typo
+  (set `typos = off` in `chat.txt` or run with `--no-typos` to turn injected typos off).
 - When the model isn't running or is too slow, the bot gets a short fixed answer.
 Which model fits which PC (Low lfm3:1.7b, Medium llama3.1:8b, High gemma4:12b, no graphics card llama3.2:1b, all free; Qwen
 3.5, more Gemma 4 and others in the launcher's Model list; each tier's pick and its chat test score are at the top of the list) is in the player guide (`BOT_BRIDGE_PLAYERS.txt`); the list is
@@ -202,14 +206,16 @@ Which model fits which PC (Low lfm3:1.7b, Medium llama3.1:8b, High gemma4:12b, n
 - Thinking models are asked to answer at once (`reasoning_effort: "none"`; a service that refuses the field is asked
   without it). Left to think, they spend the whole answer on hidden reasoning and the content comes back empty.
 Options: `--url`, `--model`, `--key`, `--workers` (model calls at once, default 2), `--timeout`, `--no-actions`, `--no-swearing`,
-`--no-typing-delay`, `--minds`, `--think` (let thinking models think), `--log FILE` (also write what it prints to a file),
-`--backup-url`, `--backup-model`, `--backup-key` (or `BOT_BRIDGE_BACKUP_KEY`).
+`--chat-style default|grounded` (grounded uses the clean natural preset and forces typos off), `--no-typos` (turn off injected
+letter-swap typos; with `default` style, existing writing styles still apply), `--no-typing-delay`, `--minds`, `--think` (let
+thinking models think), `--log FILE` (also write what it prints to a file), `--backup-url`, `--backup-model`, `--backup-key`
+(or `BOT_BRIDGE_BACKUP_KEY`).
 
 Chat test set: `tools/bot_bridge_eval.py` scores a model on `tools/bot_bridge_eval_cases.jsonl` (45 cases: talk, Russian,
 honest "what are you doing", orders, trades and full bags, refusals, group orders, guild asks, safety) through this program's
 own prompt and checks, without a server: `python bot_bridge_eval.py --model qwen2.5:14b --compare <last result file>`.
-Each update and each tier model is run against it; the result file keeps every answer. Real lines that went wrong are added
-as new cases.
+`--chat-style` and `--no-typos` set the same chat-voice and typo options for an eval run. Each update and each tier model is
+run against it; the result file keeps every answer. Real lines that went wrong are added as new cases.
 
 Own AI service (optional, off by default): `api.txt` in the BotBridge folder or next to the program (the same `url = `,
 `model = `, `key = ` lines; the repack ships it empty, from `tools/bot_bridge_api.txt`) makes that service the MAIN one instead
@@ -223,9 +229,19 @@ the program (`url = `, `model = `, `key = `; the repack ships it empty, from `to
 busy that the player would get the quick fixed line; then that line goes to that service, which may charge for it. Bots'
 talk with each other and channel posts never use it. program.log says "backup service answers (why; N so far)".
 
+Chat voice (optional, off by default): `chat.txt` in the same simple `key = value` format with `#` comments. `chat_style` is
+`default` (classic bot writing styles) or `grounded` (clean, natural player chat), and `typos` is `on` or `off`. CLI options
+`--chat-style` and `--no-typos` override the file. `server\BotBridge\chat.txt` takes priority over `chat.txt` next to the
+program, empty values fall through to the next source, invalid values log a warning and use the default, and unknown keys are
+ignored. `grounded` replaces the stored writing style at runtime, skips the lower/lazy capitalization and period transform,
+and forces typos off even when `typos = on`; the log prints the effective setting, for example
+`chat voice: grounded, typos off`. No saved persona files, memories, or opinions are rewritten, removing `chat.txt` restores
+classic behavior, and raid lines are unchanged because they already had no injected typos.
+
 In the repack both programs, this guide, the player guide (`BOT_BRIDGE_PLAYERS.txt`, as `README.txt`) and
-`tools/bot_bridge_models.txt` (as `models.txt`), `tools/bot_bridge_backup.txt` (as `backup.txt`) and `tools/bot_bridge_api.txt`
-(as `api.txt`) are in `repack\bot-bridge\`. The launcher's AI BOTS tab (`repack/launcher/AiBots.cs`,
+`tools/bot_bridge_models.txt` (as `models.txt`), `tools/bot_bridge_backup.txt` (as `backup.txt`),
+`tools/bot_bridge_api.txt` (as `api.txt`) and `tools/bot_bridge_chat.txt` (as `chat.txt`) are in `repack\bot-bridge\`. The
+launcher's AI BOTS tab (`repack/launcher/AiBots.cs`,
 `AiBotsTab.cs`) runs the program for players: it takes its tiers from `models.txt`, keeps its choice in `config\ai-bots.txt`,
 writes the bridge lines into the player's `zz-9-local.conf`, and starts the program with the launcher's own Python
 (`ai-bots\python`, python.org's embeddable package, SHA-256 checked against python.org's own list) whenever the realm runs;

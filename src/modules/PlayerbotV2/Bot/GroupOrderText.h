@@ -31,6 +31,9 @@ std::optional<std::string> AddressedGroupOrder(std::string_view msg, std::functi
 // (ClassifyGroupOrder) and by whispers (BotCommandParser), which then run the order as if it had been typed.
 std::optional<std::string> EverydayOrder(std::string_view msg);
 
+// "report all on" / "report all off" (also "report on" / "report off"), case and outer blanks ignored. Returns the requested state.
+std::optional<bool> ParseReportAllToggle(std::string_view msg);
+
 // The same for an addon message: only the fixed prefix counts, the text is classified as party chat would be.
 std::optional<std::string> ClassifyAddonOrder(std::string_view prefix, std::string_view text, bool owner_words);
 

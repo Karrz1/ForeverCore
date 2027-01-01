@@ -218,6 +218,10 @@ public:
     // A hunter companion's starter pet, granted once per bot (OwnerRegistry::StarterPetGranted). When it cannot be given yet (the bot is
     // still on its way to the owner, in combat, mounted...) the bot waits in pending_pet_grants_ and is tried again every second.
     void GrantCompanionStarterPet(BotId id, Player* p);
+    // One hunter companion's Taming the Beast / Training the Beast chain, reconciled to REWARDED through the normal quest turn-in path.
+    // loop_all runs to completion now (setup/login); otherwise one quest per call (upkeep). No-op for non-hunters, level < 10, own
+    // characters, and companions whose chain is already marked done.
+    void ReconcileHunterTaming(BotId id, Player* p, bool loop_all);
     // Hunter companions whose pet grant answered "not now": bot -> first refused at (getMSTime). DrainPetGrants tries them again.
     std::unordered_map<uint64, uint32> pending_pet_grants_;
     uint32 last_pet_grant_try_ms_ = 0;

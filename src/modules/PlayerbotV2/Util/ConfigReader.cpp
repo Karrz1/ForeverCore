@@ -267,6 +267,7 @@ void ConfigReader::apply_from_loaded_config()
         m.enable            = c.GetBoolDefault("Playerbot.ChatModel.Enable", false, true);
         m.whispers          = c.GetBoolDefault("Playerbot.ChatModel.Whispers", true, true);
         m.party             = c.GetBoolDefault("Playerbot.ChatModel.Party", true, true);
+        m.guild             = c.GetBoolDefault("Playerbot.ChatModel.Guild", true, true);
         m.say_reply         = c.GetBoolDefault("Playerbot.ChatModel.Say", true, true);
         m.host              = c.GetStringDefault("Playerbot.ChatModel.Host", "127.0.0.1", true);
         m.port              = uint32(std::clamp<int32>(c.GetIntDefault("Playerbot.ChatModel.Port", 11434, true), 1, 65535));

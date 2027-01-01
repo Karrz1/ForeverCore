@@ -8,6 +8,7 @@
 #include "AutoRaid.h"   // a raid made here for one more companion may go back to a party
 #include "../HireHooks.h"
 #include "CompanionDelete.h"   // a finder loan bot is deleted like `.bot delete`
+#include "HunterTamingChain.h"   // companion hunter Taming the Beast chain
 #include "ClassicSpec.h"
 #include "SoakAnchors.h"
 #include "CompanionRole.h"
@@ -1375,6 +1376,7 @@ void BotPopulationManager::CompanionUpkeep(BotId id, Player* p)
     if (!p->IsInCombat() && p->GetLevel() >= 10)
         api.apply_classic_talents();
     p->DurabilityRepairAll(false, 0.0f, false);
+    ReconcileHunterTaming(id, p, /*loop_all*/ false);
     GrantCompanionStarterPet(id, p);
     // A companion geared before per-bot gear variety wears the same top pick per slot as every other bot of its class
     // and level; it gets its one re-roll here (or in FinishCompanionSetup when it is called), whichever comes first.
@@ -1442,6 +1444,36 @@ void BotPopulationManager::GrantCompanionStarterPet(BotId id, Player* p)
         pending_pet_grants_.try_emplace(id, getMSTime());
     else
         pending_pet_grants_.erase(id);
+}
+
+void BotPopulationManager::ReconcileHunterTaming(BotId id, Player* p, bool loop_all)
+{
+    if (!p || !IsAutoTamingHunter(p))
+        return;
+    // Companion hunters never visit a trainer or play the Taming quests, so the pet bar spells are granted here on
+    // every reconcile path (login, upkeep, setup, level-up) even when the chain is already marked done.
+    ::Playerbot::API(p).learn_class_quest_spells_free();
+    if (Services::Owners().TamingChainDone(id))
+        return;
+
+    uint32_t total = 0;
+    for (int guard = 0; guard < 8; ++guard)
+    {
+        HunterTamingRunResult const r = RunHunterTamingStep(p);
+        total += r.completed;
+        if (r.done)
+        {
+            Services::Owners().MarkTamingChainDone(id);
+            TC_LOG_INFO("playerbot.v2", "[hunter_taming] {} Taming the Beast chain reconciled ({} reward(s) this pass): done",
+                p->GetName(), total);
+            return;
+        }
+        if (!r.progress || !loop_all)
+            break;
+    }
+    if (total)
+        TC_LOG_INFO("playerbot.v2", "[hunter_taming] {} Taming the Beast chain: {} reward(s) this pass, more on the next pass",
+            p->GetName(), total);
 }
 
 void BotPopulationManager::DrainPetGrants()
@@ -2022,6 +2054,7 @@ void BotPopulationManager::FinishCompanionSetup(Player* bot, Player* owner, uint
         weapon_skills = api.learn_weapon_skills_free();
         // Riding at 40 and 60, so it mounts up with its owner.
         riding = api.learn_riding_free();
+        ReconcileHunterTaming(id, bot, /*loop_all*/ true);
 
         // The role the owner asked for (`.bot add <class> healer`), else the one stored with the companion (`.bot call`, a
         // relog), else what its talents say; pinned as the bot logic role and the virtual spec, and stored. Before the talent step,

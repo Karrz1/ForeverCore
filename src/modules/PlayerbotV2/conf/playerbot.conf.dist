@@ -1444,6 +1444,23 @@ Playerbot.Behavior.PullDiscipline = 1
 Playerbot.Behavior.PartyBanter = 1
 Playerbot.Behavior.SocialEmotes = 1
 Playerbot.Behavior.PoliteWorldBots = 1
+#   ActionReports    a companion (bot grouped with a real player) says in party chat what it just did on its own, a beat after it
+#                    happened: what a level taught it (new spells, class quest spells, weapon skills, riding), the talent point
+#                    it spent, what it sold, bought or repaired at a vendor, the gear it equipped, the junk it cleared from its
+#                    bags. Gathering is never reported (it would flood the chat). Same gates as the other chatter
+#                    (Playerbot.Chatter.Enabled, a Normal or more talkative personality, a real player in the group), with
+#                    its own 2 s gap per bot so a level-up burst reads as a few lines in a row. 0 = no action reports.
+Playerbot.Behavior.ActionReports = 1
+#   ActionReports.NothingNew  1 = a companion says in party chat when a trainer or recipe vendor has nothing new for it.
+#                    Needs ActionReports = 1. 0 (default) = no autonomous nothing-new lines; explicit whisper queries (train,
+#                    buy recipes, learn) still always answer. Per-bot chat override: report all on / report all off.
+Playerbot.Behavior.ActionReports.NothingNew = 0
+#   ActionReports.Quests  1 = every quest a companion takes, readies (all objectives done, ready to hand in), fails or hands
+#                        in is said in party chat, a beat after it happened: "took quest: Lost Necklace", "quest ready: ...",
+#                        "handed in quest: ...". No chance roll and no 2 s gap: a turn-in of three quests at one NPC names all
+#                        three. Needs ActionReports = 1. 0 = only the old rare ike3 flavour line (Playerbot.Chatter text table,
+#                        or the bridge moment while the bridge writes the chatter).
+Playerbot.Behavior.ActionReports.Quests = 1
 #   InvitePassingPlayers  1 = a world bot (no owner, level 25+, out of town) may send a group invite to a real player who
 #                     walks past within 30 yd. 0 (default) = world bots only invite other bots; a player who wants a bot in
 #                     his group invites it himself (or whispers "invite" to it).
@@ -1968,6 +1985,8 @@ Playerbot.Chatter.BotCooldownMs   = 60000
 # for it: requests run on their own thread, and a reply that is not back in time is dropped.
 #   Enable           1 = on.
 #   Whispers / Party 1 = the model answers whispers / party chat (party: a bot named in the line, else PartyChance).
+#   Guild            1 = the model answers guild chat (a bot named in the line, the only online bot in the guild, or a bot
+#                    already talking with the speaker; other lines follow PartyChance like party chat).
 #   Say              1 = the model answers a /say that names a bot within /say range, or that the speaker says with a bot
 #                    targeted. Whispers, named party lines and these /say lines are answered whatever the bot's chattiness;
 #                    chattiness only keeps quiet bots out of unprompted party chat.
@@ -2003,6 +2022,7 @@ Playerbot.Chatter.BotCooldownMs   = 60000
 Playerbot.ChatModel.Enable          = 0
 Playerbot.ChatModel.Whispers        = 1
 Playerbot.ChatModel.Party           = 1
+Playerbot.ChatModel.Guild           = 1
 Playerbot.ChatModel.Say             = 1
 Playerbot.ChatModel.Host            = "127.0.0.1"
 Playerbot.ChatModel.Port            = 11434
@@ -2032,8 +2052,8 @@ Playerbot.ChatModel.ExtraPrompt     = ""
 # Bot bridge (off by default): talks to an outside program on this PC through files, so a player can plug in their own chat
 # model, bug collector or tool without changing the server. Each realm has its own bridge; nothing is sent over the internet.
 # With Enable = 1 the server writes what happens to the bots, one JSON line per event, into Folder\events-YYYYMMDD-HH00.jsonl:
-#   chat_in     a whisper / party / raid / /say line a bot would answer (the same lines Playerbot.ChatModel answers, with its
-#               Whispers / Party / Say switches and limits); has "channel", "from", "text" and "prompt" (the bot description).
+#   chat_in     a whisper / party / raid / guild / /say line a bot would answer (the same lines Playerbot.ChatModel answers,
+#               with its Whispers / Party / Guild / Say switches and limits); has "channel", "from", "text" and "prompt".
 #   stuck       a bot asked to go somewhere for over 30 s without moving, so it dropped the goal.
 #   quest_fail  a bot dropped a quest it can never finish or turn in.
 #   spell_fail  the server refused the same spell SpellFailCount times in a minute ("reason" = the cast result number).

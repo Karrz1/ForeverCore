@@ -106,8 +106,42 @@ namespace PathBudget
     bool Refused();
 }
 
+enum class PetSwitchOutcome : uint8
+{
+    Switched,
+    Reverted,
+    AlreadyThatBeast,
+    NotHunter,
+    BotDead,
+    InCombat,
+    NoPet,
+    PetLoading,
+    PetDead,
+    NoTarget,
+    TargetGone,
+    NotWildBeast,
+    NotTameable,
+    ExoticLocked,
+    TargetTooHighLevel,
+    TargetWrongPhase,
+    TargetOutOfRange,
+    TargetNoLineOfSight,
+    TargetInCombat,
+    NoDefault,
+    LoadFailed
+};
+
+// Result of a pet switch or revert; reply is the exact one-line whisper (bot name prefixed).
+struct PetSwitchReport
+{
+    PetSwitchOutcome outcome = PetSwitchOutcome::NoPet;
+    std::string reply;
+    uint32 pet_number = 0;
+    uint32 entry = 0;
+};
+
 // API: thin facade over Player and friends. Constructed transiently per call
-// (cheap — just a pointer wrapper). All methods run on the world thread; calling
+// (cheap - just a pointer wrapper). All methods run on the world thread; calling
 // from any other thread is a programming error and asserts in debug builds.
 class API
 {
@@ -673,6 +707,14 @@ public:
     // food is too low-level for the pet, NotEnoughResource when no item
     // matching `item_entry` is in inventory.
     Result feed_pet(uint32 food_item_entry);
+    // Instant hunter pet conversion into a targeted wild tameable beast (out of combat). Keeps the same pet number,
+    // level, experience, loyalty, happiness, training points, trained abilities and ranks, autocast, action bar and name;
+    // the new beast supplies model, family, diet, base stats, attack speed and innate family abilities. The first form a
+    // pet is switched from is saved as its default (playerbot_v2_pet_default). The wild beast is left in the world.
+    PetSwitchReport pet_switch_to_beast(ObjectGuid target);
+    // Restores the saved default form of the active hunter pet, keeping level, experience, loyalty, happiness, training,
+    // autocast, action bar and name on the same pet number.
+    PetSwitchReport pet_revert_to_default();
     // Abandon the active pet (Hunter only). Untames the pet, freeing the
     // active slot. Mirrors HandleAbandonPet — pet is released with
     // PET_SAVE_AS_DELETED. Returns NotKnown when bot has no Hunter pet,
