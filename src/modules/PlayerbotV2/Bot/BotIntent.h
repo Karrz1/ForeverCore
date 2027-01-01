@@ -6,6 +6,7 @@
 
 #include "BotTypes.h"
 #include "ObjectGuid.h"
+#include "../Api/GearSell.h"
 #include <string>
 #include <variant>
 #include <vector>
@@ -144,8 +145,10 @@ struct AcceptRezIntent       {};
 struct VendorBuyIntent       { ObjectGuid npc; uint8 vendor_slot; uint8 count; };
 struct VendorSellIntent      { ObjectGuid npc; uint8 bag, slot; uint8 count; };
 struct VendorSellTrashIntent { ObjectGuid npc; };
-// Explicit gear cleanup category (GearSellCategory as uint8), result whispered to `tell`.
-struct VendorSellGearIntent  { ObjectGuid npc; uint8 category = 0; ObjectGuid tell = ObjectGuid::Empty; };
+// Explicit gear cleanup category (GearSellCategory as uint8), result whispered to `tell`. keep are the equip planner's
+// picks from this order so they stay in the bags until their equip intents land.
+struct VendorSellGearIntent  { ObjectGuid npc; uint8 category = 0; ObjectGuid tell = ObjectGuid::Empty;
+                               std::vector<GearSellKeepInfo> keep; };
 // Destroy non-quest grey junk immediately anywhere; result whispered to `tell`.
 struct DestroyGreyIntent     { ObjectGuid tell = ObjectGuid::Empty; };
 // Clear bag rot until min_free slots are free, no vendor needed (API::make_room).

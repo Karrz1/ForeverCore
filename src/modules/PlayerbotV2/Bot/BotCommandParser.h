@@ -7,6 +7,7 @@
 #pragma once
 
 #include "BotTypes.h"
+#include "../Api/GearSell.h"
 #include <string>
 #include <vector>
 
@@ -88,6 +89,10 @@ public:
     // World thread, once a second: a bot walking to a vendor for "sell junk" sells there once it arrives (or gives up after a
     // minute), so the owner does not have to say it again.
     static void TickVendorRuns(uint32 now_ms);
+
+    // Console probe for the explicit sell-gear order: runs the same equip-first pick and sale path on `bot` with no owner
+    // online and no whisper reply. Returns false with `report_out` when there is no vendor, no snapshot, or no bot.
+    static bool ProbeSellGearOrder(Player* bot, GearSellCategory category, std::string& report_out);
 
     // The bot's role as its owner set it (`.bot add <class> tank`, setrole), else as its spec reads.
     static Role BotRole(Player* bot_player);

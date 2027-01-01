@@ -2,11 +2,13 @@
 // GearSell - pure decision logic for the explicit gear cleanup orders (sell bop, sell white, sell green, sell gear).
 // Live facts are gathered for one bag item by the caller. Gear is only ever sold when it sits in a bag, is not a
 // protected piece (quest, heirloom/account-bound, refundable, BOP-tradeable, guild order), is a real weapon or armour
-// piece, is not a profession tool, is not an upgrade or a near-level piece, and either is not soulbound, cannot be worn
-// at all, or is outclassed by what the bot wears in every slot it could go in. Tested in tests/game/ClassicGearSell.cpp.
+// piece, is not a profession tool, is not an equip-pick or a near-level piece. Explicit cleanup orders sell unused
+// soulbound gear too; the equip planner's picks are passed in so a piece the bot will not equip is not kept forever.
+// Tested in tests/game/ClassicGearSell.cpp.
 #pragma once
 
 #include <cstdint>
+#include <span>
 
 namespace Playerbot {
 
@@ -27,15 +29,30 @@ struct GearSellFacts
     bool bop_tradeable = false;
     bool refundable = false;
     bool tool_exception = false;    // profession tools and fishing poles
-    bool can_use = false;           // bot can equip it now
     bool for_later = false;         // usable once the bot gains the level, within 10 levels
-    bool upgrade = false;           // would beat or fill the worn slot
+    bool upgrade = false;           // an equip pick the bot plans to wear first
     bool gear_held = false;         // raid resist gear or fight cloak hold gear sales (any bind state)
-    bool outclassed = false;        // worn gear beats it by a clear margin in every slot it could go in
     std::uint32_t quality = 0;      // 0 poor, 1 normal, 2 uncommon, 3 rare, ... 7 heirloom
     std::uint32_t item_class = 0;   // 2 weapon, 4 armor
     std::uint32_t inv_type = 0;     // 0 non-equip, 4 body, 18 bag, 19 tabard
 };
+
+// One equip pick from Gear::PlanEquipOrder, identifying the bag item by bag, slot and entry. All three are needed:
+// after a successful swap the displaced worn piece lands in the pick's bag slot, and it must not inherit the keep.
+struct GearSellKeepInfo
+{
+    std::uint8_t bag = 0;
+    std::uint8_t slot = 0;
+    std::uint32_t entry = 0;
+};
+
+inline bool IsKeptEquipPick(std::span<GearSellKeepInfo const> keep, std::uint8_t bag, std::uint8_t slot, std::uint32_t entry)
+{
+    for (GearSellKeepInfo const& k : keep)
+        if (k.bag == bag && k.slot == slot && k.entry == entry)
+            return true;
+    return false;
+}
 
 inline bool GearSellCommon(GearSellFacts const& f)
 {
@@ -50,8 +67,6 @@ inline bool GearSellCommon(GearSellFacts const& f)
     if (f.tool_exception || f.upgrade || f.for_later)
         return false;
     if (f.quality == 0 || f.quality == 7)
-        return false;
-    if (f.soulbound && f.can_use && !f.outclassed)
         return false;
     return true;
 }

@@ -7244,37 +7244,6 @@ static bool GearSlotsFor(Player* p, uint32 inv, uint8 slots[2])
     return true;
 }
 
-// True when a usable bag piece is a gain over what the bot wears: it fills an empty slot it could go in, or scores higher
-// than the worn same-kind piece there. TradeShop::IsUpgrade only sees empty slots (CanEquipNewItem swaps are off).
-static bool GearBagBeatsWorn(Player* p, ItemTemplate const* tmpl)
-{
-    if (!p || !tmpl || (tmpl->GetClass() != ITEM_CLASS_WEAPON && tmpl->GetClass() != ITEM_CLASS_ARMOR))
-        return false;
-    if (p->CanUseItem(tmpl) != EQUIP_ERR_OK)
-        return false;
-    uint8 slots[2] = { NULL_SLOT, NULL_SLOT };
-    if (!GearSlotsFor(p, tmpl->GetInventoryType(), slots))
-        return false;
-    int32_t const bag_score = Gear::ScoreItemForBot(tmpl, p);
-    if (bag_score <= Gear::kCannotWearScore)
-        return false;
-    int const kind = OutclassKind(tmpl->GetInventoryType());
-    for (uint8 slot : slots)
-    {
-        if (slot == NULL_SLOT)
-            continue;
-        Item const* cur = p->GetItemByPos(INVENTORY_SLOT_BAG_0, slot);
-        ItemTemplate const* ct = cur ? cur->GetTemplate() : nullptr;
-        if (!ct)
-            return true;
-        if (OutclassKind(ct->GetInventoryType()) != kind)
-            continue;
-        if (Gear::ScoreItemForBot(ct, p) < bag_score)
-            return true;
-    }
-    return false;
-}
-
 // A soulbound piece in the bags that what the bot wears outclasses in every slot it could go in (Api/OutclassedGear.h). Never a
 // piece a group mate could still be handed (the loot trade window), a quest item, an heirloom or account-bound piece, an epic,
 // a shirt or a tabard; never while raid resistance gear or the Onyxia cloak is worn (the own pieces wait in the bags then) or in
@@ -7345,9 +7314,7 @@ static GearSellFacts BuildGearSellFacts(Player* p, Item* it, ItemTemplate const*
     f.bop_tradeable = it->IsBOPTradeable();
     f.refundable = it->IsRefundable();
     f.tool_exception = IsGearToolException(entry, tmpl);
-    f.can_use = p->CanUseItem(tmpl) == EQUIP_ERR_OK;
     f.for_later = TradeShop::IsForLater(p, tmpl);
-    f.upgrade = TradeShop::IsUpgrade(p, tmpl) || GearBagBeatsWorn(p, tmpl);
     if (BotAI const* ai = Services::Registry().ai(p->GetGUID().GetCounter()))
     {
         if (ai->resist_gear_school() != 0 || ai->fight_cloak())
@@ -7359,7 +7326,6 @@ static GearSellFacts BuildGearSellFacts(Player* p, Item* it, ItemTemplate const*
                 f.gear_held = true;
         }
     }
-    f.outclassed = BotOutclassedBagGear(p, it, tmpl, /*explicit_order*/ true);
     f.quality = tmpl->GetQuality();
     f.item_class = tmpl->GetClass();
     f.inv_type = tmpl->GetInventoryType();
@@ -7372,7 +7338,8 @@ struct GearSellCandidate
     GearSellFacts facts;
 };
 
-static std::vector<GearSellCandidate> CollectGearSellCandidates(Player* p, GearSellCategory category)
+static std::vector<GearSellCandidate> CollectGearSellCandidates(Player* p, GearSellCategory category,
+                                                               std::span<GearSellKeepInfo const> keep)
 {
     std::vector<GearSellCandidate> out;
     if (!p)
@@ -7383,6 +7350,7 @@ static std::vector<GearSellCandidate> CollectGearSellCandidates(Player* p, GearS
         if (!tmpl || !IsBagInventoryItem(it) || it->IsNotEmptyBag())
             return ItemSearchCallbackResult::Continue;
         GearSellFacts facts = BuildGearSellFacts(p, it, tmpl);
+        facts.upgrade = IsKeptEquipPick(keep, it->GetBagSlot(), it->GetSlot(), it->GetEntry());
         if (SellableGearCategory(facts, category))
             out.push_back({ it, facts });
         return ItemSearchCallbackResult::Continue;
@@ -7390,9 +7358,9 @@ static std::vector<GearSellCandidate> CollectGearSellCandidates(Player* p, GearS
     return out;
 }
 
-uint32 CountSellableGear(Player* bot, GearSellCategory category)
+uint32 CountSellableGear(Player* bot, GearSellCategory category, std::span<GearSellKeepInfo const> keep)
 {
-    return uint32(CollectGearSellCandidates(bot, category).size());
+    return uint32(CollectGearSellCandidates(bot, category, keep).size());
 }
 
 // Bag rot: what a bot sells at a vendor, and what it clears for room when no vendor is near (API::make_room).
@@ -7542,7 +7510,8 @@ Result API::sell_trash(ObjectGuid npc)
     return to_sell.empty() ? Result::InvalidTarget : Result::Ok;
 }
 
-Result API::sell_gear_category(ObjectGuid npc, GearSellCategory category, GearSellReport& out)
+Result API::sell_gear_category(ObjectGuid npc, GearSellCategory category, GearSellReport& out,
+                               std::span<GearSellKeepInfo const> keep)
 {
     out = GearSellReport{};
     if (!p_) return Result::Other;
@@ -7550,7 +7519,7 @@ Result API::sell_gear_category(ObjectGuid npc, GearSellCategory category, GearSe
     if (!vendor) return Result::InvalidTarget;
     out.valid_vendor = true;
     out.vendor_name = vendor->GetName();
-    std::vector<GearSellCandidate> candidates = CollectGearSellCandidates(p_, category);
+    std::vector<GearSellCandidate> candidates = CollectGearSellCandidates(p_, category, keep);
     uint64 const money_before = p_->GetMoney();
     for (GearSellCandidate const& c : candidates)
     {

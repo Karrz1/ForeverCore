@@ -627,7 +627,7 @@ struct IntentVisitor
             else if constexpr (std::is_same_v<T, VendorSellGearIntent>)
             {
                 GearSellReport rep;
-                Result const r = api.sell_gear_category(op.npc, GearSellCategory(op.category), rep);
+                Result const r = api.sell_gear_category(op.npc, GearSellCategory(op.category), rep, op.keep);
                 Player* const bp = api.player();
                 if (bp && !op.tell.IsEmpty())
                     if (Player* const who = ObjectAccessor::FindConnectedPlayer(op.tell))

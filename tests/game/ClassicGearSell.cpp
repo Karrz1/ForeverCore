@@ -17,6 +17,7 @@
 #include "tc_catch2.h"
 
 #include "../../src/modules/PlayerbotV2/Api/GearSell.h"
+#include <span>
 
 using namespace Playerbot;
 
@@ -30,7 +31,6 @@ GearSellFacts BaseFacts()
     f.item_class = 2;       // weapon
     f.inv_type = 13;        // one-hand weapon
     f.soulbound = false;
-    f.can_use = true;
     return f;
 }
 }
@@ -75,7 +75,6 @@ TEST_CASE("GearSell: protections keep quest, heirloom, refundable, tradeable and
 
     f.bop_tradeable = true;
     f.soulbound = true;
-    f.can_use = false;
     CHECK_FALSE(SellableGearCategory(f, GearSellCategory::White));
     CHECK_FALSE(SellableGearCategory(f, GearSellCategory::Bop));
 }
@@ -110,28 +109,29 @@ TEST_CASE("GearSell: class, slot and tool gates exclude non-gear and tools", "[g
     CHECK_FALSE(SellableGearCategory(f, GearSellCategory::All));
 }
 
-TEST_CASE("GearSell: soulbound gear is sold only when unusable or outclassed", "[gearsell]")
+TEST_CASE("GearSell: soulbound usable non-upgrade gear sells in its matching categories", "[gearsell]")
 {
     GearSellFacts f = BaseFacts();
-    f.soulbound = true;
-    f.can_use = true;
-    f.outclassed = false;
+    f.soulbound = true;     // old sidegrade such as Weather-worn Boots or a replaced quest green
+    CHECK(SellableGearCategory(f, GearSellCategory::Bop));
+    CHECK(SellableGearCategory(f, GearSellCategory::White));
+    CHECK(SellableGearCategory(f, GearSellCategory::All));
+    CHECK_FALSE(SellableGearCategory(f, GearSellCategory::Green));
+
+    f.upgrade = true;       // an equip pick from the planner stays in the bags
     CHECK_FALSE(SellableGearCategory(f, GearSellCategory::Bop));
     CHECK_FALSE(SellableGearCategory(f, GearSellCategory::White));
+    CHECK_FALSE(SellableGearCategory(f, GearSellCategory::All));
+    f.upgrade = false;
 
-    f.outclassed = true;
+    f.quality = 2;          // BoE or soulbound green still sells when not a pick
+    f.soulbound = false;
+    CHECK(SellableGearCategory(f, GearSellCategory::Green));
+    CHECK(SellableGearCategory(f, GearSellCategory::All));
+    CHECK_FALSE(SellableGearCategory(f, GearSellCategory::Bop));
+    f.soulbound = true;
     CHECK(SellableGearCategory(f, GearSellCategory::Bop));
-    CHECK(SellableGearCategory(f, GearSellCategory::White));
-
-    f.outclassed = false;
-    f.can_use = false;
-    CHECK(SellableGearCategory(f, GearSellCategory::Bop));
-    CHECK(SellableGearCategory(f, GearSellCategory::White));
-
-    f.quality = 4;          // epic, unusable
-    CHECK(SellableGearCategory(f, GearSellCategory::Bop));
-    CHECK_FALSE(SellableGearCategory(f, GearSellCategory::White));
-    CHECK_FALSE(SellableGearCategory(f, GearSellCategory::Green));
+    CHECK(SellableGearCategory(f, GearSellCategory::Green));
 }
 
 TEST_CASE("GearSell: resist gear or fight cloak holds all gear sales regardless of bind state", "[gearsell]")
@@ -145,7 +145,6 @@ TEST_CASE("GearSell: resist gear or fight cloak holds all gear sales regardless 
 
     f.gear_held = false;
     f.soulbound = true;
-    f.outclassed = true;
     f.gear_held = true;
     CHECK_FALSE(SellableGearCategory(f, GearSellCategory::Bop));
     CHECK_FALSE(SellableGearCategory(f, GearSellCategory::All));
@@ -161,7 +160,6 @@ TEST_CASE("GearSell: green sells both BoE and BoP non-upgrades and All is the un
     CHECK_FALSE(SellableGearCategory(f, GearSellCategory::White));
 
     f.soulbound = true;
-    f.outclassed = true;
     CHECK(SellableGearCategory(f, GearSellCategory::Green));
     CHECK(SellableGearCategory(f, GearSellCategory::Bop));
     CHECK(SellableGearCategory(f, GearSellCategory::All));
@@ -169,4 +167,15 @@ TEST_CASE("GearSell: green sells both BoE and BoP non-upgrades and All is the un
     f.tool_exception = true;
     CHECK_FALSE(SellableGearCategory(f, GearSellCategory::Green));
     CHECK_FALSE(SellableGearCategory(f, GearSellCategory::All));
+}
+
+TEST_CASE("GearSell: an equip pick is kept only for the exact bag, slot and entry", "[gearsell]")
+{
+    GearSellKeepInfo const keep[] = { { 2, 5, 15933 } };
+    std::span<GearSellKeepInfo const> const span(keep);
+    CHECK(IsKeptEquipPick(span, 2, 5, 15933));
+    CHECK_FALSE(IsKeptEquipPick(span, 2, 5, 6557));       // a displaced worn piece in the same slot
+    CHECK_FALSE(IsKeptEquipPick(span, 2, 6, 15933));      // same entry moved to another slot
+    CHECK_FALSE(IsKeptEquipPick(span, 3, 5, 15933));      // same slot in another bag
+    CHECK_FALSE(IsKeptEquipPick(std::span<GearSellKeepInfo const>{}, 2, 5, 15933));
 }

@@ -1526,16 +1526,23 @@ static char const* GearCategoryWords(GearSellCategory category)
 
 // Push the best bag upgrades as EquipItemIntents. False when the bot has no snapshot yet (order aborts rather than sell
 // without an equip plan). Shared by "equip upgrades" and every sell-gear-category order.
-static bool PushEquipUpgradeIntents(Player* bot, uint32& count_out, std::string& reply_out)
+static bool PushEquipUpgradeIntents(Player* bot, uint32& count_out, std::string& reply_out,
+                                    std::vector<GearSellKeepInfo>* keep_out = nullptr)
 {
     count_out = 0;
+    if (keep_out)
+        keep_out->clear();
     auto snap = Services::Snapshots().latest(bot->GetGUID().GetCounter());
     if (!snap)
         return false;
     std::vector<::Playerbot::V2::Gear::EquipOrderPick> picks;
     reply_out = ::Playerbot::V2::Gear::PlanEquipOrder(*snap, bot->GetName(), "upgrades", picks, bot->CanDualWield());
     for (auto const& pk : picks)
+    {
         Push(bot, EquipItemIntent{ pk.bag, pk.slot, pk.to_slot });
+        if (keep_out)
+            keep_out->push_back({ pk.bag, pk.slot, pk.entry });
+    }
     count_out = uint32(picks.size());
     return true;
 }
@@ -1578,9 +1585,9 @@ static bool OrderSellGearCategory(Player* sender, Player* bot, GearSellCategory 
         return true;
     }
     std::string const label = GearCategoryWords(category);
-    uint32 const count = ::Playerbot::CountSellableGear(bot, category);
     if (v.dist > 5.0f)
     {
+        uint32 const count = ::Playerbot::CountSellableGear(bot, category);
         Push(bot, MoveToIntent{v.x, v.y, v.z, /*run=*/true});
         if (BotAI* ai = Services::Registry().ai(bid))
             ai->enter_manual(BotAI::OwnerCommand::Stay, ObjectGuid::Empty, GameTime::GetGameTimeMS());
@@ -1595,12 +1602,14 @@ static bool OrderSellGearCategory(Player* sender, Player* bot, GearSellCategory 
     }
     uint32 picks = 0;
     std::string equip_reply;
-    if (!PushEquipUpgradeIntents(bot, picks, equip_reply))
+    std::vector<GearSellKeepInfo> keep;
+    if (!PushEquipUpgradeIntents(bot, picks, equip_reply, &keep))
     {
         say(me + ": still waking up");
         return true;
     }
-    Push(bot, VendorSellGearIntent{v.guid, uint8(category), sender->GetGUID()});
+    uint32 const count = ::Playerbot::CountSellableGear(bot, category, keep);
+    Push(bot, VendorSellGearIntent{v.guid, uint8(category), sender->GetGUID(), keep});
     if (picks)
         say(fmt::format("{}: equipping {} bag upgrade(s) first, then selling the rest.", me, picks));
     else
@@ -3246,7 +3255,8 @@ void BotCommandParser::TickVendorRuns(uint32 now_ms)
         {
             uint32 picks = 0;
             std::string equip_reply;
-            if (!PushEquipUpgradeIntents(bot, picks, equip_reply))
+            std::vector<GearSellKeepInfo> keep;
+            if (!PushEquipUpgradeIntents(bot, picks, equip_reply, &keep))
             {
                 Push(bot, WhisperIntent{run.to, fmt::format("{}: still waking up", bot->GetName())});
                 done = true;
@@ -3254,8 +3264,8 @@ void BotCommandParser::TickVendorRuns(uint32 now_ms)
             else
             {
                 GearSellCategory const category = GearSellCategory(run.sell_gear_category);
-                uint32 const count = ::Playerbot::CountSellableGear(bot, category);
-                Push(bot, VendorSellGearIntent{vendor->GetGUID(), run.sell_gear_category, run.tell});
+                uint32 const count = ::Playerbot::CountSellableGear(bot, category, keep);
+                Push(bot, VendorSellGearIntent{vendor->GetGUID(), run.sell_gear_category, run.tell, keep});
                 TC_LOG_INFO("playerbot.v2", "[owner_order] {} reached {}: sells {} gear ({} sellable, equip first: {} upgrade(s))",
                             bot->GetName(), vendor->GetName(), uint32(category), count, picks);
                 done = true;
@@ -11234,6 +11244,48 @@ done_dispel:
     }
 
     return false;
+}
+
+bool BotCommandParser::ProbeSellGearOrder(Player* bot, GearSellCategory category, std::string& report_out)
+{
+    report_out.clear();
+    if (!bot || !bot->IsInWorld())
+    {
+        report_out = "no bot in the world";
+        return false;
+    }
+    std::string const me = bot->GetName();
+    uint64 const bid = bot->GetGUID().GetCounter();
+    VendorPick const v = PickSellVendor(bot, bot);
+    if (v.guid.IsEmpty())
+    {
+        report_out = "no vendor within 200 y";
+        return false;
+    }
+    if (v.dist > 5.0f)
+    {
+        uint32 const count = ::Playerbot::CountSellableGear(bot, category);
+        Push(bot, MoveToIntent{v.x, v.y, v.z, /*run=*/true});
+        if (BotAI* ai = Services::Registry().ai(bid))
+            ai->enter_manual(BotAI::OwnerCommand::Stay, ObjectGuid::Empty, GameTime::GetGameTimeMS());
+        NoteVendorRun(bid, v.guid, {}, {}, true, uint8(category), ObjectGuid::Empty);
+        report_out = fmt::format("walking to {} ({:.1f} y), {} sellable before equips", v.name, v.dist, count);
+        TC_LOG_INFO("playerbot.v2", "[sellprobe] {}: {} (category {})", me, report_out, uint32(category));
+        return true;
+    }
+    uint32 picks = 0;
+    std::string equip_reply;
+    std::vector<GearSellKeepInfo> keep;
+    if (!PushEquipUpgradeIntents(bot, picks, equip_reply, &keep))
+    {
+        report_out = "no snapshot yet";
+        return false;
+    }
+    uint32 const count = ::Playerbot::CountSellableGear(bot, category, keep);
+    Push(bot, VendorSellGearIntent{v.guid, uint8(category), ObjectGuid::Empty, keep});
+    report_out = fmt::format("vendor {} at {:.1f} y: equip first {} pick(s), {} sellable after keep", v.name, v.dist, picks, count);
+    TC_LOG_INFO("playerbot.v2", "[sellprobe] {}: {} (category {})", me, report_out, uint32(category));
+    return true;
 }
 
 } // namespace Playerbot
