@@ -1,3 +1,13 @@
+🎒 **ForeverBots Panel v2.12.0 – Raid Inventory**
+
+🎒 **Raid Inventory**: the bags of all your bots in one window. Trade, mail or sell what you pick, after a preview.
+⚔️ **Distribute Gear** and **Share Quest Items**: spare gear and quest items go to the bots that can use them.
+🗑️ **Delete**: get rid of items no vendor buys. You are always asked first.
+🎯 **Markers only in a group**: the marker bar hides while you are alone.
+🔧 **Fixed**: "No answer from the server" for requests that had not even been sent.
+
+Needs the matching server version, and the server must switch it on.
+
 🏕️ **ForeverBots Panel v2.11.0 – ForeverBots Remote**
 
 Manage your bots' bags, gear, crafts and camp right from the panel. ⚔️
