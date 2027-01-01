@@ -35,9 +35,14 @@
 #include "Fleet/BotCoordinationBus.h"
 #include "Fleet/CraftOrderBoard.h"
 #include "Fleet/PlayerCraftOrders.h"
+#include "Fleet/ProfessionTrainer.h"
+#include "Fleet/FishJobs.h"
+#include "Fleet/GoLoot.h"
+#include "Session/BotWardrobe.h"
 #include "Fleet/GuildOrders.h"
 #include "Session/RemoteCamp.h"
 #include "Session/RemoteSupply.h"
+#include "Session/GroupOrders.h"
 #include "Fleet/BotQueueFiller.h"
 #include "Fleet/PickupGroups.h"     // the bots' own pickup groups break up at the end of their life
 #include "Fleet/JunkQuestResolver.h"
@@ -3043,10 +3048,18 @@ void Module::OnWorldUpdate(std::chrono::milliseconds diff)
         if (Services::Initialized())
         {
             ::Playerbot::V2::PlayerCraftOrders::Tick(GameTime::GetGameTimeMS());
+            // PORT(guild-orders): optional, bots learn their recipes by themselves (ProfessionTrainer)
+            ::Playerbot::V2::ProfessionTrainer::Tick();                      // recipes and ranks without a trainer
             ::Playerbot::V2::GuildOrders::Tick(GameTime::GetGameTimeMS());   // "order <item> x20" from a guild member
+            // PORT(fish-here): FishJobs::Tick, world thread, every update
+            ::Playerbot::V2::FishJobs::Tick(GameTime::GetGameTimeMS());      // "Fish here"
+            // PORT(go-loot): GoLoot::Tick, world thread, every update
+            ::Playerbot::V2::GoLoot::Tick(GameTime::GetGameTimeMS());        // "Go Loot": the group's bots to the corpses
             BotCommandParser::TickVendorRuns(GameTime::GetGameTimeMS());   // "sell junk": sells on arrival
             ::Playerbot::V2::RemoteCamp::Tick(GameTime::GetGameTimeMS());   // the panel's "Place X Here" jobs
             ::Playerbot::V2::RemoteSupply::Tick(GameTime::GetGameTimeMS()); // the camp supply vendor runs
+            // PORT(raid-inventory): GroupOrders::Tick, world thread, every update
+            ::Playerbot::V2::GroupOrders::Tick(GameTime::GetGameTimeMS());  // All Bots: sales and hand-overs
         }
     }
 
@@ -3749,6 +3762,9 @@ void Module::OnPlayerLogin(Player* p)
         if (V2::Fleet::JunkQuestResolver::RunFor(p).done)
             break;
 
+    // PORT(transmog): BotWardrobe::OnBotLogin, once the bot is in the world. A companion's fixed look, before anyone sees it.
+    ::Playerbot::V2::BotWardrobe::OnBotLogin(p);
+
     BotPersonality personality = Services::Config().random_personality()
         ? RandomPersonality(SeedForBot(id))
         : DefaultPersonality();
@@ -4375,6 +4391,9 @@ void Module::OnGroupDisband(Group* group)
     // Disband still owns its member list here. Let the population tick release bots after the core unlinks them.
     for (BotId const id : bots)
     {
+        // PORT(guild-orders): a bot that left the group for an order is not logged out like one that was removed
+        if (GuildOrders::IsAway(id))
+            continue;   // it left for a guild order and comes back
         uint32 const account = Services::Owners().GetOwner(id).account_id;
         if (account == 0)
             Services::Population().QueueLedWorldBotRelease(id);
@@ -4409,7 +4428,7 @@ void Module::OnGroupMemberRemoved(Group* group, ObjectGuid member, uint8 method,
     if (!initialized_ || !group || !member.IsPlayer() || !Services::Registry().has(member.GetCounter()))
         return;
     auto const owner = Services::Owners().GetOwner(member.GetCounter());
-    if (owner.account_id == 0)
+    if (owner.account_id == 0 || GuildOrders::IsAway(member.GetCounter()))   // off for a guild order: it comes back
         return;
     Player const* bot = ObjectAccessor::FindConnectedPlayer(member);
     bool const logging_out = !bot || !bot->IsInWorld() || !bot->GetSession() || bot->GetSession()->PlayerLogout();
