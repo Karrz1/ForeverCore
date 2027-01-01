@@ -699,7 +699,13 @@ void BuyLeg(Player* bot, Leg& leg, ObjectGuid owner, char const* tag)
     {
         leg.before[item] = bot->GetItemCount(item, false);
         ItemTemplate const* t = sObjectMgr->GetItemTemplate(item);
-        uint32 const stack = t ? std::max<uint32>(t->GetMaxStackSize(), 1) : 1;
+        uint32 stack = t ? std::max<uint32>(t->GetMaxStackSize(), 1) : 1;
+        // Limited stock (a potion vendor has 1 to 4): one at a time. The game refuses a buy above what is left as a whole, so an
+        // order of 5 at a vendor with 3 came back with nothing.
+        if (VendorItemData const* list = vendor->GetVendorItems())
+            for (uint32 i = 0; i < list->GetItemCount(); ++i)
+                if (VendorItem const* vi = list->GetItem(i); vi && vi->item == item && vi->maxcount)
+                    stack = 1;
         for (uint32 left = count; left; )
         {
             uint32 const n = std::min(left, stack);

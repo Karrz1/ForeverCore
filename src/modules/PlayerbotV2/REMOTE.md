@@ -40,6 +40,7 @@ Created by Tempritscher (OxideGer).
 | `Playerbot.Remote.Supply.VendorYards` | 1000 | How far a vendor may be (same map only). Also used by Prepare and repair. |
 | `Playerbot.Remote.Prep.MinDurability` | 50 | Prepare: repair when the worst worn piece is below this percentage. |
 | `Playerbot.Remote.Prep.MinFreeSlots` | 4 | Prepare: free bag slots a bot should have before an adventure. |
+| `Playerbot.Remote.Prep.BuyTools` | 0 | Prepare: the bots also get the tools of their professions, an enchanter its runed rod. |
 | `Playerbot.Remote.Sales.Enable` | 0 | Raid Inventory: sell. `.Single.Enable` and `.All.Enable` (both 1) switch the two kinds. |
 | `Playerbot.Remote.Delete.Enable` | 0 | Raid Inventory: delete items for good. |
 | `Playerbot.Remote.GearShare.Enable` | 0 | Raid Inventory: Distribute Gear. `.Auto.Enable` (0) = also by itself when the group is calm. |
@@ -55,6 +56,7 @@ Created by Tempritscher (OxideGer).
 | `Playerbot.GuildOrders.Enable` | 0 | Guild orders, by whisper and in the panel. `.CraftParts`, `.AuctionMaxGold`, `.Fish`, `.GuildBank`, `.WhileOffline`, `.WhileOfflineAlts`, `.KnowSpawns` (all 0) widen them. |
 | `Playerbot.Professions.AutoLearn` | 0 | Bots learn trainer recipes and ranks by themselves. |
 | `Playerbot.Behavior.LongWalksOnPath` | 0 | Long ways: whole legs, no detour to a first leg behind the bot. |
+| `Playerbot.Enchanter.Service` | 0 | Enchanting page. `.BuyReagents`, `.Collect` (0) widen it, `.MaxQuality` (4) limits Collect. |
 
 ## 2. The wire format (for add-on authors)
 
@@ -106,7 +108,8 @@ The full record layout of every answer is in the header comment of the file name
 | Transmog | `LOOK_CAPS_REQ`, `LOOK_FIND_REQ`, `LOOK_GET_REQ`, `LOOK_SET` | `Session/BotWardrobe.h` |
 | Fish Here | `GROUP_FISH <token>\|<on, off or state>\|<how many>` → `GROUP_FISH_RESP` | `Session/GroupOrders.h` |
 | Guild orders | `ORDER_CAPS_REQ`, `ORDER_LIST_REQ`, `ORDER_ITEMS_REQ`, `ORDER_NEW`, `ORDER_CANCEL`, `ORDER_LOG_REQ`, `ORDER_RECRUIT` | `Session/GuildOrderDesk.h` |
-| Progress | `EVENT_PUSH info\|<bot>\|<camp, supply, prep, group, fish or order>\|<step>` (server → add-on, unasked) | each header above |
+| Enchanting | `ENCH_CAPS_REQ`, `ENCH_LIST_REQ`, `ENCH_START`, `ENCH_STOP` | `Session/EnchantDesk.h` |
+| Progress | `EVENT_PUSH info\|<bot>\|<camp, supply, prep, group, fish, order or enchant>\|<step>` (server → add-on, unasked) | each header above |
 
 A typical trip: `CAMP_REQ` → `SUPPLY_PLAN` → `INV_ACT give` for the hand-overs → `SUPPLY_RUN` → `PREP_REQ` → `PREP_RUN` (with
 `supply 1` the plan's buys ride along) → at the camp spot `CAMP_ACT place` per feature → `PREP_REQ` shows `equipped`.
@@ -251,7 +254,7 @@ Existing panel features (Repair, Buy Food, Buy Pots, Buy Bandages, talents, spec
   scenarios of `[remotescenario]` cover full / partial / spread / missing materials, near and far vendors, short stock, too
   little gold, no bag room, gathering, multi-reagent recipes, shared materials, reserve changes, cancel, disconnect, the same item
   on several bots, a full camp and missing prerequisites.
-- Known limits: vendors only on the same map; tools are reported, not bought; supplies are bought by item, not by category; an
+- Known limits: vendors only on the same map; tools are only bought with `Playerbot.Remote.Prep.BuyTools`; supplies are bought by item, not by category; an
   alt without an OwnerRegistry entry takes an enchant by trade only inside your group.
 
 ## 10. Group features: interfaces for ports
@@ -382,4 +385,27 @@ panel's list is empty and the item is linked or named.
 < ORDER_NEW_RESP|<token>|ok
 < EVENT_PUSH|info|<bot>|order|taken:2770:0:20
 < EVENT_PUSH|info|<bot>|order|mailed:2770:20:20
+```
+
+### 10.6 Enchanting (`PORT(enchanting)`)
+
+| Part | File |
+|---|---|
+| Rules | `Bot/DisenchantRules.h`: `ToDisenchant` (which piece goes), `Room` (bag slots left for the dust) |
+| Server | `Session/EnchantDesk.h/.cpp`: `Handles`, `Dispatch`, `Tick`, `OnSessionLogout`; `TakeApart`, `Spare`, `CanDisenchant` |
+| Trade | `TradeShop::BeginService`, `TakeServiceResult` (`Api/BotTradeShop.h/.cpp`): the bot's enchant in the trade window |
+| Collect | `DISENCHANT_ALL` and `HandOver` in `Session/GroupOrders.cpp` (needs the Raid Inventory) |
+| Panel | `ForeverBotsPanel_Enchant.lua` |
+| Tests | `tests/game/ClassicDisenchantRules.cpp` |
+
+The item never leaves the player: it lies in the slot that is not traded, and the game itself casts the enchant when both accept. A core
+with the same slot (all Classic clients have it) needs only `TradeData::SetSpell` and the accept call. Enchanting alone works without
+the Raid Inventory: leave out `Collect` and replace `HandOver` by a mail.
+
+```
+> ENCH_START|<token>|<bot>|7418
+< ENCH_START_RESP|<token>|ok|
+< EVENT_PUSH|info|<bot>|enchant|coming
+< EVENT_PUSH|info|<bot>|enchant|open
+< EVENT_PUSH|info|<bot>|enchant|done
 ```

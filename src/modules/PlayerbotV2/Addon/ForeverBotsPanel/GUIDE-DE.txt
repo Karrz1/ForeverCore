@@ -1,6 +1,6 @@
 ForeverBots Panel — Anleitung
 =============================
-Version 2.16.0 · WoW Forever / PlayerbotV2
+Version 2.17.0 · WoW Forever / PlayerbotV2
 
 1. PANEL ÖFFNEN UND VERSCHIEBEN
 -------------------------------
@@ -146,6 +146,10 @@ mehr kämpft.
 
 HIER ANGELN (Reiter UTILITY, /fbp fish 20) – deine Bots angeln dort, wo du stehst, bis die Anzahl gefangen ist, du weggehst, sie
 rufst oder „Angeln beenden“ drückst. Sie brauchen Angeln und eine Angel.
+
+VERZAUBERN (Seitenleiste, /fbp enchant) – wähle einen Bot und eine Verzauberung. Er öffnet einen Handel: Leg dein Item in den
+untersten Platz, der nicht gehandelt wird, und nimm an. Die Materialien sind die des Bots; was fehlt, gibst du ihm vorher per Handel.
+„Meine Items entzaubern“: Gib dem Bot die Items, er bringt dir die Materialien. Die Items sind dann endgültig weg.
 
 GILDENBANK – ein Gildenauftrag kann statt per Post in die Gildenbank gehen, und das Raid-Inventar hat einen Knopf „Gildenbank“ für
 Bots deiner Gilde in der Nähe eines Tresors. Die Gilde braucht ein Bankfach und der Rang des Bots das Recht dazu.

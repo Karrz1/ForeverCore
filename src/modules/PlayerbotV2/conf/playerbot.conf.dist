@@ -722,6 +722,19 @@ Playerbot.GuildOrders.WhileOfflineAlts = 0
 # straight to the nearest one, and two bots never go for the same one. 0 = it walks about at a farm spot until it sees something.
 Playerbot.GuildOrders.KnowSpawns = 0
 
+# Bots with Enchanting. Service = they enchant and disenchant for their player over a trade window (panel). An enchant costs the bot's own
+# materials; what a disenchant gives goes back to the player.
+# BuyReagents 1 = what an enchant is missing (the rod too) the bot buys itself, from its own money, when vendors within
+# Playerbot.Remote.Supply.VendorYards sell all of it; then it comes and enchants.
+# Collect = the bots of the group, the player's own characters among them, bring the enchanter the player picks the gear nobody would wear,
+# now or within ten levels. A preview shows every piece first. The enchanter keeps the materials. Needs Service. There is no way back: a
+# piece taken apart is gone.
+# MaxQuality = the best quality Collect takes: 2 green, 3 blue, 4 purple (default).
+Playerbot.Enchanter.Service = 0
+Playerbot.Enchanter.BuyReagents = 0
+Playerbot.Enchanter.Collect = 0
+Playerbot.Enchanter.MaxQuality = 4
+
 # Bots learn their professions by themselves. 1 = when a bot's skill or level goes up it learns, free of charge and without walking to a
 # trainer, every recipe the profession trainers of the world teach at that skill, and at 75, 150 and 225 the next rank (Journeyman from
 # level 10, Expert from 20, Artisan from 35). Recipes from drops, vendors and quests, and the specialisations, stay out. Applies to every
@@ -1065,6 +1078,10 @@ Playerbot.Remote.Supply.VendorYards = 1000
 #                                        when a bot has less than half). Vendor range: Playerbot.Remote.Supply.VendorYards.
 Playerbot.Remote.Prep.MinDurability = 50
 Playerbot.Remote.Prep.MinFreeSlots = 4
+# Playerbot.Remote.Prep.BuyTools 1 = Prepare for Adventure also gets the bots the tools of their professions, paid by the bot: hammer,
+# spanner, Gyromatic Micro-Adjustor, mining pick, skinning knife, fishing pole and the best runed rod an enchanter can use and pay. From a
+# vendor within Playerbot.Remote.Supply.VendorYards, else delivered for the vendor price. 0 (default) = missing tools are only reported.
+Playerbot.Remote.Prep.BuyTools = 0
 
 # Raid Inventory (ForeverBots Panel, Session/GroupOrders.cpp): your own bots in your party or raid.
 #   Playerbot.Remote.Sales.Enable            sell from the panel (Sell on one stack, Sell for picked items). Default 0.

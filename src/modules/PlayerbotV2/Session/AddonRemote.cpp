@@ -7,6 +7,7 @@
 #include "RemotePrep.h"
 #include "BotWardrobe.h"
 #include "GroupOrders.h"
+#include "EnchantDesk.h"
 #include "GuildOrderDesk.h"
 #include "RemoteSupply.h"
 
@@ -1082,6 +1083,8 @@ bool Handles(std::string const& mtype)
         || BotWardrobe::Handles(mtype)
         // PORT(guild-orders): the same three calls as for GroupOrders
         || GuildOrderDesk::Handles(mtype)
+        // PORT(enchanting): the same three calls as for GroupOrders
+        || EnchantDesk::Handles(mtype)
         // PORT(raid-inventory): the page is asked for its messages here, below for the work, and told when the player logs out
         || GroupOrders::Handles(mtype);
 }
@@ -1116,6 +1119,8 @@ void Dispatch(WorldSession* sess, uint32 seq, std::string const& mtype, std::vec
         BotWardrobe::Dispatch(sess, seq, mtype, fields, wire);
     else if (GuildOrderDesk::Handles(mtype))
         GuildOrderDesk::Dispatch(sess, seq, mtype, fields, wire);
+    else if (EnchantDesk::Handles(mtype))
+        EnchantDesk::Dispatch(sess, seq, mtype, fields, wire);
     else if (RemotePrep::Handles(mtype))
         RemotePrep::Dispatch(sess, seq, mtype, fields, wire);
 }
@@ -1131,6 +1136,7 @@ void OnSessionLogout(uint32 account)
     GroupOrders::OnSessionLogout(account);
     BotWardrobe::OnSessionLogout(account);
     GuildOrderDesk::OnSessionLogout(account);
+    EnchantDesk::OnSessionLogout(account);
 }
 
 } // namespace Playerbot::V2::AddonRemote

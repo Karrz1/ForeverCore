@@ -65,6 +65,7 @@
 #include "Diagnostics/PerfCounters.h"
 #include "Player.h"
 #include "ObjectAccessor.h"
+#include "Item.h"
 #include "ObjectMgr.h"      // sObjectMgr->GetGameObjectQuestItemList / GetCreatureQuestItemList
 #include "Bot/QuestObjectiveLocations.h"   // QuestItemDropsFrom* (loot-template quest item sources)
 #include "Bot/Guide/GuideFollower.h"       // IsQuestTargetMob: a questing self bot fights quest targets only (Scoon)
@@ -22487,7 +22488,8 @@ bool AutoactDispatch(BotSnapshotView const& s, BotAI& ai,
         //      not worth a swap. The 10-ilvl margin keeps potential
         //      sidegrades safe.
         // Quest-locked items are always skipped (server refuses anyway).
-        if (s.knows_spell(13262) && s.is_ready(13262) && !s.raw().movement.is_mounted)
+        // Bots of the world only: what a player's bot carries is taken apart at the player's word or by EnchantDesk's rules.
+        if (!s.belongs_to_player() && s.knows_spell(13262) && s.is_ready(13262) && !s.raw().movement.is_mounted)
         {
             uint16 const my_ilvl = s.average_item_level();
             for (auto const& it : s.raw().inventory.bag_items)
@@ -22507,6 +22509,11 @@ bool AutoactDispatch(BotSnapshotView const& s, BotAI& ai,
                     if (my_ilvl == 0) continue;
                     if (it.item_level + 10 > my_ilvl) continue;
                 }
+                // What the game has no result for (ore, a marked holiday hat) or asks more skill for is refused for ever: Barolt stood
+                // casting at one hat all evening (170 refusals, beta 2026-12-27).
+                ItemTemplate const* de_item = sObjectMgr->GetItemTemplate(it.entry);
+                ItemDisenchantLootEntry const* de = de_item ? Item::GetBaseDisenchantLoot(de_item, it.quality, it.item_level) : nullptr;
+                if (!de || de->SkillRequired > s.skill_value(333)) continue;
                 emit.cast_on_item(13262, it.guid);
                 ai.set_last_rule_fired("idle:disenchant");
                 return true;

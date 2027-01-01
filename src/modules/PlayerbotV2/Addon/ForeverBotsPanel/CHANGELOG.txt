@@ -1,6 +1,17 @@
 ForeverBots Panel — Changelog
 =============================
 
+v2.17.0
+-------
+ENGLISH
+
+  * New page "Enchanting" (/fbp enchant): a bot enchants your item over a trade window, or takes your items apart and brings you the
+    materials. The list shows what the bot is still missing.
+  * "Collect & Disenchant": all bots of the group bring the picked enchanter the green and better items nobody can use. You see and confirm
+    the list first. Items taken apart are gone for good.
+  * Prepare for Adventure: your bots also get the tools their professions need, when the server has that switched on.
+  * Needs the matching server version; the server must switch it on.
+
 v2.16.0
 -------
 ENGLISH

@@ -171,3 +171,46 @@ TEST_CASE("RemotePrep: words", "[remoteprep]")
     REQUIRE(MarkChar(Mark::Fetch) == 'f');
     REQUIRE(MarkChar(Mark::Skip) == '-');
 }
+
+TEST_CASE("RemotePrep: missing tools are bought when they can be had", "[remoteprep]")
+{
+    Facts f;
+    f.have = { 20, 20, 5, 5, 10 };
+    f.free_slots = 10;
+    f.tools_missing = 2;
+    Report r = Assess(f);
+    CHECK(r.marks[std::size_t(Check::Tools)] == Mark::You);   // nobody sells them
+    CHECK_FALSE(HasOrder(r.order));
+
+    f.tools_sold = 1;
+    r = Assess(f);
+    CHECK(r.marks[std::size_t(Check::Tools)] == Mark::Fetch);
+    CHECK(r.order.tools == 1);
+    CHECK(HasOrder(r.order));
+    CHECK(SlotsFor(r.order, { 20, 20, 5, 5, 20 }) == 1);
+
+    f.tools_missing = 0;
+    r = Assess(f);
+    CHECK(r.marks[std::size_t(Check::Tools)] == Mark::Ok);
+    CHECK(r.order.tools == 0);
+}
+
+TEST_CASE("RemotePrep: an enchanter gets the best rod it can use and pay", "[remoteprep]")
+{
+    auto none = [](std::uint32_t) { return false; };
+    auto all = [](std::uint32_t) { return true; };
+    auto only = [](std::uint32_t item) { return [item](std::uint32_t i) { return i == item; }; };
+
+    CHECK(PickRod(0, none, all).missing == 0);            // no enchanter
+    CHECK(PickRod(1, none, all).buy == 6218);
+    CHECK(PickRod(99, none, all).buy == 6218);
+    CHECK(PickRod(100, none, all).buy == 6339);
+    CHECK(PickRod(300, none, all).buy == 16207);
+    CHECK(PickRod(300, none, only(6218)).buy == 6218);    // the better ones are too dear: the one it can pay
+    CHECK(PickRod(300, all, all).missing == 0);           // holds it
+    CHECK(PickRod(160, only(6218), all).buy == 11130);    // outgrown its copper rod
+    CHECK(PickRod(160, only(6218), none).missing == 0);   // nothing better to be had: it works with what it has
+    RodPick const p = PickRod(160, none, none);           // no rod and none to be had
+    CHECK(p.missing == 11130);
+    CHECK(p.buy == 0);
+}

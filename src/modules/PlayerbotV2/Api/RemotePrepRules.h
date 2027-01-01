@@ -45,6 +45,42 @@ constexpr std::array<Want, kKinds> kWants{ { { 10, 20 }, { 10, 20 }, { 3, 5 }, {
 constexpr std::uint8_t kMinDurabilityPct = 50;   // below this the gear needs a repair (the panel's Repair)
 constexpr std::uint32_t kMinFreeSlots = 4;       // room for loot on the way
 
+// ---- the enchanter's rod -------------------------------------------------------------------------------------------------
+// The runed rods with the Enchanting skill that makes each, best first. A better rod serves for every lesser one.
+struct Rod { std::uint32_t skill; std::uint32_t item; };
+constexpr std::array<Rod, 5> kRods{ { { 290, 16207 },     // Runed Arcanite Rod
+                                      { 200, 11145 },     // Runed Truesilver Rod
+                                      { 150, 11130 },     // Runed Golden Rod
+                                      { 100, 6339 },      // Runed Silver Rod
+                                      { 1, 6218 } } };    // Runed Copper Rod
+
+struct RodPick { std::uint32_t missing = 0, buy = 0; };   // items; 0 = none
+
+// The best rod its skill allows and it can get, unless it holds that one or a better one. With a lesser rod in the bag and nothing better to be
+// had, nothing is missing: it can work.
+template <typename Holds, typename CanGet>
+RodPick PickRod(std::uint32_t skill, Holds holds, CanGet can_get)
+{
+    std::uint32_t best = 0;
+    for (Rod const& r : kRods)
+    {
+        if (r.skill > skill)
+            continue;
+        if (holds(r.item))
+            return {};
+        if (can_get(r.item))
+            return { r.item, r.item };
+        if (!best)
+            best = r.item;
+    }
+    return { best, 0 };
+}
+
+constexpr std::uint32_t Affordable(std::uint32_t want, std::uint64_t price_each, std::uint64_t copper)
+{
+    return price_each == 0 ? want : std::uint32_t(std::min<std::uint64_t>(want, copper / price_each));
+}
+
 // ---- one bot --------------------------------------------------------------------------------------------------------------
 struct Facts
 {
@@ -59,6 +95,7 @@ struct Facts
     std::uint32_t free_slots = 0;
     std::uint64_t copper = 0;
     std::uint32_t tools_missing = 0;              // tools of its own professions it does not carry
+    std::uint32_t tools_sold = 0;                 // of those: how many it can get (a vendor in range, or delivered)
     std::uint32_t camp_missing = 0;               // camp features it is responsible for and cannot place (camp status missing)
 };
 
@@ -104,6 +141,7 @@ struct Order
 {
     bool repair = false;
     std::array<std::uint32_t, kKinds> buy{};     // how many of each kind to buy
+    std::uint32_t tools = 0;                     // how many missing tools to get, one of each
 };
 
 struct Report
@@ -168,7 +206,9 @@ inline Report Assess(Facts const& f, std::uint8_t min_dur_pct = kMinDurabilityPc
         r.order.buy[i] = kWants[i].stock - f.have[i];
     }
     r.marks[std::size_t(Check::BagRoom)] = f.free_slots >= min_free ? Mark::Ok : Mark::You;
-    r.marks[std::size_t(Check::Tools)] = f.tools_missing == 0 ? Mark::Ok : Mark::You;
+    // what can be bought is bought; the rest stays yours once that is done
+    r.order.tools = std::min(f.tools_sold, f.tools_missing);
+    r.marks[std::size_t(Check::Tools)] = f.tools_missing == 0 ? Mark::Ok : r.order.tools ? Mark::Fetch : Mark::You;
     r.marks[std::size_t(Check::Camp)] = f.camp_missing == 0 ? Mark::Ok : Mark::You;
     return r;
 }
@@ -180,14 +220,14 @@ inline bool Any(Report const& r, Mark m)
 
 inline bool HasOrder(Order const& o)
 {
-    return o.repair || std::any_of(o.buy.begin(), o.buy.end(), [](std::uint32_t n) { return n != 0; });
+    return o.repair || o.tools || std::any_of(o.buy.begin(), o.buy.end(), [](std::uint32_t n) { return n != 0; });
 }
 
 // Bag slots the buys take at most (stacks, one kind may need two when its stack is small): the run is refused for a bot with
 // less room than that, so nothing is bought into a full bag.
 inline std::uint32_t SlotsFor(Order const& o, std::array<std::uint32_t, kKinds> const& stack)
 {
-    std::uint32_t slots = 0;
+    std::uint32_t slots = o.tools;   // a tool takes a slot each
     for (std::size_t i = 0; i < kKinds; ++i)
         if (o.buy[i])
         {

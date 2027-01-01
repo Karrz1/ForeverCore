@@ -25,6 +25,7 @@ FILTERS[#FILTERS + 1] = "nosale"
 local FLAG_NOT_GREY, FLAG_SOULBOUND, FLAG_BOE, FLAG_RARE = 1, 2, 4, 8
 
 local ACTION_LABEL = { SELL_ALL = "Sell All", SELL_ONE = "Sell", DELETE_ITEMS = "Delete", DELETE_ONE = "Delete", GEAR_SHARE = "Distribute Gear", QUEST_SHARE = "Share Quest Items",
+                       DISENCHANT_ALL = "Disenchant", HAND_BACK = "Your Materials",
                        GET_ITEMS = "Get Items" }
 local STATE_LABEL = { planned = "planned", moving = "moving", working = "working", done = "done", skipped = "skipped",
                       failed = "failed", cancelled = "cancelled" }
@@ -701,6 +702,7 @@ local function RefreshPlan(p)
         if nBoe > 0 then w[#w + 1] = T("%d bind when equipped"):format(nBoe) end
         warn = #w > 0 and (T("Check: %s"):format(table.concat(w, ", "))) or ""
         if plan.action == "DELETE_ITEMS" then warn = T("Deleted items are gone for good.") .. (warn ~= "" and "  ·  " .. warn or "") end
+        if plan.action == "DISENCHANT_ALL" then warn = T("Items taken apart are gone for good.") end
     elseif st then
         local copper, done = 0, 0
         for _, t in ipairs(st.tasks or {}) do

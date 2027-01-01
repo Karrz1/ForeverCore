@@ -1,3 +1,10 @@
+✨ **ForeverBots Panel v2.17.0 – Enchanting**
+
+✨ **Enchanting**: a bot enchants your gear over a trade, or takes your items apart and brings you the materials.
+🧹 **Collect & Disenchant**: one click clears the green and better items nobody can use out of all bags.
+
+Needs the matching server version, and the server must switch it on.
+
 📜 **ForeverBots Panel v2.16.0 – Guild Orders**
 
 📜 **Guild Orders**: tell a bot what you need. It gathers, hunts or crafts it and mails it to you.

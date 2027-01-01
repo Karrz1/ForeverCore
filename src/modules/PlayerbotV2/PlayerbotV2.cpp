@@ -38,6 +38,7 @@
 #include "Fleet/ProfessionTrainer.h"
 #include "Fleet/FishJobs.h"
 #include "Fleet/GoLoot.h"
+#include "Session/EnchantDesk.h"
 #include "Session/BotWardrobe.h"
 #include "Fleet/GuildOrders.h"
 #include "Session/RemoteCamp.h"
@@ -3051,6 +3052,8 @@ void Module::OnWorldUpdate(std::chrono::milliseconds diff)
             // PORT(guild-orders): optional, bots learn their recipes by themselves (ProfessionTrainer)
             ::Playerbot::V2::ProfessionTrainer::Tick();                      // recipes and ranks without a trainer
             ::Playerbot::V2::GuildOrders::Tick(GameTime::GetGameTimeMS());   // "order <item> x20" from a guild member
+            // PORT(enchanting): EnchantDesk::Tick, world thread, every update
+            ::Playerbot::V2::EnchantDesk::Tick(GameTime::GetGameTimeMS());   // enchanting and disenchanting for the player
             // PORT(fish-here): FishJobs::Tick, world thread, every update
             ::Playerbot::V2::FishJobs::Tick(GameTime::GetGameTimeMS());      // "Fish here"
             // PORT(go-loot): GoLoot::Tick, world thread, every update

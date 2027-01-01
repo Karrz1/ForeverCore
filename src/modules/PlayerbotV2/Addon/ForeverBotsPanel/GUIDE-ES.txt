@@ -1,6 +1,6 @@
 ForeverBots Panel — Guía de uso
 ===============================
-Versión 2.16.0 · WoW Forever / PlayerbotV2
+Versión 2.17.0 · WoW Forever / PlayerbotV2
 
 1. ABRIR Y MOVER EL PANEL
 -------------------------
@@ -135,6 +135,10 @@ Valen las reglas de botín del grupo. Comandos: /fbp goloot, /fbp goloot on, /fb
 
 PESCAR AQUÍ (pestaña de utilidades, /fbp fish 20): tus bots pescan donde estás hasta alcanzar el número, te alejas o los llamas. Necesitan
 Pesca y una caña.
+
+ENCANTAMIENTO (barra lateral, /fbp enchant): elige un bot y un encantamiento. Abre un comercio: pon tu objeto en la casilla inferior,
+la que no se comercia, y acepta. Los materiales son del bot; dale antes los que falten. "Desencantar mis objetos": da los objetos al bot
+y te trae los materiales. Los objetos se pierden para siempre.
 
 BANCO DE HERMANDAD: un pedido puede ir al banco en vez de al correo, y el inventario de banda tiene un botón para los bots de tu
 hermandad cerca de una cámara. Hace falta una pestaña de banco y el permiso del rango. El servidor debe activar todo esto.

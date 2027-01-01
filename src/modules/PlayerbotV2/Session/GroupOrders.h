@@ -18,6 +18,7 @@
 //                     GEAR_SHARE                                                QUEST_SHARE
 //                     GET_ITEMS <entry[:count],...>|<trade/mail/bank>|<receiver, empty = you>|<only this bot's, 0 = all>  (at most 32
 //                               items; bank = the guild bank, without a receiver)
+//                     DISENCHANT_ALL <enchanter>  (what nobody would wear goes to him; he takes it apart once everything is there)
 //            flags  1 better than grey, 2 soulbound, 4 binds when equipped, 8 rare or better. The same request id reads the same plan (pages).
 //   GROUP_RUN <token>|<plan id>       ->  GROUP_RUN_RESP <token>|<answer>|<plan id>|<tasks>
 //   GROUP_STATUS <plan id, 0 = last>|<page>
@@ -58,5 +59,7 @@ void OnSessionLogout(uint32 account);
 
 // The bot is busy with a group order (sale or hand-over) now.
 bool Busy(uint64 bot_low);
+// The bot brings `items` (entry -> count) from its bags to `to` and opens a trade. False: one of them is busy, or nothing is there.
+bool HandOver(Player* to, Player* bot, std::map<uint32, uint32> const& items);
 
 } // namespace Playerbot::V2::GroupOrders

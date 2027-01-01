@@ -485,7 +485,8 @@ constexpr uint16 kEnchanting = 333;
 
 static InventoryItem const* NextToDisenchant(BotSnapshotView const& s, ObjectGuid skip)
 {
-    if (!s.has_skill(kEnchanting)) return nullptr;
+    // PORT(enchanting): a bot's own disenchanting must leave a player's bots alone
+    if (!s.has_skill(kEnchanting) || s.belongs_to_player()) return nullptr;   // a player's bot takes nothing apart unasked (EnchantDesk)
     uint16 const skill = s.skill_value(kEnchanting);
     for (InventoryItem const& it : s.bag_items())
     {

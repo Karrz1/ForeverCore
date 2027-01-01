@@ -66,6 +66,8 @@ R.ANSWER = {
     notmine = "That bot is not yours or not in your group.",
     nobanktab = "Your guild has no bank tab yet. The guild master buys the first one at a guild vault.",
     noguild = "You are not in a guild.",
+    noenchanter = "This bot cannot do that.",
+    nospare = "Your bots carry nothing to take apart: every green or better item is still useful to someone, soulbound, or needs more Enchanting skill.",
     notnear = "For a trade the player must be in your group or near you. Mail works everywhere.",
 }
 function R.AnswerText(code, detail)
@@ -677,6 +679,7 @@ R.onEvent = nil          -- set by the camp pages: fn(event) after one came in
 local PUSH = { camp = true, supply = true, prep = true, group = true }
 PUSH.fish = true
 PUSH.order = true
+PUSH.enchant = true
 R.onGroupEvent = nil     -- set by the All Bots section: fn(event) for the group orders' progress
 function R.OnPush(fields)
     local kind = fields and fields[3]
@@ -685,6 +688,10 @@ function R.OnPush(fields)
     if kind == "fish" then   -- "Fish Here" is over
         local over, caught = e.step:match("^(%a+):(%d+)")
         if over and R.FISH_OVER[over] and ns.Print then ns.Print(T(R.FISH_OVER[over]):format(N(caught) or 0)) end
+        return true
+    end
+    if kind == "enchant" then   -- ForeverBotsPanel_Enchant.lua
+        if R.onEnchantEvent then pcall(R.onEnchantEvent, e) end
         return true
     end
     if kind == "order" then   -- a new line of the guild orders' log (ForeverBotsPanel_Orders.lua)
