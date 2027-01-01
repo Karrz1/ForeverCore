@@ -172,6 +172,9 @@ std::unordered_map<BotId, Leash> g_leash;
 // A damage spell a reply asked for: the bot is sent at the target and casts it once it is in range and sight (or gives up).
 struct PendingCast { uint32 spell_id = 0; ObjectGuid target; uint32 until_ms = 0; };
 std::unordered_map<BotId, PendingCast> g_pending_cast;
+// The rest of a party after a buff was asked for: each party member beside the bot who lacks the aura, one every 1.7 s (the GCD).
+struct PendingBuff { uint32 spell_id = 0; ObjectGuid target; uint32 due_ms = 0; uint32 until_ms = 0; };
+std::unordered_map<BotId, std::vector<PendingBuff>> g_pending_buffs;
 uint32      g_next_leash_ms = 0;
 std::unordered_map<uint64, ChatAsk> g_chat;
 
@@ -424,6 +427,7 @@ void Stop(char const* why)
     g_started = false;
     g_client_alive = false;
     g_pending_cast.clear();
+    g_pending_buffs.clear();
 }
 
 std::string BuildNear(Player* p, uint32 now_ms);   // below, with the actions
@@ -962,6 +966,42 @@ void RunPendingCasts(uint32 now_ms)
     }
 }
 
+// Once a world update: the party members left after a buff the bot was asked for, one every 1.7 s while the GCD comes round.
+void RunPendingBuffs(uint32 now_ms)
+{
+    for (auto it = g_pending_buffs.begin(); it != g_pending_buffs.end();)
+    {
+        std::vector<PendingBuff>& q = it->second;
+        if (q.empty())
+        {
+            it = g_pending_buffs.erase(it);
+            continue;
+        }
+        PendingBuff& b = q.front();
+        Player* bot = FindBot(it->first);
+        Unit* target = bot && bot->IsInWorld() ? ObjectAccessor::GetUnit(*bot, b.target) : nullptr;
+        SpellInfo const* info = sSpellMgr->GetSpellInfo(b.spell_id, DIFFICULTY_NONE);
+        if (!bot || !bot->IsAlive() || !target || !target->IsAlive() || !info || target->GetMap() != bot->GetMap()
+            || int32(now_ms - b.until_ms) >= 0)
+        {
+            q.erase(q.begin());
+            continue;
+        }
+        if (int32(now_ms - b.due_ms) < 0 || bot->IsNonMeleeSpellCast(false))
+        {
+            ++it;
+            continue;
+        }
+        float const range = info->GetMaxRange(true, bot);
+        if (bot->GetDistance(target) <= range && bot->IsWithinLOSInMap(target) && !HasSpellAura(target, info))
+            PushIntent(it->first, CastSpellIntent{ b.spell_id, b.target });
+        q.erase(q.begin());
+        if (!q.empty())
+            q.front().due_ms = now_ms + 1700u;
+        ++it;
+    }
+}
+
 // True when `text` (lower-cased here) holds every word of `words` ("goldshire", "smith argus").
 bool NameHasWords(std::string text, std::string const& words)
 {
@@ -1324,6 +1364,30 @@ std::string RunAction(ConfigReader::BridgeConfig const& cfg, Player* bot, Player
                     return "that ref is unknown, gone or older than 60 seconds";
                 if (kind == kRefHostile)
                     return "that ref is a hostile (use attack)";
+                // Playerbot.Behavior.ChatOpenChest: "go to that chest" is "open it": a chest game object is walked to, used once
+                // (the click and its loot, API::use_game_object) and the bot then stays, instead of standing beside it shut.
+                if (kind == kRefObject && Services::Config().behavior_chat_open_chest())
+                    if (GameObject* chest = wo->ToGameObject(); chest && chest->GetGoType() == GAMEOBJECT_TYPE_CHEST)
+                    {
+                        g_leash.erase(id);
+                        ai->enter_manual(BotAI::OwnerCommand::Stay, ObjectGuid::Empty, now_ms, BotAI::kHoldPositionTtlMs);
+                        ai->set_owner_follow_order(false);
+                        ai->end_fallback();
+                        ai->end_pull_back();
+                        ai->end_owner_use();
+                        if (speaker)
+                            ai->set_last_owner_name(speaker->GetName());
+                        BotAI::OwnerUseOrder o;
+                        o.map = bot->GetMapId();
+                        o.go = chest->GetGUID();
+                        o.x = chest->GetPositionX(); o.y = chest->GetPositionY(); o.z = chest->GetPositionZ();
+                        o.set_ms = now_ms ? now_ms : 1u;
+                        ai->start_owner_use(o);
+                        detail = "walking to open " + wo->GetName();
+                        TC_LOG_INFO("playerbot.v2", "[bridge] {} opens chest {} (entry {}) for {}", bot->GetName(), chest->GetName(), chest->GetEntry(),
+                                    speaker ? speaker->GetName() : "?");
+                        return {};
+                    }
                 wo->GetPosition(x, y, z);
                 detail = "walking to " + wo->GetName();
             }
@@ -1534,10 +1598,44 @@ std::string RunAction(ConfigReader::BridgeConfig const& cfg, Player* bot, Player
                 return "they are dead (a resurrect would help)";
             else if (kind == "heal" && target->IsFullHealth())
                 return "they are not hurt";
-            else if ((kind == "buff" || kind == "self") && HasSpellAura(target, info))
+            else if (kind == "self" && HasSpellAura(target, info))
                 return "they already have " + name;
+            // A buff for a player covers his party too: each member beside the bot who lacks the aura.
+            Player* tp = target->ToPlayer();
+            bool const buff_party = kind == "buff" && target != bot && tp && tp->GetGroup();
+            size_t queued = 0;
+            if (buff_party)
+            {
+                std::vector<PendingBuff>& q = g_pending_buffs[id];
+                size_t const before = q.size();
+                uint32 due = now_ms + 1700u;
+                for (GroupReference const& ref : tp->GetGroup()->GetMembers())
+                {
+                    Player* m = ref.GetSource();
+                    if (!m || m == target || !m->IsAlive() || !m->IsInWorld() || m->GetMap() != bot->GetMap() || !bot->IsFriendlyTo(m))
+                        continue;
+                    if (bot->GetDistance(m) > info->GetMaxRange(true, bot) || !bot->IsWithinLOSInMap(m))
+                        continue;
+                    if (HasSpellAura(m, info))
+                        continue;
+                    q.push_back(PendingBuff{ known->id, m->GetGUID(), due, now_ms + 30000u });
+                    due += 1700u;
+                }
+                queued = q.size() - before;
+            }
+            if (kind == "buff" && HasSpellAura(target, info))
+            {
+                if (queued != 0)
+                {
+                    detail = "casting " + name + " on the party of " + target->GetName();
+                    return {};
+                }
+                return "they already have " + name;
+            }
             PushIntent(id, CastSpellIntent{ known->id, target->GetGUID() });
             detail = "casting " + name + (target == bot ? std::string(" on myself") : " on " + target->GetName());
+            if (queued != 0)
+                detail += " and his party";
             return {};
         }
         case Act::Emote:
@@ -2978,6 +3076,8 @@ void BotBridge::Update(uint32 now_ms)
     }
     if (!g_pending_cast.empty())
         RunPendingCasts(now_ms);
+    if (!g_pending_buffs.empty())
+        RunPendingBuffs(now_ms);
     if (int32(now_ms - g_next_leash_ms) >= 0)
     {
         if (!g_leash.empty())

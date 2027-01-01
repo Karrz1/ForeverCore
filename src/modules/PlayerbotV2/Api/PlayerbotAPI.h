@@ -12,6 +12,7 @@
 #include "Define.h"
 #include "ObjectGuid.h"
 #include "Bot/Quest/QuestRefusal.h"
+#include "GearSell.h"
 #include <chrono>
 #include <string>
 #include <vector>
@@ -106,8 +107,33 @@ namespace PathBudget
     bool Refused();
 }
 
+// What an explicit gear cleanup order sold at a vendor.
+struct GearSellReport
+{
+    bool valid_vendor = false;
+    std::string vendor_name;
+    uint32 sold_bop = 0;
+    uint32 sold_white = 0;
+    uint32 sold_green = 0;
+    uint32 sold_total = 0;
+    uint64 money_gained = 0;
+    std::vector<std::string> sold_names;
+};
+
+// What destroy grey removed from the bags.
+struct GreyDestroyReport
+{
+    uint32 stacks = 0;
+    uint64 items = 0;
+    std::vector<std::string> names;
+};
+
+// Number of bag pieces an explicit gear cleanup category would sell right now (world thread). `keep` are the equip
+// planner's picks that must stay in the bags; pass an empty span only for a pre-equip count.
+uint32 CountSellableGear(Player* bot, GearSellCategory category, std::span<GearSellKeepInfo const> keep);
+
 // API: thin facade over Player and friends. Constructed transiently per call
-// (cheap — just a pointer wrapper). All methods run on the world thread; calling
+// (cheap - just a pointer wrapper). All methods run on the world thread; calling
 // from any other thread is a programming error and asserts in debug builds.
 class API
 {
@@ -743,6 +769,12 @@ public:
     // Sell every grey-quality (Poor) item in bags to the named vendor. Used
     // by the "sell" whisper command and by the inventory-pressure rule.
     Result sell_trash(ObjectGuid npc);
+    // Explicit gear cleanup: sells unused gear of one category to `npc` after protections (GearSell.h). `keep` are the
+    // equip planner's picks from the same order; all other matching bag gear sells.
+    Result sell_gear_category(ObjectGuid npc, GearSellCategory category, GearSellReport& out,
+                              std::span<GearSellKeepInfo const> keep);
+    // Destroys non-quest grey junk in the bags immediately, anywhere, with no vendor. Bags, containers and guild holds stay.
+    Result destroy_grey_junk(GreyDestroyReport& out);
     // Clears bag rot until `min_free` bag slots are free, with no vendor needed (see BotTrade::kKeepFreeSlots).
     Result make_room(uint32 min_free);
     // Buy `count` of the item at vendor slot `vendor_slot` from `npc`. The

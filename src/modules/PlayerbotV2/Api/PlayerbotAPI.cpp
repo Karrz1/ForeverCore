@@ -28,6 +28,7 @@
 #include "Bot/Raid/ShieldRules.h"
 #include "Diagnostics/DamageParity.h"
 #include "BotItemScorer.h"
+#include "Bot/Gear/BotGearGenerator.h"   // BeatsWornIgnoringLevel
 #include "OutclassedGear.h"
 #include "Bot/BotAI.h"
 #include "Bot/BotRegistry.h"
@@ -78,6 +79,7 @@
 #include "JunkDrop.h"
 #include "VirtualSupply.h"
 #include "Services.h"
+#include "Threading/SnapshotPublisher.h"
 #include "Session/BotSessionMgr.h"   // IsHeadless: a self bot's real client answers its own loot window
 #include "Fleet/BotAccountMgr.h"   // is_pool_account: a player's own alt gets no free gold or repair
 #include "Util/ConfigReader.h"
@@ -7050,6 +7052,48 @@ static uint32 CountFreeBagSlots(Player const* p)
     return free;
 }
 
+// Quest items, quest-bound items, quest starters, heirlooms and account-bound pieces are never sold or destroyed.
+static bool IsQuestProtectedItem(ItemTemplate const* tmpl)
+{
+    if (!tmpl)
+        return false;
+    uint32 const cls = tmpl->GetClass();
+    uint32 const quality = tmpl->GetQuality();
+    uint32 const bonding = tmpl->GetBonding();
+    return cls == ITEM_CLASS_QUEST || bonding == BIND_QUEST || tmpl->GetStartQuest() != 0 ||
+           quality == ITEM_QUALITY_HEIRLOOM || bonding == BIND_BNET_ACCOUNT ||
+           bonding == BIND_BNET_ACCOUNT_UNTIL_EQUIPPED || bonding == BIND_WOW_ACCOUNT;
+}
+
+static bool IsContainerItem(ItemTemplate const* tmpl)
+{
+    return tmpl && (tmpl->GetClass() == ITEM_CLASS_CONTAINER || tmpl->GetInventoryType() == INVTYPE_BAG);
+}
+
+// Profession tools and fishing poles stay whatever their quality or score.
+static bool IsGearToolException(uint32 entry, ItemTemplate const* tmpl)
+{
+    if (!tmpl)
+        return false;
+    switch (entry)
+    {
+        case 5956:   // Blacksmith Hammer
+        case 6219:   // Arclight Spanner
+        case 2901:   // Mining Pick
+        case 7005:   // Skinning Knife
+            return true;
+        default:
+            break;
+    }
+    return tmpl->GetClass() == ITEM_CLASS_WEAPON && tmpl->GetSubClass() == ITEM_SUBCLASS_WEAPON_FISHING_POLE;
+}
+
+// Inventory iteration includes equipped bags and the backpack; never treat a worn piece as bag gear.
+static bool IsBagInventoryItem(Item const* it)
+{
+    return it && !(it->GetBagSlot() == INVENTORY_SLOT_BAG_0 && it->GetSlot() < EQUIPMENT_SLOT_END);
+}
+
 // True when a Bind-on-Equip uncommon armor/weapon in the bag is "clearly
 // vendor trash" for THIS bot and may be sold under bag pressure when no
 // auctioneer is reachable. Conservative by construction Ã¢Â€Â” every protection
@@ -7163,39 +7207,11 @@ static int OutclassKind(uint32 inv_type)
     }
 }
 
-// A soulbound piece in the bags that what the bot wears outclasses in every slot it could go in (Api/OutclassedGear.h). Never a
-// piece a group mate could still be handed (the loot trade window), a quest item, an heirloom or account-bound piece, an epic,
-// a shirt or a tabard; never while raid resistance gear or the Onyxia cloak is worn (the own pieces wait in the bags then) or in
-// an instance. Playerbot.Behavior.SellOutclassedGear.
-static bool BotOutclassedBagGear(Player* p, Item* it, ItemTemplate const* tmpl)
+// Slots a bag piece of inventory type `inv` could be worn in, as Player::FindEquipSlot lists them.
+static bool GearSlotsFor(Player* p, uint32 inv, uint8 slots[2])
 {
-    if (!p || !it || !tmpl || !Services::Config().behavior_sell_outclassed_gear())
-        return false;
-    uint32 const cls = tmpl->GetClass();
-    if (cls != ITEM_CLASS_WEAPON && cls != ITEM_CLASS_ARMOR)
-        return false;
-    if (!it->IsSoulBound() || it->IsBOPTradeable() || it->IsRefundable())
-        return false;
-    uint32 const quality = tmpl->GetQuality();
-    if (quality > ITEM_QUALITY_RARE || quality == ITEM_QUALITY_POOR)
-        return false;
-    uint32 const bonding = tmpl->GetBonding();
-    if (bonding == BIND_QUEST || bonding == BIND_BNET_ACCOUNT || bonding == BIND_BNET_ACCOUNT_UNTIL_EQUIPPED ||
-        bonding == BIND_WOW_ACCOUNT || tmpl->GetStartQuest() != 0)
-        return false;
-    uint32 const inv = tmpl->GetInventoryType();
-    if (inv == INVTYPE_BODY || inv == INVTYPE_TABARD || inv == INVTYPE_NON_EQUIP || inv == INVTYPE_BAG)
-        return false;
-    if (p->GetMap() && p->GetMap()->Instanceable())
-        return false;
-    if (BotAI const* ai = Services::Registry().ai(p->GetGUID().GetCounter()))
-        if (ai->resist_gear_school() != 0 || ai->fight_cloak())
-            return false;
-    if (p->CanUseItem(tmpl) != EQUIP_ERR_OK)
-        return false;   // cannot wear it: IsBagRot's own soulbound branch
-
-    // The slots it could go in, as Player::FindEquipSlot lists them.
-    uint8 slots[2] = { NULL_SLOT, NULL_SLOT };
+    slots[0] = NULL_SLOT;
+    slots[1] = NULL_SLOT;
     switch (inv)
     {
         case INVTYPE_HEAD:      slots[0] = EQUIPMENT_SLOT_HEAD; break;
@@ -7213,7 +7229,7 @@ static bool BotOutclassedBagGear(Player* p, Item* it, ItemTemplate const* tmpl)
         case INVTYPE_CLOAK:     slots[0] = EQUIPMENT_SLOT_BACK; break;
         case INVTYPE_WEAPON:
             slots[0] = EQUIPMENT_SLOT_MAINHAND;
-            if (p->CanDualWield())
+            if (p && p->CanDualWield())
                 slots[1] = EQUIPMENT_SLOT_OFFHAND;
             break;
         case INVTYPE_2HWEAPON:
@@ -7227,6 +7243,44 @@ static bool BotOutclassedBagGear(Player* p, Item* it, ItemTemplate const* tmpl)
         case INVTYPE_RELIC:     slots[0] = EQUIPMENT_SLOT_RANGED; break;
         default:                return false;
     }
+    return true;
+}
+
+// A soulbound piece in the bags that what the bot wears outclasses in every slot it could go in (Api/OutclassedGear.h). Never a
+// piece a group mate could still be handed (the loot trade window), a quest item, an heirloom or account-bound piece, an epic,
+// a shirt or a tabard; never while raid resistance gear or the Onyxia cloak is worn (the own pieces wait in the bags then) or in
+// an instance. Playerbot.Behavior.SellOutclassedGear.
+static bool BotOutclassedBagGear(Player* p, Item* it, ItemTemplate const* tmpl, bool explicit_order = false)
+{
+    if (!p || !it || !tmpl || (!explicit_order && !Services::Config().behavior_sell_outclassed_gear()))
+        return false;
+    uint32 const cls = tmpl->GetClass();
+    if (cls != ITEM_CLASS_WEAPON && cls != ITEM_CLASS_ARMOR)
+        return false;
+    if (!it->IsSoulBound() || it->IsBOPTradeable() || it->IsRefundable())
+        return false;
+    uint32 const quality = tmpl->GetQuality();
+    if (quality > ITEM_QUALITY_RARE || quality == ITEM_QUALITY_POOR)
+        return false;
+    uint32 const bonding = tmpl->GetBonding();
+    if (bonding == BIND_QUEST || bonding == BIND_BNET_ACCOUNT || bonding == BIND_BNET_ACCOUNT_UNTIL_EQUIPPED ||
+        bonding == BIND_WOW_ACCOUNT || tmpl->GetStartQuest() != 0)
+        return false;
+    uint32 const inv = tmpl->GetInventoryType();
+    if (inv == INVTYPE_BODY || inv == INVTYPE_TABARD || inv == INVTYPE_NON_EQUIP || inv == INVTYPE_BAG)
+        return false;
+    if (!explicit_order && p->GetMap() && p->GetMap()->Instanceable())
+        return false;
+    if (BotAI const* ai = Services::Registry().ai(p->GetGUID().GetCounter()))
+        if (ai->resist_gear_school() != 0 || ai->fight_cloak())
+            return false;
+    if (p->CanUseItem(tmpl) != EQUIP_ERR_OK)
+        return false;   // cannot wear it: IsBagRot's own soulbound branch
+
+    // The slots it could go in, as Player::FindEquipSlot lists them.
+    uint8 slots[2] = { NULL_SLOT, NULL_SLOT };
+    if (!GearSlotsFor(p, inv, slots))
+        return false;
 
     int const kind = OutclassKind(inv);
     Gear::WornInSlot worn[2];
@@ -7249,11 +7303,77 @@ static bool BotOutclassedBagGear(Player* p, Item* it, ItemTemplate const* tmpl)
     return Gear::IsOutclassed(Gear::ScoreItemForBot(tmpl, p), it->GetItemLevel(p), worn, n);
 }
 
+static GearSellFacts BuildGearSellFacts(Player* p, Item* it, ItemTemplate const* tmpl, bool owned_below_cap_gear)
+{
+    GearSellFacts f;
+    if (!p || !it || !tmpl)
+        return f;
+    uint32 const entry = it->GetEntry();
+    f.in_bag = IsBagInventoryItem(it) && !it->IsNotEmptyBag();
+    f.quest_protected = IsQuestProtectedItem(tmpl);
+    f.guild_hold = ::Playerbot::V2::GuildOrders::Holds(p->GetGUID().GetCounter(), entry);
+    f.soulbound = it->IsSoulBound();
+    f.bop_tradeable = it->IsBOPTradeable();
+    f.refundable = it->IsRefundable();
+    f.tool_exception = IsGearToolException(entry, tmpl);
+    f.beats_worn = ::Playerbot::V2::Gear::BeatsWornIgnoringLevel(p, it, owned_below_cap_gear);
+    if (BotAI const* ai = Services::Registry().ai(p->GetGUID().GetCounter()))
+    {
+        if (ai->resist_gear_school() != 0 || ai->fight_cloak())
+            f.gear_held = true;
+        else if (tmpl->GetInventoryType() == INVTYPE_CLOAK)
+        {
+            Item const* back = p->GetItemByPos(INVENTORY_SLOT_BAG_0, EQUIPMENT_SLOT_BACK);
+            if (Classic::KeepFightCloak(p->GetMapId(), back ? back->GetEntry() : 0))
+                f.gear_held = true;
+        }
+    }
+    f.quality = tmpl->GetQuality();
+    f.item_class = tmpl->GetClass();
+    f.inv_type = tmpl->GetInventoryType();
+    return f;
+}
+
+struct GearSellCandidate
+{
+    Item* item = nullptr;
+    GearSellFacts facts;
+};
+
+static std::vector<GearSellCandidate> CollectGearSellCandidates(Player* p, GearSellCategory category,
+                                                               std::span<GearSellKeepInfo const> keep)
+{
+    std::vector<GearSellCandidate> out;
+    if (!p)
+        return out;
+    bool owned_below_cap_gear = false;
+    if (auto snap = Services::Snapshots().latest(p->GetGUID().GetCounter()))
+        owned_below_cap_gear = snap->bags.owned_below_cap_gear;
+    p->ForEachItem(ItemSearchLocation::Inventory, [&](Item* it)
+    {
+        ItemTemplate const* tmpl = it ? it->GetTemplate() : nullptr;
+        if (!tmpl || !IsBagInventoryItem(it) || it->IsNotEmptyBag())
+            return ItemSearchCallbackResult::Continue;
+        GearSellFacts facts = BuildGearSellFacts(p, it, tmpl, owned_below_cap_gear);
+        facts.upgrade = IsKeptEquipPick(keep, it->GetBagSlot(), it->GetSlot(), it->GetEntry());
+        if (SellableGearCategory(facts, category))
+            out.push_back({ it, facts });
+        return ItemSearchCallbackResult::Continue;
+    });
+    return out;
+}
+
+uint32 CountSellableGear(Player* bot, GearSellCategory category, std::span<GearSellKeepInfo const> keep)
+{
+    return uint32(CollectGearSellCandidates(bot, category, keep).size());
+}
+
 // Bag rot: what a bot sells at a vendor, and what it clears for room when no vendor is near (API::make_room).
 // Greys, trade goods for a profession the bot lacks, soulbound gear it cannot wear and, when bags are tight, outgrown BoE greens.
 static bool IsBagRot(Player* p, Item* it, ItemTemplate const* tmpl, bool bags_tight)
 {
     if (!p || !it || !tmpl || it->IsNotEmptyBag()) return false;
+    if (IsQuestProtectedItem(tmpl) || IsContainerItem(tmpl) || IsGearToolException(it->GetEntry(), tmpl)) return false;
     if (::Playerbot::V2::GuildOrders::Holds(p->GetGUID().GetCounter(), tmpl->GetId())) return false;   // kept for a guild order
     const uint32 quality = tmpl->GetQuality();
     if (quality == ITEM_QUALITY_POOR)
@@ -7378,7 +7498,8 @@ Result API::sell_trash(ObjectGuid npc)
     {
         ItemTemplate const* tmpl = it ? it->GetTemplate() : nullptr;
         uint32 const cls = tmpl ? tmpl->GetClass() : 0;
-        if (tmpl && !it->IsNotEmptyBag() && !tmpl->HasFlag(ITEM_FLAG_CONJURED)
+        if (tmpl && !it->IsNotEmptyBag() && !IsQuestProtectedItem(tmpl) && !IsContainerItem(tmpl)
+            && !tmpl->HasFlag(ITEM_FLAG_CONJURED)
             && tmpl->GetQuality() < ITEM_QUALITY_UNCOMMON
             && cls != ITEM_CLASS_WEAPON && cls != ITEM_CLASS_ARMOR
             && craft_out.count(it->GetEntry()))
@@ -7392,6 +7513,90 @@ Result API::sell_trash(ObjectGuid npc)
         p_->SellItemToVendor(it, it->GetCount());
 
     return to_sell.empty() ? Result::InvalidTarget : Result::Ok;
+}
+
+Result API::sell_gear_category(ObjectGuid npc, GearSellCategory category, GearSellReport& out,
+                               std::span<GearSellKeepInfo const> keep)
+{
+    out = GearSellReport{};
+    if (!p_) return Result::Other;
+    Creature* vendor = p_->GetNPCIfCanInteractWith(npc, UNIT_NPC_FLAG_VENDOR, UNIT_NPC_FLAG_2_NONE);
+    if (!vendor) return Result::InvalidTarget;
+    out.valid_vendor = true;
+    out.vendor_name = vendor->GetName();
+    std::vector<GearSellCandidate> candidates = CollectGearSellCandidates(p_, category, keep);
+    uint64 const money_before = p_->GetMoney();
+    for (GearSellCandidate const& c : candidates)
+    {
+        Item* it = c.item;
+        if (!it) continue;
+        uint32 const count = it->GetCount();
+        if (!count) continue;
+        ItemTemplate const* tmpl = it->GetTemplate();
+        std::string const name = tmpl ? tmpl->GetDefaultLocaleName() : std::string("item");
+        if (p_->CanSellItemToVendor(it, count))
+            continue;
+        if (p_->SellItemToVendor(it, count))
+            continue;
+        ++out.sold_total;
+        out.sold_names.push_back(name);
+        if (category == GearSellCategory::All)
+        {
+            if (c.facts.soulbound && c.facts.quality >= ITEM_QUALITY_NORMAL) ++out.sold_bop;
+            else if (c.facts.quality == ITEM_QUALITY_NORMAL) ++out.sold_white;
+            else if (c.facts.quality == ITEM_QUALITY_UNCOMMON) ++out.sold_green;
+        }
+        else if (category == GearSellCategory::Bop) ++out.sold_bop;
+        else if (category == GearSellCategory::White) ++out.sold_white;
+        else if (category == GearSellCategory::Green) ++out.sold_green;
+    }
+    uint64 const money_after = p_->GetMoney();
+    out.money_gained = money_after > money_before ? money_after - money_before : 0;
+    if (out.sold_total)
+        TC_LOG_INFO("playerbot.v2", "[gear_sell] bot={} vendor={} category={} sold={} (bop {} white {} green {}) money={}c",
+            p_->GetName(), out.vendor_name, uint32(category), out.sold_total, out.sold_bop, out.sold_white, out.sold_green, out.money_gained);
+    return Result::Ok;
+}
+
+Result API::destroy_grey_junk(GreyDestroyReport& out)
+{
+    out = GreyDestroyReport{};
+    if (!p_) return Result::Other;
+    std::vector<Item*> victims;
+    uint64 const char_low = p_->GetGUID().GetCounter();
+    p_->ForEachItem(ItemSearchLocation::Inventory, [&](Item* it)
+    {
+        ItemTemplate const* tmpl = it ? it->GetTemplate() : nullptr;
+        if (!tmpl || !IsBagInventoryItem(it) || it->IsNotEmptyBag())
+            return ItemSearchCallbackResult::Continue;
+        if (tmpl->GetQuality() != ITEM_QUALITY_POOR || IsContainerItem(tmpl) || IsQuestProtectedItem(tmpl) ||
+            IsGearToolException(it->GetEntry(), tmpl))
+            return ItemSearchCallbackResult::Continue;
+        if (::Playerbot::V2::GuildOrders::Holds(char_low, tmpl->GetId()))
+            return ItemSearchCallbackResult::Continue;
+        victims.push_back(it);
+        return ItemSearchCallbackResult::Continue;
+    });
+    for (Item* it : victims)
+    {
+        if (!it)
+            continue;
+        ItemTemplate const* tmpl = it->GetTemplate();
+        uint64 const count = it->GetCount();
+        std::string const name = tmpl ? tmpl->GetDefaultLocaleName() : std::string("item");
+        uint8 const bag = it->GetBagSlot();
+        uint8 const slot = it->GetSlot();
+        ObjectGuid const guid = it->GetGUID();
+        p_->DestroyItem(bag, slot, true);
+        if (p_->GetItemByGuid(guid))
+            continue;
+        ++out.stacks;
+        out.items += count;
+        out.names.push_back(name);
+    }
+    if (out.stacks)
+        TC_LOG_INFO("playerbot.v2", "[destroy_grey] bot={} destroyed_stacks={} destroyed_items={}", p_->GetName(), out.stacks, out.items);
+    return Result::Ok;
 }
 
 // Frees bag slots with no vendor in reach, the way a player running with a group does it: the cheapest bag rot goes first (see
@@ -7748,6 +7953,19 @@ Result API::loot_corpse(ObjectGuid corpse, bool quest_items_only)
     if (loot->isLooted() && loot->items.empty() && loot->gold == 0)
         return Result::InvalidTarget;
 
+    // Playerbot.Behavior.TakeSkinLoot: the skinning loot is the skinner's own (a player cannot open another's LOOT_SKINNING
+    // loot), so a bot that skinned takes it whoever leads it, and whatever the group's loot rules are: the quest-only party rule
+    // below would only release it and the leather would be lost. A led bot with the option off releases it as before.
+    if (loot->loot_type == LOOT_SKINNING && Services::Config().behavior_take_skin_loot())
+    {
+        uint32 const skin_items = uint32(loot->items.size());
+        TakeAllLoot(p_, loot);
+        TC_LOG_INFO("playerbot.v2", "[loot_skin] {} corpse={} takes its skinning loot ({} item(s))", p_->GetName(), corpse.GetCounter(), skin_items);
+        if (WorldSession* sess = p_->GetSession())
+            sess->DoLootRelease(loot);
+        return Result::Ok;
+    }
+
     // A bot a player leads: only its own quest drops, stored directly (party loot rules would only open and release the window).
     if (quest_items_only)
     {
@@ -7799,6 +8017,37 @@ Result API::loot_corpse(ObjectGuid corpse, bool quest_items_only)
             return Result::Ok;
         }
         p_->SendLoot(*loot, false);
+        // The bot has this corpse's loot rights (its round-robin turn, or the round robin is released): it loots like the group's
+        // looter does. It takes the gold and the items below the loot threshold; the items above it are blocked and left to the
+        // rolls the open just started (Loot::OnLootOpened), and a quest item "one for the group" a player still needs stays for
+        // him. This is "loot all" under group loot, and Playerbot.Behavior.OwnerBagFreeLoot when the player's bags are full.
+        if (loot->roundRobinPlayer.IsEmpty() || loot->roundRobinPlayer == p_->GetGUID())
+        {
+            ObjectGuid const lootOwnerGuid = loot->GetOwnerGUID();
+            uint32 taken = 0, rollLeft = 0, questLeft = 0;
+            for (uint8 slot = 0; slot < loot->items.size(); ++slot)
+            {
+                NotNormalLootItem* ffaItem = nullptr;
+                LootItem* it = loot->LootItemInSlot(slot, p_, &ffaItem);
+                if (!it || it->is_looted || (ffaItem && ffaItem->is_looted))
+                    continue;
+                if (it->is_blocked) { ++rollLeft; continue; }
+                if (it->needs_quest && QuestLootIsAPlayers(p_, loot, *it)) { ++questLeft; continue; }
+                ItemPosCountVec dest;
+                if (p_->CanStoreNewItem(NULL_BAG, NULL_SLOT, dest, it->itemid, it->count) != EQUIP_ERR_OK)
+                    continue;
+                p_->StoreLootItem(lootOwnerGuid, slot, loot);
+                ++taken;
+            }
+            if (loot->gold > 0)
+            {
+                p_->ModifyMoney(loot->gold);
+                loot->gold = 0;
+            }
+            if (taken || rollLeft || questLeft)
+                TC_LOG_INFO("playerbot.v2", "[loot_group] bot={} corpse={} took {} item(s); left {} to the roll(s), {} to a player's quest",
+                            p_->GetGUID().GetCounter(), corpse.GetCounter(), taken, rollLeft, questLeft);
+        }
         // SendLoot opens the loot window (LootGUID, UNIT_FLAG_LOOTING = the kneeling loot pose) and a bot has no client to close
         // it: every bot in a group with party loot rules stayed in the loot pose through every fight and cast (playtest, Deadmines
         // 2026-10-10: "they're always looting"). Close it as a player closing the window does - the rolls the open started stay.

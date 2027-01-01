@@ -749,25 +749,38 @@ static V2::WorkAreas::Area WorkAreaOf(Player* p)
     return a;
 }
 
+static int BlessingRankPos(uint32 spell)
+{
+    if (!spell) return 0;
+    std::vector<uint32> const ranks = ::Playerbot::SpellFamily::Ranks(spell);
+    for (size_t i = 0; i < ranks.size(); ++i)
+        if (ranks[i] == spell)
+            return int(i) + 1;
+    return 0;
+}
+
 // The real players in the open world, for the world bots' small kindnesses (Fleet/StrangerBoard.h): where they are, whether they
-// are dead or losing a fight, which of the bots' buffs they have.
+// are dead or losing a fight, which of the bots' buffs they have. Every member of a real player's party goes into the same
+// list, bots included: a passing priest's Fortitude, a heal, a hand against a mob or a resurrection goes to each companion at
+// his side as it does to the player.
 void WorldBotSpawner::PublishStrangers()
 {
+    auto& board = V2::Strangers::Board::Get();
+    uint32 const now_ms = GameTime::GetGameTimeMS();
     if (!Services::Config().kindness_enable())
     {
-        V2::Strangers::Board::Get().Publish({});
+        board.cooldowns.PruneBuffs(now_ms);
+        board.Publish({});
         return;
     }
     auto& lifecycle = Services::Lifecycle();
     std::vector<V2::Strangers::Stranger> list;
-    for (auto const& kv : ::World::instance()->GetAllSessions())
+    std::unordered_set<uint64> seen;
+    auto add = [&](Player* p)
     {
-        WorldSession* session = kv.second;
-        if (!session) continue;
-        Player* p = session->GetPlayer();
-        if (!p || !p->IsInWorld() || p->IsBeingTeleported() || lifecycle.is_bot(p->GetGUID().GetCounter())) continue;
+        if (!seen.insert(p->GetGUID().GetCounter()).second) return;
         Map const* m = p->GetMap();
-        if (!m || m->Instanceable() || p->InBattleground()) continue;
+        if (!m || m->Instanceable() || p->InBattleground()) return;
         V2::Strangers::Stranger st;
         st.guid = p->GetGUID().GetCounter();
         st.group = p->GetGroup() ? p->GetGroup()->GetGUID().GetCounter() : 0;
@@ -795,6 +808,9 @@ void WorldBotSpawner::PublishStrangers()
             if (::Playerbot::SpellFamily::Same(spell, 1243) || ::Playerbot::SpellFamily::Same(spell, 21562)) st.buffs |= V2::Strangers::kFortitude;
             else if (::Playerbot::SpellFamily::Same(spell, 1459) || ::Playerbot::SpellFamily::Same(spell, 23028)) st.buffs |= V2::Strangers::kIntellect;
             else if (::Playerbot::SpellFamily::Same(spell, 1126) || ::Playerbot::SpellFamily::Same(spell, 21849)) st.buffs |= V2::Strangers::kMark;
+            else if (::Playerbot::SpellFamily::Same(spell, 19740)) { st.buffs |= V2::Strangers::kMight; st.might_spell = spell; }
+            else if (::Playerbot::SpellFamily::Same(spell, 19742)) { st.buffs |= V2::Strangers::kWisdom; st.wisdom_spell = spell; }
+            else if (::Playerbot::SpellFamily::Same(spell, 20217)) { st.buffs |= V2::Strangers::kKings; st.kings_spell = spell; }
         }
         for (Unit* a : p->getAttackers())
             if (a && a->IsAlive() && a->IsCharmedOwnedByPlayerOrPlayer())
@@ -808,8 +824,35 @@ void WorldBotSpawner::PublishStrangers()
                 break;
             }
         list.push_back(st);
+    };
+    for (auto const& kv : ::World::instance()->GetAllSessions())
+    {
+        WorldSession* session = kv.second;
+        if (!session) continue;
+        Player* p = session->GetPlayer();
+        if (!p || !p->IsInWorld() || p->IsBeingTeleported() || lifecycle.is_bot(p->GetGUID().GetCounter())) continue;
+        add(p);
+        Group* grp = p->GetGroup();
+        if (!grp) continue;
+        for (GroupReference const& ref : grp->GetMembers())
+        {
+            Player* member = ref.GetSource();
+            if (!member || member == p || !member->IsInWorld() || member->IsBeingTeleported()) continue;
+            add(member);   // deduped by guid: every in-world party member is a stranger, bots included
+        }
     }
-    V2::Strangers::Board::Get().Publish(std::move(list));
+    uint32 const buff_cd_ms = Services::Config().kindness_buff_cd_ms();
+    for (V2::Strangers::Stranger const& st : list)
+    {
+        if (st.buffs & V2::Strangers::kFortitude) board.cooldowns.ConfirmBuff(st.guid, V2::Strangers::kFortitude, buff_cd_ms);
+        if (st.buffs & V2::Strangers::kIntellect) board.cooldowns.ConfirmBuff(st.guid, V2::Strangers::kIntellect, buff_cd_ms);
+        if (st.buffs & V2::Strangers::kMark) board.cooldowns.ConfirmBuff(st.guid, V2::Strangers::kMark, buff_cd_ms);
+        if (st.buffs & V2::Strangers::kMight) board.cooldowns.ConfirmBuff(st.guid, V2::Strangers::kMight, buff_cd_ms, BlessingRankPos(st.might_spell));
+        if (st.buffs & V2::Strangers::kWisdom) board.cooldowns.ConfirmBuff(st.guid, V2::Strangers::kWisdom, buff_cd_ms, BlessingRankPos(st.wisdom_spell));
+        if (st.buffs & V2::Strangers::kKings) board.cooldowns.ConfirmBuff(st.guid, V2::Strangers::kKings, buff_cd_ms, BlessingRankPos(st.kings_spell));
+    }
+    board.cooldowns.PruneBuffs(now_ms);
+    board.Publish(std::move(list));
 }
 
 // Small parties of world bots (Fleet/BotParties.h): who is free to team up, where they are and what they fight.

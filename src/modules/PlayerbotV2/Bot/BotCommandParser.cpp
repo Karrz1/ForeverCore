@@ -30,6 +30,7 @@
 #include "../Fleet/PlayerCraftOrders.h"
 #include "../Fleet/GuildOrders.h"
 #include "../Api/BotTradeShop.h"   // CountBagRot for "sell junk"
+#include "../Api/PlayerbotAPI.h"   // GearSellCategory, CountSellableGear: sell bop/white/green/gear
 #include "BotAddressResolver.h"
 #include "Placement.h"
 #include "ClassicUpkeep.h"   // Classic::IsMeleeSpec for the Positions tab order
@@ -1420,12 +1421,14 @@ struct VendorPick
 
 // "sell junk" with the vendor further than 5 yards: the bot walks there, and TickVendorRuns sells once it is in reach.
 // "sell <item>" too: `items` holds the stacks it named (empty: the junk of "sell junk").
-struct VendorRun { ObjectGuid vendor; std::string to; uint32 started_ms = 0; std::vector<ObjectGuid> items; };
+struct VendorRun { ObjectGuid vendor; std::string to; uint32 started_ms = 0; std::vector<ObjectGuid> items;
+                   bool sell_gear = false; uint8 sell_gear_category = 0; ObjectGuid tell; };
 std::unordered_map<BotId, VendorRun> g_vendor_runs;   // world thread
 
-void NoteVendorRun(BotId bot, ObjectGuid vendor, std::string to, std::vector<ObjectGuid> items = {})
+void NoteVendorRun(BotId bot, ObjectGuid vendor, std::string to, std::vector<ObjectGuid> items = {},
+                   bool sell_gear = false, uint8 sell_gear_category = 0, ObjectGuid tell = ObjectGuid::Empty)
 {
-    g_vendor_runs[bot] = VendorRun{ vendor, std::move(to), GameTime::GetGameTimeMS(), std::move(items) };
+    g_vendor_runs[bot] = VendorRun{ vendor, std::move(to), GameTime::GetGameTimeMS(), std::move(items), sell_gear, sell_gear_category, tell };
 }
 
 // Sells the named stacks that are still in the bot's bags (by their place now: VendorSellIntent sells by bag and slot).
@@ -1481,8 +1484,67 @@ VendorPick PickVendor(Player* sender, Player* bot, uint32 flag)
 // The words that sell the bot's junk (BotCommandParser "sell grey"); GroupOrderText maps the same ones in party chat.
 static bool IsSellJunkWords(std::string const& n)
 {
-    return n == "sell grey" || n == "sell gray" || n == "sell junk" || n == "sell trash" || n == "s *" || n == "sell your junk" ||
-           n == "sell" || n == "sell all" || n == "sell *" || n == "sell everything";
+    return n == "sell grey" || n == "sell gray" || n == "sell grey gear" || n == "sell gray gear" || n == "sell junk" || n == "sell trash" ||
+           n == "s *" || n == "sell your junk" || n == "sell" || n == "sell all" || n == "sell *" || n == "sell everything";
+}
+
+static std::string NormalizeOwnerGearWords(std::string n)
+{
+    if (n == "sell bop gear" || n == "sell soulbound" || n == "sell soulbound gear")
+        return "sell bop";
+    if (n == "sell white gear")
+        return "sell white";
+    if (n == "sell green gear")
+        return "sell green";
+    if (n == "sell all gear" || n == "sell your gear" || n == "sell unused")
+        return "sell gear";
+    if (n == "destroy gray" || n == "destroy grays" || n == "destroy all gray")
+        return "destroy grey";
+    return n;
+}
+
+static bool ParseSellGearCategory(std::string const& order, GearSellCategory& out)
+{
+    if (order == "sell bop") { out = GearSellCategory::Bop; return true; }
+    if (order == "sell white") { out = GearSellCategory::White; return true; }
+    if (order == "sell green") { out = GearSellCategory::Green; return true; }
+    if (order == "sell gear" || order == "sell unused gear") { out = GearSellCategory::All; return true; }
+    return false;
+}
+
+static char const* GearCategoryWords(GearSellCategory category)
+{
+    switch (category)
+    {
+        case GearSellCategory::Bop:   return "soulbound";
+        case GearSellCategory::White: return "white";
+        case GearSellCategory::Green: return "green";
+        case GearSellCategory::All:
+        default:                      return "unused gear";
+    }
+}
+
+// Push the best bag upgrades as EquipItemIntents. False when the bot has no snapshot yet (order aborts rather than sell
+// without an equip plan). Shared by "equip upgrades" and every sell-gear-category order.
+static bool PushEquipUpgradeIntents(Player* bot, uint32& count_out, std::string& reply_out,
+                                    std::vector<GearSellKeepInfo>* keep_out = nullptr)
+{
+    count_out = 0;
+    if (keep_out)
+        keep_out->clear();
+    auto snap = Services::Snapshots().latest(bot->GetGUID().GetCounter());
+    if (!snap)
+        return false;
+    std::vector<::Playerbot::V2::Gear::EquipOrderPick> picks;
+    reply_out = ::Playerbot::V2::Gear::PlanEquipOrder(*snap, bot->GetName(), "upgrades", picks, bot->CanDualWield());
+    for (auto const& pk : picks)
+    {
+        Push(bot, EquipItemIntent{ pk.bag, pk.slot, pk.to_slot });
+        if (keep_out)
+            keep_out->push_back({ pk.bag, pk.slot, pk.entry });
+    }
+    count_out = uint32(picks.size());
+    return true;
 }
 
 // The vendor a sell order goes to: the sender's selected vendor, or the nearest the bot sees (60 yards), or the nearest friendly one
@@ -1508,6 +1570,61 @@ static VendorPick PickSellVendor(Player* sender, Player* bot)
         best->GetPosition(v.x, v.y, v.z);
     }
     return v;
+}
+
+// sell bop / sell white / sell green / sell gear: equip bag upgrades first, then sell the remaining matching pieces at a vendor.
+static bool OrderSellGearCategory(Player* sender, Player* bot, GearSellCategory category)
+{
+    std::string const me = bot->GetName();
+    uint64 const bid = bot->GetGUID().GetCounter();
+    auto say = [&](std::string text) { Push(bot, WhisperIntent{sender->GetName(), std::move(text)}); };
+    VendorPick const v = PickSellVendor(sender, bot);
+    if (v.guid.IsEmpty())
+    {
+        say(me + ": no vendor near here. Select one and say it again, or walk me to one.");
+        return true;
+    }
+    std::string const label = GearCategoryWords(category);
+    if (v.dist > 5.0f)
+    {
+        uint32 const count = ::Playerbot::CountSellableGear(bot, category, {});
+        Push(bot, MoveToIntent{v.x, v.y, v.z, /*run=*/true});
+        if (BotAI* ai = Services::Registry().ai(bid))
+            ai->enter_manual(BotAI::OwnerCommand::Stay, ObjectGuid::Empty, GameTime::GetGameTimeMS());
+        NoteVendorRun(bid, v.guid, sender->GetName(), {}, true, uint8(category), sender->GetGUID());
+        if (count)
+            say(fmt::format("{}: walking to {} ({:.0f} yards) to sell {} {} item(s) (before equipping upgrades)", me, v.name, v.dist, count, label));
+        else
+            say(fmt::format("{}: walking to {} ({:.0f} yards) to sell {}", me, v.name, v.dist, label));
+        TC_LOG_INFO("playerbot.v2", "[owner_order] {} <- {}: sell {} ({} sellable before equipping upgrades) - walking {:.0f} y to {}",
+                    me, sender->GetName(), label, count, v.dist, v.name);
+        return true;
+    }
+    uint32 picks = 0;
+    std::string equip_reply;
+    std::vector<GearSellKeepInfo> keep;
+    if (!PushEquipUpgradeIntents(bot, picks, equip_reply, &keep))
+    {
+        say(me + ": still waking up");
+        return true;
+    }
+    uint32 const count = ::Playerbot::CountSellableGear(bot, category, keep);
+    Push(bot, VendorSellGearIntent{v.guid, uint8(category), sender->GetGUID(), keep});
+    if (picks)
+        say(fmt::format("{}: equipping {} bag upgrade(s) first, then selling the rest.", me, picks));
+    else
+        say(fmt::format("{}: selling {} to {}", me, label, v.name));
+    TC_LOG_INFO("playerbot.v2", "[owner_order] {} <- {}: sell {} at {} ({} sellable, equip first: {} upgrade(s))",
+                me, sender->GetName(), label, v.name, count, picks);
+    return true;
+}
+
+static bool OrderDestroyGrey(Player* sender, Player* bot)
+{
+    Push(bot, DestroyGreyIntent{sender->GetGUID()});
+    ++t_whisper_replies;   // the executor whispers the result
+    TC_LOG_INFO("playerbot.v2", "[owner_order] {} <- {}: destroy grey", bot->GetName(), sender->GetName());
+    return true;
 }
 
 // The bag stacks (never worn gear) "sell <...>" names: an item link or id (every stack of that item), else the item's name in English
@@ -1649,6 +1766,7 @@ bool OwnerWordOrder(Player* sender, Player* bot, std::string const& n)
         size_t const b = r.find_first_not_of(' ');
         return b == std::string::npos ? std::string() : r.substr(b);
     };
+    std::string const order_words = NormalizeOwnerGearWords(n);
 
     // ---- quests (QuestOrders, the questing worker) ------------------------------------------------------------------
 #ifdef PBV2_HAVE_QUEST_ORDERS
@@ -1706,6 +1824,7 @@ bool OwnerWordOrder(Player* sender, Player* bot, std::string const& n)
         say("Orders (whisper me, or say it in party / raid chat): follow, stay, come, summon, attack, flee, hold, resume, passive, aggressive.");
         say("Ask: who, stats, gear, quests, inv, money. Quests: accept [all], drop <quest>, turn in, share.");
         say("Town and loot: sell grey, repair, loot / loot all. Raid: pull, pull back, fall back, rally here, formation <x>, spacing <x>, distance <n>, assign, rti.");
+        say("Gear cleanup: sell bop, sell white, sell green, sell gear, destroy grey.");
         say("The whole verb index: 'commands'. Address several bots: all: / tank: / healer: / dps: / <class>: / <Name>: before the order.");
         return true;
     }
@@ -1813,6 +1932,14 @@ bool OwnerWordOrder(Player* sender, Player* bot, std::string const& n)
         Push(bot, VendorSellTrashIntent{v.guid});
         say(fmt::format("{}: selling {} thing(s) to {}", me, junk, v.name));
         return true;
+    }
+    {
+        GearSellCategory category = GearSellCategory::All;
+        if (ParseSellGearCategory(order_words, category))
+            return OrderSellGearCategory(sender, bot, category);
+        if (order_words == "destroy grey" || order_words == "destroy greys" || order_words == "destroy junk" ||
+            order_words == "destroy all grey")
+            return OrderDestroyGrey(sender, bot);
     }
     // "sell <item link or name>": the owner sells one thing of the bot's bags it would keep (the old "/sell <bag> <slot>" with numbers
     // stays below). Every stack of that item goes; worn gear never.
@@ -3124,6 +3251,26 @@ void BotCommandParser::TickVendorRuns(uint32 now_ms)
             TC_LOG_INFO("playerbot.v2", "[owner_order] {} reached {}: sells {} named stack(s)", bot->GetName(), vendor->GetName(), stacks);
             done = true;
         }
+        else if (bot->IsWithinDistInMap(vendor, INTERACTION_DISTANCE) && run.sell_gear)
+        {
+            uint32 picks = 0;
+            std::string equip_reply;
+            std::vector<GearSellKeepInfo> keep;
+            if (!PushEquipUpgradeIntents(bot, picks, equip_reply, &keep))
+            {
+                Push(bot, WhisperIntent{run.to, fmt::format("{}: still waking up", bot->GetName())});
+                done = true;
+            }
+            else
+            {
+                GearSellCategory const category = GearSellCategory(run.sell_gear_category);
+                uint32 const count = ::Playerbot::CountSellableGear(bot, category, keep);
+                Push(bot, VendorSellGearIntent{vendor->GetGUID(), run.sell_gear_category, run.tell, keep});
+                TC_LOG_INFO("playerbot.v2", "[owner_order] {} reached {}: sells {} gear ({} sellable, equip first: {} upgrade(s))",
+                            bot->GetName(), vendor->GetName(), uint32(category), count, picks);
+                done = true;
+            }
+        }
         else if (bot->IsWithinDistInMap(vendor, INTERACTION_DISTANCE))
         {
             uint32 const junk = ::Playerbot::CountBagRot(bot);
@@ -3258,26 +3405,39 @@ bool BotCommandParser::DispatchSingle(Player* sender, Player* bot, std::string c
 // bot's snapshot (Gear::PlanEquipOrder, the raid role score at the level cap) and equipped through the usual equip intents.
 static bool OrderEquip(Player* sender, Player* bot, std::string const& n)
 {
-    auto snap = Services::Snapshots().latest(bot->GetGUID().GetCounter());
-    if (!snap)
-    {
-        Push(bot, WhisperIntent{sender->GetName(), bot->GetName() + ": still waking up"});
-        return true;
-    }
     std::string arg;
     if (n.rfind("equip", 0) == 0)
         arg = n.substr(5);
-    std::vector<::Playerbot::V2::Gear::EquipOrderPick> picks;
-    std::string const reply = ::Playerbot::V2::Gear::PlanEquipOrder(*snap, bot->GetName(), arg, picks, bot->CanDualWield());
-    // A named piece ("equip <item>") is the player's choice: the auto-equip rules keep it on (BotAI::keep_worn), else they put the
-    // old piece back on a few minutes later when their score likes it more. "equip upgrades" follows the score, so nothing to keep.
     std::string a = arg;
     while (!a.empty() && a.front() == ' ') a.erase(a.begin());
     while (!a.empty() && a.back() == ' ') a.pop_back();
     // The same words PlanEquipOrder reads as "wear the upgrades".
     bool const upgrades = a.empty() || a == "upgrades" || a == "upgrade" || a == "best" || a == "best gear" || a == "your best gear" ||
                           a == "all" || a == "everything";
-    bool const named = !upgrades && picks.size() == 1;
+    if (upgrades)
+    {
+        uint32 picks = 0;
+        std::string reply;
+        if (!PushEquipUpgradeIntents(bot, picks, reply))
+        {
+            Push(bot, WhisperIntent{sender->GetName(), bot->GetName() + ": still waking up"});
+            return true;
+        }
+        Push(bot, WhisperIntent{sender->GetName(), reply});
+        TC_LOG_INFO("playerbot.v2", "[owner_order] [gear] {} <- {}: \"{}\" -> {} swap(s)", bot->GetName(), sender->GetName(), n, picks);
+        return true;
+    }
+    auto snap = Services::Snapshots().latest(bot->GetGUID().GetCounter());
+    if (!snap)
+    {
+        Push(bot, WhisperIntent{sender->GetName(), bot->GetName() + ": still waking up"});
+        return true;
+    }
+    std::vector<::Playerbot::V2::Gear::EquipOrderPick> picks;
+    std::string const reply = ::Playerbot::V2::Gear::PlanEquipOrder(*snap, bot->GetName(), arg, picks, bot->CanDualWield());
+    // A named piece ("equip <item>") is the player's choice: the auto-equip rules keep it on (BotAI::keep_worn), else they put the
+    // old piece back on a few minutes later when their score likes it more. "equip upgrades" follows the score, so nothing to keep.
+    bool const named = picks.size() == 1;
     BotAI* ai = named ? Services::Registry().ai(bot->GetGUID().GetCounter()) : nullptr;
     for (auto const& pk : picks)
     {
@@ -3907,6 +4067,20 @@ bool BotCommandParser::DispatchSingleImpl(Player* sender, Player* bot, std::stri
     // repair, summon, invite, aggressive, defensive), ahead of the older verbs of the same name below.
     if (Services::Config().behavior_owner_commands() && OwnerWordOrder(sender, bot, normalized))
         return true;
+
+    // Gear cleanup slash forms (the canonical owner words above already handled their plain forms).
+    {
+        if (cmd == "sellbop")   return OrderSellGearCategory(sender, bot, GearSellCategory::Bop);
+        if (cmd == "sellwhite") return OrderSellGearCategory(sender, bot, GearSellCategory::White);
+        if (cmd == "sellgreen") return OrderSellGearCategory(sender, bot, GearSellCategory::Green);
+        if (cmd == "sellgear")  return OrderSellGearCategory(sender, bot, GearSellCategory::All);
+        GearSellCategory slash_category = GearSellCategory::All;
+        if (cmd == "sell" && !parsed.tail.empty() && ParseSellGearCategory("sell " + parsed.tail, slash_category))
+            return OrderSellGearCategory(sender, bot, slash_category);
+        if (cmd == "destroygrey" || cmd == "destroy_grey" ||
+            (cmd == "destroy" && (parsed.tail == "grey" || parsed.tail == "gray")))
+            return OrderDestroyGrey(sender, bot);
+    }
 
     // Multi-arg commands first so the single-word matchers below don't
     // swallow a "fly 5" / "bg 2" / "auction 12345 100g" with their leading
@@ -10991,7 +11165,7 @@ done_dispel:
         Push(bot, WhisperIntent{sender->GetName(),
             "picks: prefer blessing|aura|earth|fire|water|air|aspect|demon <name>|auto, prefer clear, pet on|off, stealth on|off, ritual <name>, soulstone [name], portal <city>"});
         Push(bot, WhisperIntent{sender->GetName(),
-            "loot/inv: sell [<bag> <slot> [<n>]], repair, use, bank, buy <entry> [<n>], buyfood, buypot, buybandage, buyall"});
+            "loot/inv: sell [<bag> <slot> [<n>]], sell bop/white/green/gear, destroy grey, repair, use, bank, buy <entry> [<n>], buyfood, buypot, buybandage, buyall"});
         Push(bot, WhisperIntent{sender->GetName(),
             "social: leave, ready, promote, kick/uninvite, convert/toraid, readycheck/rc, assist+/-, resetinstances/ri, decline, talk/interact"});
         Push(bot, WhisperIntent{sender->GetName(),
@@ -11070,6 +11244,48 @@ done_dispel:
     }
 
     return false;
+}
+
+bool BotCommandParser::ProbeSellGearOrder(Player* bot, GearSellCategory category, std::string& report_out)
+{
+    report_out.clear();
+    if (!bot || !bot->IsInWorld())
+    {
+        report_out = "no bot in the world";
+        return false;
+    }
+    std::string const me = bot->GetName();
+    uint64 const bid = bot->GetGUID().GetCounter();
+    VendorPick const v = PickSellVendor(bot, bot);
+    if (v.guid.IsEmpty())
+    {
+        report_out = "no vendor within 200 y";
+        return false;
+    }
+    if (v.dist > 5.0f)
+    {
+        uint32 const count = ::Playerbot::CountSellableGear(bot, category, {});
+        Push(bot, MoveToIntent{v.x, v.y, v.z, /*run=*/true});
+        if (BotAI* ai = Services::Registry().ai(bid))
+            ai->enter_manual(BotAI::OwnerCommand::Stay, ObjectGuid::Empty, GameTime::GetGameTimeMS());
+        NoteVendorRun(bid, v.guid, {}, {}, true, uint8(category), ObjectGuid::Empty);
+        report_out = fmt::format("walking to {} ({:.1f} y), {} sellable before equips", v.name, v.dist, count);
+        TC_LOG_INFO("playerbot.v2", "[sellprobe] {}: {} (category {})", me, report_out, uint32(category));
+        return true;
+    }
+    uint32 picks = 0;
+    std::string equip_reply;
+    std::vector<GearSellKeepInfo> keep;
+    if (!PushEquipUpgradeIntents(bot, picks, equip_reply, &keep))
+    {
+        report_out = "no snapshot yet";
+        return false;
+    }
+    uint32 const count = ::Playerbot::CountSellableGear(bot, category, keep);
+    Push(bot, VendorSellGearIntent{v.guid, uint8(category), ObjectGuid::Empty, keep});
+    report_out = fmt::format("vendor {} at {:.1f} y: equip first {} pick(s), {} sellable after keep", v.name, v.dist, picks, count);
+    TC_LOG_INFO("playerbot.v2", "[sellprobe] {}: {} (category {})", me, report_out, uint32(category));
+    return true;
 }
 
 } // namespace Playerbot

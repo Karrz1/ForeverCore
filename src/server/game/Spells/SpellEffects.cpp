@@ -4094,6 +4094,11 @@ void Spell::EffectSkinning()
         return;
 
     Creature* creature = unitTarget->ToCreature();
+
+    // A cast that started before another skinner finished must not claim the corpse again or create a second loot.
+    if (creature->HasUnitFlag3(UNIT_FLAG3_ALREADY_SKINNED))
+        return;
+
     int32 targetLevel = creature->GetLevelForTarget(m_caster);
 
     uint32 skill = creature->GetCreatureDifficulty()->GetRequiredLootSkill();

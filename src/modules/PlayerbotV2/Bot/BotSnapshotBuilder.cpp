@@ -22,6 +22,7 @@
 #include "../Util/ConfigReader.h"     // ConfigReader full type — Services::Config() use below
 #include "../Fleet/BotGuildMgr.h"
 #include "../Fleet/BotAccountMgr.h"   // is_pool_account: a player's own alt (players_own_character)
+#include "../Fleet/BotPool.h"   // RoleOf: below-cap owned companion gear test
 #include "WorldSession.h"
 #include "../Fleet/CraftOrderBoard.h"
 #include "Battleground/BgTeamCoordinator.h"
@@ -4307,6 +4308,11 @@ std::shared_ptr<BotSnapshot const> BotSnapshotBuilder::Build(Player* p, BotAI* b
     // rule agree. Caps at 255 (uint8 storage; bag holds ~80 items max so
     // this is structurally well under the cap).
     {
+        snap->bags.owned_below_cap_gear =
+            Services::Initialized() &&
+            Services::Owners().GetOwner(snap->bot_id).account_id != 0 &&
+            ::Playerbot::V2::Gear::OwnedLevelGearActive(snap->identity.level,
+                ::Playerbot::Pool::RoleOf(snap->bot_id));
         uint16 cnt = 0;
         for (auto const& it : snap->inventory.bag_items)
         {
@@ -4329,6 +4335,7 @@ std::shared_ptr<BotSnapshot const> BotSnapshotBuilder::Build(Player* p, BotAI* b
             uint32 const cur_entry = ::Playerbot::V2::Gear::IsFishingPole(cur.entry) ? 0u : cur.entry;   // a fishing pole is no weapon
             // A player's own alt only fills empty slots from its bags (the auto-equip rules), so only those are pending.
             if (snap->players_own_character && cur_entry != 0) continue;
+            auto const& eq = snap->inventory.equipped;
             // A shield tank's shield over a weapon in the off hand is pending whatever the scores, as the rules wear it.
             if (::Playerbot::V2::Gear::ShieldGoesOnShieldTank(uint16(snap->identity.spec), dst, it.entry, cur_entry))
             {
@@ -4341,14 +4348,19 @@ std::shared_ptr<BotSnapshot const> BotSnapshotBuilder::Build(Player* p, BotAI* b
             // Level-cap bots (Playerbot.Behavior.RaidGear): the raid role score decides, as in the regear pass.
             if (::Playerbot::V2::Gear::RaidGearActive(snap->identity.level))
             {
-                auto const& eq = snap->inventory.equipped;
                 if (!::Playerbot::V2::Gear::RaidEquipUpgrade(snap->identity.cls, uint16(snap->identity.spec), snap->identity.level, dst,
                                             it.entry, cur_entry, eq[EQUIPMENT_SLOT_MAINHAND].entry, eq[EQUIPMENT_SLOT_OFFHAND].entry,
                                             snap->owner_guid.IsEmpty(), snap->guid.GetCounter()))
                     continue;
             }
+            else if (int8 const oe = ::Playerbot::V2::Gear::OwnedEquipUpgrade(snap->bags.owned_below_cap_gear,
+                         snap->identity.cls, uint16(snap->identity.spec), snap->identity.level, dst, it.entry, cur_entry,
+                         eq[EQUIPMENT_SLOT_MAINHAND].entry, eq[EQUIPMENT_SLOT_OFFHAND].entry); oe >= 0)
+            {
+                if (oe == 0) continue;
+            }
             else if (int8 const sw = ::Playerbot::V2::Gear::SpellWeaponUpgrade(snap->identity.cls, uint16(snap->identity.spec), snap->identity.level,
-                                                                        dst, it.entry, cur_entry, snap->inventory.equipped[EQUIPMENT_SLOT_OFFHAND].entry); sw >= 0)
+                                                                        dst, it.entry, cur_entry, eq[EQUIPMENT_SLOT_OFFHAND].entry); sw >= 0)
             {
                 if (sw == 0) continue;   // a caster's weapon: the role score decides, as in the auto-equip rules
             }
@@ -10352,11 +10364,23 @@ std::shared_ptr<BotSnapshot const> BotSnapshotBuilder::Build(Player* p, BotAI* b
                     if (dst == EQUIPMENT_SLOT_OFFHAND && p->IsTwoHandUsed()) continue;
                     // An empty slot is no reason to buy a piece far below the bot's level; a player fills it with something of its level.
                     if (snap->inventory.equipped[dst].entry == 0 && level >= 20 && tmpl->GetBaseRequiredLevel() + 15 < int32(level)) continue;
+                    // Owned companions below the cap use the same role-score rule as the equipped-gear paths.
+                    int32 owned_bag_score = 0;
+                    int32 owned_worn_score = 0;
+                    int8 const oe = ::Playerbot::V2::Gear::OwnedEquipUpgrade(snap->bags.owned_below_cap_gear, cls, spec, level, dst,
+                        tmpl->GetId(), snap->inventory.equipped[dst].entry,
+                        snap->inventory.equipped[EQUIPMENT_SLOT_MAINHAND].entry,
+                        snap->inventory.equipped[EQUIPMENT_SLOT_OFFHAND].entry, &owned_bag_score, &owned_worn_score);
+                    if (oe == 0) continue;
                     // A caster's or healer's weapon: the role score decides (spell power, +damage / +healing equip spells), as in the
                     // equip rules that would put it on.
-                    int8 const sw = ::Playerbot::V2::Gear::SpellWeaponUpgrade(snap->identity.cls, spec, level, dst, tmpl->GetId(),
-                        snap->inventory.equipped[dst].entry, snap->inventory.equipped[EQUIPMENT_SLOT_OFFHAND].entry);
-                    if (sw == 0) continue;
+                    int8 sw = -1;
+                    if (oe < 0)
+                    {
+                        sw = ::Playerbot::V2::Gear::SpellWeaponUpgrade(snap->identity.cls, spec, level, dst, tmpl->GetId(),
+                            snap->inventory.equipped[dst].entry, snap->inventory.equipped[EQUIPMENT_SLOT_OFFHAND].entry);
+                        if (sw == 0) continue;
+                    }
                     ItemStatBlock blk{};
                     PopulateItemStatBlock(p, item, blk);
                     const float score_new = score_block(blk, uint16(item->GetItemLevel(p)), tmpl->GetId());
@@ -10365,7 +10389,10 @@ std::shared_ptr<BotSnapshot const> BotSnapshotBuilder::Build(Player* p, BotAI* b
                     if (snap->inventory.equipped[dst].entry != 0)
                     {
                         const float margin = std::max(3.0f, score_cur * kAhUpgradeMargin);
-                        if (sw > 0)
+                        if (oe > 0)
+                            gain_pct = owned_worn_score > 0 && owned_bag_score > owned_worn_score
+                                ? uint16(std::min<int64_t>(998, int64_t(owned_bag_score - owned_worn_score) * 100 / owned_worn_score)) : 1;
+                        else if (sw > 0)
                             gain_pct = score_cur > 0.0f && score_new > score_cur ? uint16(std::min(998.0f, (score_new - score_cur) * 100.0f / score_cur)) : 1;
                         else if (score_new <= score_cur + margin || score_cur <= 0.0f)
                             continue;

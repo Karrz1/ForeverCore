@@ -31,6 +31,14 @@ TEST_CASE("Below the cap a companion wears white to blue pieces up to the band a
     CHECK_FALSE(PieceAllowed(0, 5, 21, kDefaultIlvlBand));              // grey
 }
 
+TEST_CASE("A level 1 companion's band excludes high item level required-level-1 blues", "[ClassicOwnedGearPolicy]")
+{
+    CHECK(PieceAllowed(kQualityRare, 13, 1, kDefaultIlvlBand));         // top of a level 1 band
+    CHECK_FALSE(PieceAllowed(kQualityRare, 34, 1, kDefaultIlvlBand));    // reported: Yeti Skinner
+    CHECK_FALSE(PieceAllowed(kQualityRare, 42, 1, kDefaultIlvlBand));    // reported: Intrepid Explorer's Chainmail
+    CHECK_FALSE(PieceAllowed(kQualityRare, 55, 1, kDefaultIlvlBand));    // reported: Fatebound Buckler / Bloodsplattered Bandana
+}
+
 TEST_CASE("A blue outscores an equal green, a white only fills a gap", "[ClassicOwnedGearPolicy]")
 {
     CHECK(QualityAdjusted(1000, kQualityUncommon) == 1000);
@@ -210,4 +218,64 @@ TEST_CASE("A bag piece is sold only when every slot it fits holds a clearly bett
     CHECK_FALSE(IsOutclassed(10, 5, small1, 1));
     WornInSlot small2[] = { WornInSlot{ false, true, 12, 5 } };
     CHECK(IsOutclassed(10, 5, small2, 1));
+}
+
+TEST_CASE("Low-level Match gear allows only real white-to-rare pieces inside the band", "[ClassicOwnedGearPolicy]")
+{
+    constexpr int32_t level = 12;
+    constexpr int32_t band = kDefaultIlvlBand;
+    CHECK(LowLevelMatchPieceAllowed(24999, level, kQualityRare, level + band, level, band, false));
+    CHECK(LowLevelMatchPieceAllowed(5000, 0, kQualityCommon, level + band, level, band, false));
+    CHECK(LowLevelMatchPieceAllowed(5000, level, kQualityUncommon, level + band, level, band, false));
+    CHECK_FALSE(LowLevelMatchPieceAllowed(25000, level, kQualityRare, 15, level, band, false));
+    CHECK_FALSE(LowLevelMatchPieceAllowed(5000, level, kQualityRare, 15, level, band, true));
+    CHECK_FALSE(LowLevelMatchPieceAllowed(5000, level + 1, kQualityRare, 15, level, band, false));
+    CHECK_FALSE(LowLevelMatchPieceAllowed(5000, level, 0, 15, level, band, false));
+    CHECK_FALSE(LowLevelMatchPieceAllowed(5000, level, 4, 15, level, band, false));
+    CHECK_FALSE(LowLevelMatchPieceAllowed(5000, level, kQualityRare, level + band + 1, level, band, false));
+    CHECK_FALSE(LowLevelMatchPieceAllowed(5000, 1, kQualityRare, 34, 1, band, false)); // Yeti Skinner shape
+
+    uint32_t const all = ParseAllowedModes("");
+    CHECK(StrictLowLevelMatch(true, true, 59, 60, GearMode::Match));
+    CHECK_FALSE(StrictLowLevelMatch(true, true, 59, 60, GearMode::Best));
+    CHECK_FALSE(StrictLowLevelMatch(true, true, 60, 60, GearMode::Match));
+    CHECK_FALSE(StrictLowLevelMatch(false, true, 59, 60, GearMode::Match));
+    CHECK_FALSE(StrictLowLevelMatch(true, false, 59, 70, GearMode::Match));
+    CHECK(StrictLowLevelMatch(true, true, 40, 60, EffectiveMode(GearMode::T3, all, false)));
+    CHECK_FALSE(StrictLowLevelMatch(true, true, 40, 60, EffectiveMode(GearMode::Best, all, false)));
+}
+
+TEST_CASE("Owned bag upgrade needs a clear role-score win", "[ClassicOwnedGearPolicy]")
+{
+    CHECK(OwnedBagUpgrade(false, 0, -50));                      // any wearable piece fills an empty slot
+    CHECK_FALSE(OwnedBagUpgrade(false, 0, kUnwearableScore));
+    CHECK_FALSE(OwnedBagUpgrade(true, 1000, 1099));             // under the 110% upgrade floor
+    CHECK(OwnedBagUpgrade(true, 1000, 1100));
+    CHECK_FALSE(OwnedBagUpgrade(true, 1000, 1000));             // peers do not churn
+    CHECK_FALSE(OwnedBagUpgrade(true, 0, 0));
+    CHECK(OwnedBagUpgrade(true, 0, 5));                         // any positive piece replaces a useless worn one
+    CHECK(OwnedBagUpgrade(true, -300, -200));
+    CHECK_FALSE(OwnedBagUpgrade(true, 1000, kUnwearableScore)); // wrong stats / PvP / unusable
+}
+
+TEST_CASE("Owned picks never bounce in either direction", "[ClassicOwnedGearPolicy]")
+{
+    constexpr int32_t pair[][2] = { { 1000, 1100 }, { 1000, 1000 }, { 700, 1000 }, { 0, 500 } };
+    for (auto const& p : pair)
+        CHECK_FALSE((OwnedBagUpgrade(true, p[0], p[1]) && OwnedBagUpgrade(true, p[1], p[0])));
+
+    // Dimilio's loop: backfill put the generated pick (1100) on, then idle equip put the old boots (1000) back.
+    CHECK(OwnedBagUpgrade(true, 1000, 1100));
+    CHECK_FALSE(OwnedBagUpgrade(true, 1100, 1000));
+}
+
+TEST_CASE("An owned two-hander is weighed against the worn pair", "[ClassicOwnedGearPolicy]")
+{
+    CHECK(OwnedWornPairScore(800, 300, true) == 1100);
+    CHECK(OwnedWornPairScore(800, 300, false) == 800);
+    CHECK(OwnedWornPairScore(800, -50, true) == 800);
+    // 900 beats the worn main hand alone, but not the main hand plus off hand.
+    CHECK(OwnedBagUpgrade(true, OwnedWornPairScore(800, 300, true), 900) == false);
+    CHECK(OwnedBagUpgrade(true, OwnedWornPairScore(800, 300, true), 1200) == false);
+    CHECK(OwnedBagUpgrade(true, OwnedWornPairScore(800, 300, true), 1210));
 }

@@ -898,6 +898,12 @@ bool MaintainAutoEquipUpgrades(BotSnapshotView const& s, BotAI& ai,
              ai.station_prop_out(s.published_at_ms()))) continue;
         if (it.item_level == 0)    continue;
         if (it.quality == 0)       continue;
+        // Not a piece a bot may wear: HealUnrenderableGear (BotPopulationManager) takes exactly such a thing off the slot, so
+        // without this test the two rules would fight for ever: a shirt taken off the slot goes straight back on every pass
+        // and each put-on emits a party report. A player's own alt keeps whatever its player put on it and is left out here,
+        // as in HealUnrenderableGear.
+        if (!raw.players_own_character && !::Playerbot::V2::Gear::IsBotWearableItemId(it.entry))
+            continue;
         // Per-entry retry throttle (shared with idle:equip_upgrade). When the
         // executor REFUSES a swap (level req, proficiency, unique constraint,
         // ...) the item never leaves the bag — and because the watermark
@@ -937,6 +943,15 @@ bool MaintainAutoEquipUpgrades(BotSnapshotView const& s, BotAI& ai,
                                         cur_entry, eq[EQUIPMENT_SLOT_MAINHAND].entry, eq[EQUIPMENT_SLOT_OFFHAND].entry,
                                         raw.owner_guid.IsEmpty(), raw.guid.GetCounter()))
                 continue;
+        }
+        else if (int8 const oe = ::Playerbot::V2::Gear::OwnedEquipUpgrade(s.owned_below_cap_gear(), raw.identity.cls,
+                                                                         uint16(raw.identity.spec), raw.identity.level, dst, it.entry, cur_entry,
+                                                                         raw.inventory.equipped[EQUIPMENT_SLOT_MAINHAND].entry,
+                                                                         raw.inventory.equipped[EQUIPMENT_SLOT_OFFHAND].entry, &bag_sc, &worn_sc); oe >= 0)
+        {
+            // Owned companions below the cap use the same role score and 110% rule as the gear backfill;
+            // using the generic levelling score here made old displaced pieces look like upgrades and bounce back.
+            if (oe == 0) { ai.note_equip_try(it.entry, equip_now_ms); continue; }
         }
         else if (int8 const sw = ::Playerbot::V2::Gear::SpellWeaponUpgrade(raw.identity.cls, uint16(raw.identity.spec), raw.identity.level, dst,
                                                                          it.entry, cur_entry, raw.inventory.equipped[EQUIPMENT_SLOT_OFFHAND].entry, &bag_sc, &worn_sc); sw >= 0)
@@ -14621,6 +14636,8 @@ bool DungeonDispatch(BotSnapshotView const& s, BotAI& ai,
                     // A tool in the hand for the moment (a station's hammer, a fishing pole while the bot fishes): the weapon waits.
                     if (dst == EQUIPMENT_SLOT_MAINHAND && ai.station_prop_out(now_ms)) continue;
                     if (bi.item_level == 0 || bi.quality == 0) continue;
+                    // Same rule as MaintainAutoEquipUpgrades: a piece HealUnrenderableGear took off never goes back on.
+                    if (!eq_raw.players_own_character && !::Playerbot::V2::Gear::IsBotWearableItemId(bi.entry)) continue;
                     if (ai.equip_recently_tried(bi.entry, now_ms)) continue;
                     // The raid swap pieces (resistance gear, the Onyxia Scale Cloak) stay on while they are wanted: this rule put
                     // the own cloak back on in Blackwing Lair within seconds of the swap (dev realm 2026-11-13).
@@ -14644,6 +14661,14 @@ bool DungeonDispatch(BotSnapshotView const& s, BotAI& ai,
                                                     eq[EQUIPMENT_SLOT_OFFHAND].entry,
                                                     eq_raw.owner_guid.IsEmpty(), eq_raw.guid.GetCounter()))
                             continue;
+                    }
+                    else if (int8 const oe = ::Playerbot::V2::Gear::OwnedEquipUpgrade(s.owned_below_cap_gear(), eq_raw.identity.cls,
+                                                                                     uint16(eq_raw.identity.spec), eq_raw.identity.level, dst, bi.entry, cur_entry,
+                                                                                     eq_raw.inventory.equipped[EQUIPMENT_SLOT_MAINHAND].entry,
+                                                                                     eq_raw.inventory.equipped[EQUIPMENT_SLOT_OFFHAND].entry, &bag_sc, &worn_sc); oe >= 0)
+                    {
+                        // Same owned-companion rule as MaintainAutoEquipUpgrades and the gear backfill.
+                        if (oe == 0) { ai.note_equip_try(bi.entry, now_ms); continue; }
                     }
                     else if (int8 const sw = ::Playerbot::V2::Gear::SpellWeaponUpgrade(eq_raw.identity.cls, uint16(eq_raw.identity.spec), eq_raw.identity.level, dst,
                                                                                      bi.entry, cur_entry, eq_raw.inventory.equipped[EQUIPMENT_SLOT_OFFHAND].entry, &bag_sc, &worn_sc); sw >= 0)

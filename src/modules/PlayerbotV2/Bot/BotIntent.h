@@ -6,6 +6,7 @@
 
 #include "BotTypes.h"
 #include "ObjectGuid.h"
+#include "../Api/GearSell.h"
 #include <string>
 #include <variant>
 #include <vector>
@@ -144,6 +145,12 @@ struct AcceptRezIntent       {};
 struct VendorBuyIntent       { ObjectGuid npc; uint8 vendor_slot; uint8 count; };
 struct VendorSellIntent      { ObjectGuid npc; uint8 bag, slot; uint8 count; };
 struct VendorSellTrashIntent { ObjectGuid npc; };
+// Explicit gear cleanup category (GearSellCategory as uint8), result whispered to `tell`. keep are the equip planner's
+// picks from this order so they stay in the bags until their equip intents land.
+struct VendorSellGearIntent  { ObjectGuid npc; uint8 category = 0; ObjectGuid tell = ObjectGuid::Empty;
+                               std::vector<GearSellKeepInfo> keep; };
+// Destroy non-quest grey junk immediately anywhere; result whispered to `tell`.
+struct DestroyGreyIntent     { ObjectGuid tell = ObjectGuid::Empty; };
 // Clear bag rot until min_free slots are free, no vendor needed (API::make_room).
 struct MakeBagRoomIntent     { uint8 min_free = 4; };
 struct RepairAllIntent       { ObjectGuid npc; bool from_guild_bank; };
@@ -616,7 +623,8 @@ struct VendorIntent
 {
     std::variant<
         VendorBuyIntent, VendorSellIntent, VendorSellTrashIntent,
-        RepairAllIntent, VendorBuyByCategoryIntent, VendorBuyByEntryIntent, MakeBagRoomIntent
+        RepairAllIntent, VendorBuyByCategoryIntent, VendorBuyByEntryIntent, MakeBagRoomIntent,
+        VendorSellGearIntent, DestroyGreyIntent
     > op;
 };
 // Hunter pet stable management — keeps `PetAttackIntent` / `PetCastSpellIntent`
@@ -823,7 +831,9 @@ auto WrapForIntentBody(T&& body)
                        std::is_same_v<U, RepairAllIntent>            ||
                        std::is_same_v<U, VendorBuyByCategoryIntent>  ||
                        std::is_same_v<U, VendorBuyByEntryIntent>     ||
-                       std::is_same_v<U, MakeBagRoomIntent>)
+                       std::is_same_v<U, MakeBagRoomIntent>          ||
+                       std::is_same_v<U, VendorSellGearIntent>       ||
+                       std::is_same_v<U, DestroyGreyIntent>)
         return VendorIntent{std::forward<T>(body)};
     else if constexpr (std::is_same_v<U, SwapPetToSlotIntent>      ||
                        std::is_same_v<U, DeleteStabledPetIntent>   ||

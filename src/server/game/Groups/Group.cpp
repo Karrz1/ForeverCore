@@ -20,6 +20,7 @@
 #include "BattlegroundMgr.h"
 #include "BotGroupRules.h"
 #include "CharacterCache.h"
+#include "Config.h"
 #include "DatabaseEnv.h"
 #include "DB2Stores.h"
 #include "Formulas.h"
@@ -174,6 +175,23 @@ bool Group::Create(Player* leader)
     m_lootThreshold = ITEM_QUALITY_UNCOMMON;
     m_looterGuid = leaderGuid;
     m_masterLooterGuid.Clear();
+
+    // The leader's own last loot setting (characters.character_loot_pref, written by HandleSetLootMethodOpcode): a new party
+    // keeps the method and threshold he picked instead of the realm default (Round Robin was otherwise back to Group Loot on
+    // every new party). A character with no row keeps the default above.
+    if (!isBGGroup() && !isBFGroup())
+        if (QueryResult result = CharacterDatabase.PQuery("SELECT loot_method, loot_threshold FROM character_loot_pref WHERE guid = {}",
+                                                           leaderGuid.GetCounter()))
+        {
+            Field* fields = result->Fetch();
+            uint8 const method = fields[0].GetUInt8();
+            if (method == FREE_FOR_ALL || method == ROUND_ROBIN || method == MASTER_LOOT || method == GROUP_LOOT ||
+                method == NEED_BEFORE_GREED || method == PERSONAL_LOOT)
+                m_lootMethod = LootMethod(method);
+            uint8 const threshold = fields[1].GetUInt8();
+            if (threshold >= ITEM_QUALITY_UNCOMMON && threshold <= ITEM_QUALITY_ARTIFACT)
+                m_lootThreshold = ItemQualities(threshold);
+        }
 
     m_dungeonDifficulty = DIFFICULTY_NORMAL;
     m_raidDifficulty = DIFFICULTY_NORMAL_RAID;
@@ -1222,7 +1240,10 @@ void Group::UpdateLooterGuid(WorldObject* pLootedObject, bool ifneed)
         memberGuids.push_back(slot.guid);
     }
 
-    std::size_t const next = BotGroupRules::NextRoundRobinLooter(candidates, current, ifneed);
+    // Playerbot.Behavior.BotRoundRobin: a bot member keeps its round-robin turn while a player of the group is in range; the bot
+    // module loots the corpse on that turn (gold and the items under the threshold, the rolls start for the rest).
+    std::size_t const next = BotGroupRules::NextRoundRobinLooter(candidates, current, ifneed,
+        sConfigMgr->GetBoolDefault("Playerbot.Behavior.BotRoundRobin", false));
     if (next < memberGuids.size())
     {
         if (oldLooterGUID != memberGuids[next])
@@ -1493,8 +1514,9 @@ bool Group::IsLootMethodAllowed(LootMethod method)
         case FREE_FOR_ALL:
         case MASTER_LOOT:
         case GROUP_LOOT:
-            return true;
         case ROUND_ROBIN:
+            // Vanilla round robin, required by Playerbot.Behavior.BotRoundRobin even with Loot.SharedEncounterLoot on.
+            return true;
         case NEED_BEFORE_GREED:
         case PERSONAL_LOOT:
             // live groups never use these (no kill in any capture); Personal Loot would also leave a shared boss corpse open to everyone

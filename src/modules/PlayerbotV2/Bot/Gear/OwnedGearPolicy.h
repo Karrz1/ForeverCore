@@ -36,12 +36,21 @@ constexpr int32_t kUpgradePct        = 110;  // a worn piece is replaced only by
 constexpr int32_t kQualityCommon   = 1;
 constexpr int32_t kQualityUncommon = 2;
 constexpr int32_t kQualityRare     = 3;
+constexpr uint32_t kFirstCustomItemId = 25000;   // Forever custom item ids start here; real vanilla loot stays below
 
 // Whether a piece is a candidate at all: white to blue (an epic below the cap is a raid or world drop, not quest or dungeon
 // gear) and no more than `band` item levels above the wearer's level.
 constexpr bool PieceAllowed(int32_t quality, int32_t eff_ilvl, int32_t level, int32_t band)
 {
     return quality >= kQualityCommon && quality <= kQualityRare && eff_ilvl <= level + band;
+}
+
+// Strict low-level Match generation: real white-to-rare loot, no PvP piece, not above the bot's level, within the band.
+constexpr bool LowLevelMatchPieceAllowed(uint32_t entry, int32_t required_level, int32_t quality,
+                                         int32_t eff_ilvl, int32_t level, int32_t band, bool is_pvp_item)
+{
+    return entry < kFirstCustomItemId && !is_pvp_item && required_level <= level &&
+           PieceAllowed(quality, eff_ilvl, level, band);
 }
 
 // The role score with the quality adjustment: blue +12 %, white -30 %, green as scored. A non-positive score (a wrong stat
@@ -64,6 +73,25 @@ constexpr bool IsUpgrade(bool slot_empty, int32_t worn_adjusted, int32_t pick_ad
     if (slot_empty || worn_adjusted <= 0)
         return pick_adjusted > worn_adjusted;
     return int64_t(pick_adjusted) * 100 >= int64_t(worn_adjusted) * kUpgradePct;
+}
+
+constexpr int32_t kUnwearableScore = -100000;  // OwnedSlotScore sentinel
+
+// A bag piece for an owned companion below the cap, using the same role-score rule as the gear backfill:
+// any wearable piece fills an empty slot; otherwise the pick must be a clear upgrade (IsUpgrade).
+constexpr bool OwnedBagUpgrade(bool worn_present, int32_t worn_adjusted, int32_t pick_adjusted)
+{
+    if (pick_adjusted <= kUnwearableScore)
+        return false;
+    if (!worn_present)
+        return true;
+    return IsUpgrade(false, worn_adjusted, pick_adjusted);
+}
+
+// A two-hander takes the off hand with it, so its pick is weighed against main hand plus off hand.
+constexpr int32_t OwnedWornPairScore(int32_t mh_adjusted, int32_t oh_adjusted, bool bag_is_two_hander)
+{
+    return mh_adjusted + (bag_is_two_hander ? std::max(0, oh_adjusted) : 0);
 }
 
 // The mean item level of what is worn: the pieces with a level (empty slots and cosmetics count 0 and are skipped).
@@ -160,6 +188,13 @@ inline uint32_t ParseAllowedModes(std::string_view list)
 }
 
 constexpr bool ModeAllowed(uint32_t allowed_mask, GearMode m) { return (allowed_mask >> uint8_t(m)) & 1u; }
+
+// The strict below-cap validity floor applies only to an owned companion in effective Match mode on a Classic realm.
+constexpr bool StrictLowLevelMatch(bool owned_companion, bool classic_realm, int32_t level,
+                                   int32_t max_level, GearMode effective_mode)
+{
+    return owned_companion && classic_realm && level < max_level && effective_mode == GearMode::Match;
+}
 
 // The mode a companion actually gears by: the tier sets only exist at the level cap, and only when the server allows the mode.
 constexpr GearMode EffectiveMode(GearMode requested, uint32_t allowed_mask, bool at_cap)

@@ -754,6 +754,8 @@ public:
             { "canstore",      HandleCanStore,      rbac::RBAC_PERM_COMMAND_GM, Console::Yes },
             { "craftfor",      HandleCraftFor,      rbac::RBAC_PERM_COMMAND_GM, Console::Yes },
             { "orderfor",      HandleOrderFor,      rbac::RBAC_PERM_COMMAND_GM, Console::Yes },
+            { "orderas",       HandleOrderAs,       rbac::RBAC_PERM_COMMAND_GM, Console::Yes },
+            { "sellprobe",     HandleSellProbe,     rbac::RBAC_PERM_COMMAND_GM, Console::Yes },
             { "orders",        HandleOrders,        rbac::RBAC_PERM_COMMAND_GM, Console::Yes },
             { "orderpick",     HandleOrderPick,     rbac::RBAC_PERM_COMMAND_GM, Console::Yes },
             { "bridgeask",     HandleBridgeAsk,     rbac::RBAC_PERM_COMMAND_GM, Console::Yes },
@@ -999,6 +1001,57 @@ public:
         handler->PSendSysMessage("%s -> %s: \"%s\" queued (see the [guild_order] lines, then .playerbot orders)", r->GetName().c_str(),
                                  b->GetName().c_str(), order.c_str());
         return true;
+    }
+
+    // `.playerbot orderas <sender> <bot> <text>`: run an owner order exactly as if `sender` whispered `bot`, from the console.
+    // Both must be online; the normal authorization applies. Lets owner orders be tested without a client.
+    static bool HandleOrderAs(ChatHandler* handler, std::string requester, std::string bot, Tail text)
+    {
+        Player* r = ObjectAccessor::FindConnectedPlayerByName(requester);
+        Player* b = ObjectAccessor::FindConnectedPlayerByName(bot);
+        std::string order(text);
+        if (!r || !b || order.empty())
+        {
+            handler->SendSysMessage("Usage: .playerbot orderas <sender> <bot> <text> (both online)");
+            handler->SetSentErrorMessage(true);
+            return false;
+        }
+        bool const handled = Playerbot::BotCommandParser::DispatchSingle(r, b, order, "console");
+        handler->PSendSysMessage("%s -> %s: \"%s\" %s", r->GetName().c_str(), b->GetName().c_str(), order.c_str(),
+                                 handled ? "handled" : "not handled");
+        return true;
+    }
+
+    // `.playerbot sellprobe <player> [category]`: run the real explicit sell-gear order on an online bot from the console
+    // (0=bop, 1=white, 2=green, 3=all, default all). The bot needs a vendor within 200 yards and a snapshot.
+    static bool HandleSellProbe(ChatHandler* handler, std::string name, Optional<uint32> category)
+    {
+        if (!normalizePlayerName(name))
+        {
+            handler->SendSysMessage("sellprobe: invalid player name");
+            handler->SetSentErrorMessage(true);
+            return false;
+        }
+        Player* p = ObjectAccessor::FindPlayerByName(name);
+        if (!p || !p->IsInWorld())
+        {
+            handler->SendSysMessage("sellprobe: no such player in the world");
+            handler->SetSentErrorMessage(true);
+            return false;
+        }
+        uint32 const cat = category.value_or(3);
+        if (cat > 3)
+        {
+            handler->SendSysMessage("sellprobe: category must be 0 (bop), 1 (white), 2 (green) or 3 (all)");
+            handler->SetSentErrorMessage(true);
+            return false;
+        }
+        std::string report;
+        bool const ok = Playerbot::BotCommandParser::ProbeSellGearOrder(p, Playerbot::GearSellCategory(cat), report);
+        handler->PSendSysMessage("sellprobe %s category %u: %s", p->GetName().c_str(), cat, report.c_str());
+        if (!ok)
+            handler->SetSentErrorMessage(true);
+        return ok;
     }
 
     // `.playerbot orders`: one line per running guild order (item, count, spot, distance, state, times).

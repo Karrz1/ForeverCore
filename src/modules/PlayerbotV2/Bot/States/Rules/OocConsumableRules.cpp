@@ -621,6 +621,8 @@ bool EquipUpgradeFire(BotSnapshotView const& s, BotAI& ai,
         if (it.equip_slot == 0xFF) continue;
         if (it.item_level == 0) continue;
         if (it.quality == 0) continue;
+        // Same rule as MaintainAutoEquipUpgrades: a piece HealUnrenderableGear takes off the slot is never put back on.
+        if (!s.raw().players_own_character && !::Playerbot::V2::Gear::IsBotWearableItemId(it.entry)) continue;
         if (ai.equip_recently_tried(it.entry, equip_now_ms)) continue;
         // The slot filter of the other auto-equip rules (Gear::AutoEquipSlot): a shield tank takes a one-hander in the main hand
         // only and a shield in the off hand, never a fishing pole. The server's slot for a one-hander is the hand with the lower
@@ -639,6 +641,18 @@ bool EquipUpgradeFire(BotSnapshotView const& s, BotAI& ai,
         int32 bag_sc = 0, worn_sc = 0;   // SpellWeaponUpgrade's two scores, for the [spell_weapon] line
         if (::Playerbot::V2::Gear::ShieldGoesOnShieldTank(uint16(s.spec()), dst, it.entry, cur.entry))
         {
+            emit.equip_item(it.bag, it.slot, dst);
+            ai.note_equip_try(it.entry, equip_now_ms);
+            ai.set_last_rule_fired("idle:equip_upgrade");
+            return true;
+        }
+        // Owned companions below the cap use the same role score and 110% rule as the gear backfill, so an
+        // old displaced piece cannot look like an upgrade under the generic score and bounce back.
+        if (int8 const oe = ::Playerbot::V2::Gear::OwnedEquipUpgrade(s.owned_below_cap_gear(), s.cls(), uint16(s.spec()), s.level(), dst,
+                                                                     it.entry, cur_entry, s.raw().inventory.equipped[EQUIPMENT_SLOT_MAINHAND].entry,
+                                                                     s.raw().inventory.equipped[EQUIPMENT_SLOT_OFFHAND].entry, &bag_sc, &worn_sc); oe >= 0)
+        {
+            if (oe == 0) { ai.note_equip_try(it.entry, equip_now_ms); continue; }
             emit.equip_item(it.bag, it.slot, dst);
             ai.note_equip_try(it.entry, equip_now_ms);
             ai.set_last_rule_fired("idle:equip_upgrade");
