@@ -141,7 +141,8 @@ struct ChatAsk { BotId bot = 0; std::string sender; ObjectGuid sender_guid; bool
                  uint64 talk_key = 0;         // a bot-to-bot talk line (AskTalk), kept for TakeTalk
                  std::vector<BotId> group;    // a group order (AskGroupOrder): the other bots that take the answer's action too
                  uint32 deadline_ms = 0;      // a raid line (AskRaidLine): an answer at or after this time is dropped (the fixed line was said)
-                 std::vector<std::string> speakers; };   // AskTalk: the speakers of the talk so far (StripSpeakerLabel)
+                 std::vector<std::string> speakers;       // AskTalk: the speakers of the talk so far (StripSpeakerLabel)
+                 std::string text; };                     // the player's message, used to resolve a quest named in a turn-in ask
 // Raid lines the program answered in time (AskRaidLine / RaidLineAnswered), by event id.
 std::unordered_set<uint64> g_raid_answered;
 // The group's part of a group order: each other bot runs the answer's action a moment after the first (HandleGroupFollowups).
@@ -2950,6 +2951,7 @@ uint64 BotBridge::ReportChat(Player* bot, Player* sender, std::string const& cha
     if (g_chat.size() > 2048)
         g_chat.clear();
     g_chat[e.id] = ChatAsk{ bot_id, sender->GetName(), sender->GetGUID(), from_bot, channel, now_ms, 0, std::move(others) };
+    g_chat[e.id].text = text.substr(0, 500);
     return e.id;
 }
 
