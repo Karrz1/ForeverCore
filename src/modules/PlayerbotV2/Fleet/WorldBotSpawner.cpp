@@ -65,6 +65,7 @@
 #include "../Bot/World/GrindSpot.h"
 #include "../Bot/World/SpreadSpot.h"
 #include "Config.h"
+#include "DayCycle.h"
 #include "GameTime.h"
 #include "Weather.h"
 #include "DatabaseEnv.h"
@@ -2896,17 +2897,13 @@ uint8 GatherWeatherCat(WeatherState w)
     }
 }
 
-// The server clock's hour (the same clock the chat bridge's time_of_day follows).
+// The hour the realm's sky shows (DayCycle::ShownClock, Forever.DayCycle.Speed), the same clock the chat bridge's time_of_day
+// follows: the gathering talk's "good morning" follows the sky, not the host's time zone.
 int GatherLocalHour()
 {
-    std::time_t const t = GameTime::GetGameTime();
-    std::tm local{};
-#ifdef _WIN32
-    localtime_s(&local, &t);
-#else
-    localtime_r(&t, &local);
-#endif
-    return local.tm_hour;
+    // ::World: this file sits in Playerbot::V2, where World names the module's own World namespace
+    uint32 const speed = ::World::instance()->getIntConfig(CONFIG_FOREVER_DAY_CYCLE_SPEED);
+    return int(DayCycle::ShownClock(int64(GameTime::GetGameTime()), speed, DayCycle::SkyMode::Auto).Hour);
 }
 
 char const* GatherTimeWord(int hour)

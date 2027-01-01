@@ -2085,7 +2085,8 @@ Playerbot.ChatModel.ExtraPrompt     = ""
 #                    written, never by the program, and another bot answers three in five of those lines, playing along.
 #   AnswersPerMinute at most this many bot answers to General and Trade posts a minute for the whole server (default 2). Raise it
 #                    for a busy Barrens General. 0 = no answers.
-# chat_in also carries "weather" (the zone's weather) and "time_of_day" (morning, afternoon, evening, night) for small talk.
+# chat_in also carries "weather" (the zone's weather) and "time_of_day" (morning, afternoon, evening, night on the realm's
+# sky clock, Forever.DayCycle.Speed) for small talk.
 Playerbot.Bridge.Enable             = 0
 Playerbot.Bridge.Folder             = "BotBridge"
 Playerbot.Bridge.CrashFolder        = "Crashes"
