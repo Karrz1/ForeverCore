@@ -7612,7 +7612,10 @@ Result API::destroy_grey_junk(GreyDestroyReport& out)
         std::string const name = tmpl ? tmpl->GetDefaultLocaleName() : std::string("item");
         uint8 const bag = it->GetBagSlot();
         uint8 const slot = it->GetSlot();
+        ObjectGuid const guid = it->GetGUID();
         p_->DestroyItem(bag, slot, true);
+        if (p_->GetItemByGuid(guid))
+            continue;
         ++out.stacks;
         out.items += count;
         out.names.push_back(name);

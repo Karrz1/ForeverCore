@@ -210,7 +210,7 @@ from the bot.
 
 | Order | Whisper | Group | What the bot answers |
 |---|---|---|---|
-| `help` / `?` | yes | yes (one bot) | Five lines: the orders, the questions, town and loot, pets and selling, raid words. `commands` prints the whole verb index. |
+| `help` / `?` | yes | yes (one bot) | Five lines: the orders, the questions, town and loot, gear cleanup, raid words. `commands` prints the whole verb index. |
 | `who` | yes | yes | `Raveni: level 60 Warrior (Protection), tank - following you`. |
 | `stats` | yes | yes | `Raveni: health 3120/3120 (100%), item level 66, armor 2250, str 210 agi 110 sta 290 int 40, crit 4.1%`. Mana is added for mana users. `status` is the older diagnostic dump. |
 | `gear` / `inventory` | yes | yes | `Raveni: 15 pieces worn, avg item level 66, best: Ironfoe, ...; 14 free bag slots; 12g 40s 5c`. `inv` lists bag items; `equipped` lists each worn slot. |

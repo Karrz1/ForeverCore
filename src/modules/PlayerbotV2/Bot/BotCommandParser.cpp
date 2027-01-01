@@ -1815,7 +1815,7 @@ bool OwnerWordOrder(Player* sender, Player* bot, std::string const& n)
         say("Orders (whisper me, or say it in party / raid chat): follow, stay, come, summon, attack, flee, hold, resume, passive, aggressive.");
         say("Ask: who, stats, gear, quests, inv, money. Quests: accept [all], drop <quest>, turn in, share.");
         say("Town and loot: sell grey, repair, loot / loot all. Raid: pull, pull back, fall back, rally here, formation <x>, spacing <x>, distance <n>, assign, rti.");
-        say("Pets and selling: pet, is your pet fed, pet switch, pet revert, sell bop, sell white, sell green, sell gear, destroy grey.");
+        say("Gear cleanup: sell bop, sell white, sell green, sell gear, destroy grey.");
         say("The whole verb index: 'commands'. Address several bots: all: / tank: / healer: / dps: / <class>: / <Name>: before the order.");
         return true;
     }
