@@ -1,6 +1,33 @@
 ForeverBots Panel — Changelog
 =============================
 
+v2.13.0
+-------
+ENGLISH
+
+  * "Go Loot" (UTILITY tab, mini bar, /fbp goloot): every bot runs to a corpse of its own around you, once.
+  * "Go Loot On/Off" keeps it going after each fight until you switch it off or log out. The group's loot rules hold.
+  * Needs the matching server version; the server must switch it on.
+
+v2.12.0
+-------
+ENGLISH
+
+  * New page "Raid Inventory" in the bot window: what all your bots in the group or raid carry, in one bag. Pick items and have them traded
+    or mailed to you, another player or one of your bots, or sold. "Distribute Gear" and "Share Quest Items" are there too.
+    Every order shows a preview first; nothing happens without your OK.
+  * Inventory page: "Sell" sells the picked stack or part of it at a vendor.
+  * "Delete" in Raid Inventory and on the Inventory page: gets rid of what no vendor buys, without logging in as the bot. Deleted items
+    are gone for good, so there is always a question first; for rare and better items you type the game's own word. The new filter
+    "Cannot be sold" shows what you can only get rid of this way.
+  * "Saved" is no page of its own any more, it is a filter in "My Bots" (All, Online, Group, Saved).
+  * Option "Markers only in a group", also /fbp marks group: the marker bar hides while you are alone.
+  * Buttons that ask before they act carry a small "!". The mini bar's button back to the full panel is bigger and framed in gold.
+  * Fixed: "No answer from the server" although the request had not been sent yet. A request that cannot be sent within about 30 seconds
+    is dropped, so clicking again does not run it twice. Thanks to moriaty1228-crypto for the report!
+  * Fixed: some icons in the Creator were missing. Translations reviewed.
+  * Needs the matching server version; the server must switch it on.
+
 v2.11.0
 -------
 DEUTSCH

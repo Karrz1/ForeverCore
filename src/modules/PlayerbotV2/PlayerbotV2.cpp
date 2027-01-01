@@ -35,9 +35,11 @@
 #include "Fleet/BotCoordinationBus.h"
 #include "Fleet/CraftOrderBoard.h"
 #include "Fleet/PlayerCraftOrders.h"
+#include "Fleet/GoLoot.h"
 #include "Fleet/GuildOrders.h"
 #include "Session/RemoteCamp.h"
 #include "Session/RemoteSupply.h"
+#include "Session/GroupOrders.h"
 #include "Fleet/BotQueueFiller.h"
 #include "Fleet/PickupGroups.h"     // the bots' own pickup groups break up at the end of their life
 #include "Fleet/JunkQuestResolver.h"
@@ -3044,9 +3046,13 @@ void Module::OnWorldUpdate(std::chrono::milliseconds diff)
         {
             ::Playerbot::V2::PlayerCraftOrders::Tick(GameTime::GetGameTimeMS());
             ::Playerbot::V2::GuildOrders::Tick(GameTime::GetGameTimeMS());   // "order <item> x20" from a guild member
+            // PORT(go-loot): GoLoot::Tick, world thread, every update
+            ::Playerbot::V2::GoLoot::Tick(GameTime::GetGameTimeMS());        // "Go Loot": the group's bots to the corpses
             BotCommandParser::TickVendorRuns(GameTime::GetGameTimeMS());   // "sell junk": sells on arrival
             ::Playerbot::V2::RemoteCamp::Tick(GameTime::GetGameTimeMS());   // the panel's "Place X Here" jobs
             ::Playerbot::V2::RemoteSupply::Tick(GameTime::GetGameTimeMS()); // the camp supply vendor runs
+            // PORT(raid-inventory): GroupOrders::Tick, world thread, every update
+            ::Playerbot::V2::GroupOrders::Tick(GameTime::GetGameTimeMS());  // All Bots: sales and hand-overs
         }
     }
 

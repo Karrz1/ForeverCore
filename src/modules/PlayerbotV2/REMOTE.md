@@ -1,6 +1,6 @@
 # ForeverBots Remote: managing bots and alts from an add-on
 
-ForeverBots Remote lets a player manage their own bots from an add-on (the ForeverBots Panel 2.11.0 is the reference client):
+ForeverBots Remote lets a player manage their own bots from an add-on (the ForeverBots Panel is the reference client):
 inventory, bank and hand-overs, gear comparison and enchanting, professions and crafting orders, the camp, camp supply runs and
 "Prepare for Adventure". Everything runs over the existing PBC add-on channel of `Session/AddonControl.cpp`: no new network
 channel, no SQL file, no database write. Items only move through the game's own functions (swap, split, equip, trade, mail,
@@ -19,6 +19,7 @@ Created by Tempritscher (OxideGer).
 7. Extending the server: where to plug in
 8. Files
 9. Tests and known limits
+10. Group features: interfaces for ports
 
 ---
 
@@ -38,6 +39,13 @@ Created by Tempritscher (OxideGer).
 | `Playerbot.Remote.Supply.VendorYards` | 1000 | How far a vendor may be (same map only). Also used by Prepare and repair. |
 | `Playerbot.Remote.Prep.MinDurability` | 50 | Prepare: repair when the worst worn piece is below this percentage. |
 | `Playerbot.Remote.Prep.MinFreeSlots` | 4 | Prepare: free bag slots a bot should have before an adventure. |
+| `Playerbot.Remote.Sales.Enable` | 0 | Raid Inventory: sell. `.Single.Enable` and `.All.Enable` (both 1) switch the two kinds. |
+| `Playerbot.Remote.Delete.Enable` | 0 | Raid Inventory: delete items for good. |
+| `Playerbot.Remote.GearShare.Enable` | 0 | Raid Inventory: Distribute Gear. `.Auto.Enable` (0) = also by itself when the group is calm. |
+| `Playerbot.Remote.QuestShare.Enable` | 0 | Raid Inventory: Share Quest Items. `.Auto.Enable` (0) = also by itself. |
+| `Playerbot.Remote.QuestLoot.Enable` | 0 | Bots also loot ordinary drops an open quest of theirs still needs. |
+| `Playerbot.Remote.GetItems.Enable` | 0 | Raid Inventory: trade and mail picked items. |
+| `Playerbot.Remote.GoLoot.Enable` | 0 | Go Loot. |
 
 ## 2. The wire format (for add-on authors)
 
@@ -84,7 +92,9 @@ The full record layout of every answer is in the header comment of the file name
 | Supply runs | `SUPPLY_RUN <token>\|<plan id>\|<gather 0/1>`, `SUPPLY_CANCEL <token>\|<bot or 0>` | `Session/RemoteSupply.h` |
 | Prepare for Adventure | `PREP_REQ <page>` → `PREP_RESP` (camp status, per bot marks `B`, supplies `H`, repair `R`, tools `T`, jobs `J`) | `Session/RemotePrep.h` |
 | Prepare runs | `PREP_RUN <token>\|<bot or 0>\|<supply 0/1>`, `PREP_CANCEL <token>\|<bot or 0>` | `Session/RemotePrep.h` |
-| Progress | `EVENT_PUSH info\|<bot>\|<camp, supply or prep>\|<step>` (server → add-on, unasked) | each header above |
+| Raid Inventory | `GROUP_CAPS_REQ`, `GROUP_INV_REQ`, `GROUP_PLAN` → `GROUP_RUN` → `GROUP_STATUS`, `GROUP_CANCEL` | `Session/GroupOrders.h` |
+| Go Loot | `GROUP_LOOT <token>\|<once, on, off or state>` → `GROUP_LOOT_RESP` | `Session/GroupOrders.h` |
+| Progress | `EVENT_PUSH info\|<bot>\|<camp, supply, prep or group>\|<step>` (server → add-on, unasked) | each header above |
 
 A typical trip: `CAMP_REQ` → `SUPPLY_PLAN` → `INV_ACT give` for the hand-overs → `SUPPLY_RUN` → `PREP_REQ` → `PREP_RUN` (with
 `supply 1` the plan's buys ride along) → at the camp spot `CAMP_ACT place` per feature → `PREP_REQ` shows `equipped`.
@@ -231,3 +241,60 @@ Existing panel features (Repair, Buy Food, Buy Pots, Buy Bandages, talents, spec
   on several bots, a full camp and missing prerequisites.
 - Known limits: vendors only on the same map; tools are reported, not bought; supplies are bought by item, not by category; an
   alt without an OwnerRegistry entry takes an enchant by trade only inside your group.
+
+## 10. Group features: interfaces for ports
+
+This section is for people who want one of these features in another module or core. Every place where a feature hooks into the bots
+carries a comment `PORT(<feature>)`, so `git grep "PORT(raid-inventory)"` lists all of them. Each feature has the same three parts:
+
+- **Rules** (`Api/*Rules.h`, `Bot/*Rules.h`): plain C++ without engine types, with unit tests. Copy them as they are.
+- **Server side** (`Session/*`, `Fleet/*`): works on `Player`, `Group`, `Item`. This is the part to adapt.
+- **Panel page** (`Addon/ForeverBotsPanel/*.lua`): speaks only the messages of section 3. It needs no change when the server answers them.
+
+What a module must offer so that the server side fits:
+
+| Used here | What it does |
+|---|---|
+| `AddonRemote::Wire` | `send(session, seq, type, fields)`, `escape(text)`, `push(session, severity, bot, kind, step)` |
+| `Services::Registry()` | is this character played by a bot now |
+| `Services::SessionMgr().IsHeadless(guid)` | has this character no real client |
+| `Services::Owners()` | which account a companion belongs to |
+| `IntentQueue` / `BotIntentEmitter` | give a bot an order: move, sell, trade, mail, loot, cast, use an object |
+| `Services::Config()` | the switches |
+
+### 10.1 Raid Inventory (`PORT(raid-inventory)`)
+
+| Part | File |
+|---|---|
+| Rules | `Api/RemoteGetRules.h` (`ParseWants`, `Givable`, `PickStacks`, `KeptFromDelete`), `Api/RemoteProfessionRules.h` (`Allocate`: who gives how much) |
+| Server | `Session/GroupOrders.h/.cpp`: `Handles`, `Dispatch`, `Tick`, `OnSessionLogout`, `Busy` |
+| Panel | `ForeverBotsPanel_AllBots.lua`, Sell in `ForeverBotsPanel_Inventory.lua`, `R.Group*` in `ForeverBotsPanel_Remote.lua` |
+| Tests | `tests/game/ClassicRemoteGet.cpp`, the hand-over case in `ClassicBotTrade.cpp` |
+
+A new group order is one function: add its name to `ActionOn` and to the list in `HandleCaps`, write a `PlanXyz` that fills
+`plan.lines`, and call it in `HandlePlan`. Preview, confirm, progress, stop and the time limits come with it.
+
+Example, 20 Linen Cloth from all bots to the asking player (`>` add-on, `<` server, seq and part numbers left out):
+
+```
+> GROUP_PLAN|rq1|GET_ITEMS|1|2589:20|trade
+< GROUP_PLAN_RESP|rq1|ok|GET_ITEMS|7|60000|4|1|1|L,0,<bot>,<item guid>,2589,20,...,1,trade,
+> GROUP_RUN|<token>|7
+< GROUP_RUN_RESP|<token>|ok|7|1
+< EVENT_PUSH|info|<bot>|group|7:1:done:20:
+< EVENT_PUSH|info|0|group|7:end
+```
+
+### 10.2 Go Loot (`PORT(go-loot)`)
+
+| Part | File |
+|---|---|
+| Rules | `Bot/GoLootRules.h`: `Assign(runners, bodies)` gives every bot a corpse of its own, `Over` ends a run |
+| Server | `Fleet/GoLoot.h/.cpp`: `Start`, `Stop`, `Get`, `Tick` for the group; `Target`, `Done` for the bot |
+| Bot | `Bot/States/Rules/LootDrainRules.cpp` (`GoLootStep`): walk to `Target`, loot once, call `Done` |
+| Game | `API::go_loot` (`Api/PlayerbotAPI.cpp`): the corpse is opened as by a player with auto loot |
+| Panel | `R.GoLoot` in `ForeverBotsPanel_Remote.lua`, two buttons in `ForeverBotsPanel.lua` |
+| Tests | `tests/game/ClassicGoLoot.cpp` |
+
+Without the panel, `GoLoot::Start(player, stay_on)` from a chat command does the same. A port has to look at two things: `Target` and
+`Done` are called from the bot's map thread, and the round-robin turn (`Loot::roundRobinPlayer`) belongs to this core.
