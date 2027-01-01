@@ -122,6 +122,7 @@
 #include "WorldSession.h"
 #include "TradeData.h"
 #include "TradePackets.h"
+#include "LootPackets.h"    // go_loot: the shared gold goes through the session handler
 #include "CharacterCache.h"
 #include "WorldSession.h"
 #include "Trainer.h"
@@ -7900,6 +7901,46 @@ Result API::loot_corpse(ObjectGuid corpse, bool quest_items_only)
     return Result::Ok;
 }
 
+Result API::go_loot(ObjectGuid corpse)
+{
+    if (!p_) return Result::Other;
+    if (!p_->IsAlive()) return Result::Locked;
+    Creature* c = ObjectAccessor::GetCreature(*p_, corpse);
+    if (!c || !c->IsInWorld() || c->IsAlive()) return Result::InvalidTarget;
+    if (p_->GetDistance(c) > 11.0f) return Result::OutOfRange;   // as loot_corpse
+    WorldSession* sess = p_->GetSession();
+    Loot* loot = c->GetLootForPlayer(p_);
+    if (!sess || !loot || !p_->isAllowedToLoot(c)) return Result::InvalidTarget;
+
+    // The look into the corpse starts the group's rolls. Then everything the loot window would let a player click: the loot method decides.
+    p_->SendLoot(*loot, false);
+    bool const my_turn = loot->GetLootMethod() == FREE_FOR_ALL || loot->roundRobinPlayer.IsEmpty() || loot->roundRobinPlayer == p_->GetGUID();
+    uint32 const gold = my_turn ? loot->gold : 0;
+    if (gold)
+    {
+        WorldPackets::Loot::LootMoney money{ WorldPacket(CMSG_LOOT_MONEY) };
+        sess->HandleLootMoneyOpcode(money);   // shared with the group near the corpse
+    }
+    uint32 taken = 0, left = 0;
+    ObjectGuid const owner = loot->GetOwnerGUID();
+    for (uint8 slot = 0; slot < loot->items.size(); ++slot)
+    {
+        LootItem const& it = loot->items[slot];
+        if (it.is_looted || it.is_blocked || !it.HasAllowedLooter(p_->GetGUID())) continue;
+        Optional<LootSlotType> const ui = it.GetUiTypeForPlayer(p_, *loot);
+        if (!ui || (*ui != LOOT_SLOT_TYPE_ALLOW_LOOT && *ui != LOOT_SLOT_TYPE_OWNER)) continue;
+        if (it.needs_quest && QuestLootIsAPlayers(p_, loot, it)) { ++left; continue; }
+        ItemPosCountVec dest;
+        if (it.type == LootItemType::Item && p_->CanStoreNewItem(NULL_BAG, NULL_SLOT, dest, it.itemid, it.count) != EQUIP_ERR_OK) { ++left; continue; }
+        p_->StoreLootItem(owner, slot, loot);
+        ++taken;
+    }
+    sess->DoLootRelease(loot);
+    TC_LOG_INFO("playerbot.v2", "[go_loot] {} corpse={} entry={}: took {} item(s) and {} copper, left {}", p_->GetName(), corpse.GetCounter(),
+                c->GetEntry(), taken, gold, left);
+    return Result::Ok;
+}
+
 Result API::hearth()
 {
     if (!p_) return Result::Other;
@@ -9136,11 +9177,16 @@ uint32 KnownFishingCast(Player const* p)
 
 bool FishingWaterAngle(Player const* p, uint32 spell_id, float& angle)
 {
+    return p && FishingWaterAngleFrom(p, p->GetPosition(), spell_id, angle);
+}
+
+bool FishingWaterAngleFrom(Player const* p, Position const& from, uint32 spell_id, float& angle)
+{
     SpellInfo const* si = p && p->IsInWorld() ? sSpellMgr->GetSpellInfo(spell_id, DIFFICULTY_NONE) : nullptr;
     Map* map = p ? p->GetMap() : nullptr;
     if (!si || !map)
         return false;
-    float const px = p->GetPositionX(), py = p->GetPositionY(), pz = p->GetPositionZ();
+    float const px = from.GetPositionX(), py = from.GetPositionY(), pz = from.GetPositionZ();
     if (map->GetLiquidStatus(p->GetPhaseShift(), px, py, pz, {}, nullptr, p->GetCollisionHeight()) != LIQUID_MAP_NO_WATER)
         return false;   // already in the water: fish from the bank
     auto [min_d, max_d] = si->GetMinMaxRange(true);
@@ -9148,11 +9194,13 @@ bool FishingWaterAngle(Player const* p, uint32 spell_id, float& angle)
         return false;
     min_d = std::max(min_d, 1.0f);
     float const spread = float(M_PI) * 17.5f / 180.f;
-    // The facing nearest the one the bot has first, so a bot already at the water turns as little as it can.
-    float const start = p->GetOrientation();
-    for (int step = 0; step < 16; ++step)
+    // The facing nearest the one the bot has first, so a bot already at the water turns as little as it can. The 32 facings are the same
+    // whichever way it looks: with facings counted from its own, a narrow water was there on one look and gone at the cast.
+    float const part = float(M_PI) / 16.f;
+    float const start = std::round(from.GetOrientation() / part) * part;
+    for (int step = 0; step < 32; ++step)
     {
-        float const turn = float((step + 1) / 2) * float(M_PI) / 8.f * (step % 2 ? 1.f : -1.f);
+        float const turn = float((step + 1) / 2) * part * (step % 2 ? 1.f : -1.f);
         float const a = Position::NormalizeOrientation(start + turn);
         bool all_wet = true;
         for (float da : { -spread, 0.f, spread })
