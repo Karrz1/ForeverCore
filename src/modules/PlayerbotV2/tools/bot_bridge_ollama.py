@@ -756,7 +756,7 @@ def static_rules(actions_on, swearing, grounded=False):
               "\"target\":\"speaker\" (walk over to the player), or \"place\" for a place in this zone by name (\"bank\", \"inn\", "
               "\"mailbox\", \"auction house\", \"flight master\", \"vendor\", \"trainer\", \"inn at Goldshire\", a town's "
               "name); when he names a place, always use \"place\", never \"target\":\"speaker\". You stay there afterwards. accept_quest needs \"quest\" "
-              "(an id from NEAR). turn_in and share_quest need nothing more: when he asks for them, just do them, the game itself knows which of your quests are finished or can be shared. drop_quest never works: you don't know the quest's id, so use the order \"drop quest\" with the quest's name for that (\"drop quest Rat Catching\"). follow and flee follow the player who talks. mount and dismount need nothing more. sit, stand, "
+              "(an id from NEAR). turn_in and share_quest: when the player names a quest, put its numeric id from YOUR QUESTS in \"quest\" (or the exact title in \"quest_name\"); never use \"quest\":\"all\" or a made-up id. Say a quest is ready only when YOUR QUESTS lists it as ready. drop_quest never works: you don't know the quest's id, so use the order \"drop quest\" with the quest's name for that (\"drop quest Rat Catching\"). follow and flee follow the player who talks. mount and dismount need nothing more. sit, stand, "
               "dance and other emotes are fine for fun. Never invent refs, quest ids or spells. You can't travel to other zones "
               "or cities yet: say so in your own words.\n"
               "emote needs \"emote\", one of: " + ", ".join(EMOTES) + ". An emote is for when he asks for one or just for fun; never use it instead of what he asked you to do.\n"
@@ -795,6 +795,83 @@ def static_rules(actions_on, swearing, grounded=False):
           "to do something is normal), \"remember\": \"one short thing worth remembering, or empty\"}. Leave out fields you "
           "don't need.\n")
     return s
+
+
+QUEST_ACTS = ("accept_quest", "turn_in", "drop_quest", "share_quest")
+
+
+def event_quests(event):
+    quests = event.get("quests")
+    return quests if isinstance(quests, list) else []
+
+
+def quest_progress_text(q, max_objectives=2):
+    parts = []
+    for o in (q.get("objectives") or [])[:max_objectives]:
+        if not isinstance(o, dict):
+            continue
+        amount = to_int(o.get("amount"))
+        progress = to_int(o.get("progress"))
+        if not amount or amount <= 0:
+            continue
+        if progress is None:
+            progress = 0
+        name = str(o.get("name", "") or "").strip()
+        parts.append("%d/%d%s" % (max(0, min(progress, amount)), amount, (" " + name) if name else ""))
+    return ", ".join(parts)
+
+
+def quest_fact_entry(q):
+    qid = to_int(q.get("id")) or 0
+    name = str(q.get("name", "") or "").strip() or ("quest %d" % qid)
+    if q.get("ready"):
+        state = "ready to turn in"
+    else:
+        progress = quest_progress_text(q)
+        state = (progress + ", not ready") if progress else "in progress, not ready"
+    return "%s (id %d): %s" % (name, qid, state)
+
+
+def quest_fact_lines(event, limit=8):
+    quests = [q for q in event_quests(event) if isinstance(q, dict)]
+    if not quests:
+        quest = event.get("quest") or {}
+        if isinstance(quest, dict) and quest.get("name"):
+            return ["One quest in your log is %s." % quest["name"]]
+        return []
+    ordered = [q for q in quests if q.get("ready")] + [q for q in quests if not q.get("ready")]
+    lines = ["YOUR QUESTS (game facts; use these ids, titles and real progress):"]
+    for q in ordered[:limit]:
+        lines.append("- " + quest_fact_entry(q))
+    if len(ordered) > limit:
+        rest = ordered[limit:]
+        ready = sum(1 for q in rest if q.get("ready"))
+        lines.append("- (+%d more quests: %d ready, %d incomplete)" % (len(rest), ready, len(rest) - ready))
+    return lines
+
+
+def find_quest_id(event, text):
+    quests = [q for q in event_quests(event) if isinstance(q, dict)]
+    low = str(text or "").strip().lower()
+    if not quests or not low:
+        return 0
+    best_id, best_len = 0, 0
+    for q in quests:
+        name = str(q.get("name", "") or "").strip().lower()
+        if name and len(name) > best_len and name in low:
+            best_id, best_len = to_int(q.get("id")) or 0, len(name)
+    if best_id:
+        return best_id
+    ids = {(to_int(q.get("id")) or 0) for q in quests}
+    for m in re.finditer(r"\bquest\s*(\d+)\b", low):
+        qid = int(m.group(1))
+        if qid in ids:
+            return qid
+    for m in re.finditer(r"hquest:(\d+)", low):
+        qid = int(m.group(1))
+        if qid in ids:
+            return qid
+    return 0
 
 
 def build_prompt(event, actions_on, minds, swearing, chat_style="default"):
@@ -838,8 +915,13 @@ def build_prompt(event, actions_on, minds, swearing, chat_style="default"):
     elif actions_on:
         system += "You can do now: nothing (just talk; don't promise to do anything).\n"
 
-    lines = ["You are in %s%s. Your quest: %s." % (event.get("zone", "?"),
-             (", " + event["area"]) if event.get("area") else "", (event.get("quest") or {}).get("name", "none"))]
+    lines = ["You are in %s%s." % (event.get("zone", "?"),
+             (", " + event["area"]) if event.get("area") else "")]
+    quest_lines = quest_fact_lines(event)
+    if quest_lines:
+        lines.extend(quest_lines)
+    else:
+        lines.append("You have no quests in your log.")
     if event.get("doing"):
         # "what are you doing?" / "where are you off to?": the game's answer, not a made-up one (Karrz, 2026-11-09)
         lines.append("What you are doing right now: %s. When asked, say this in your own words; don't invent anything "
@@ -1070,9 +1152,32 @@ def clean_action(data, event, why=None):
             return {}
         action["quest"] = quest
     elif act in ("turn_in", "share_quest"):
-        quest = to_int(data.get("quest"))
-        if quest:
+        raw = data.get("quest_name")
+        if raw is None and isinstance(data.get("quest"), str) and not str(data.get("quest")).strip().isdigit():
+            raw = data.get("quest")
+        quest = to_int(data.get("quest")) or None
+        if quest is None and raw is not None:
+            name = str(raw or "").strip()
+            if name:
+                quests = [q for q in event_quests(event) if isinstance(q, dict)]
+                if quests:
+                    quest = find_quest_id(event, name)
+                    if not quest:
+                        return drop("no quest named \"%s\" in YOUR QUESTS" % name[:60])
+                else:
+                    action["quest_name"] = name[:80]
+                    return action
+        if quest is not None:
+            quests = [q for q in event_quests(event) if isinstance(q, dict)]
+            if quests and not any((to_int(q.get("id")) or 0) == quest for q in quests):
+                return drop("no quest with id %s in YOUR QUESTS" % quest)
             action["quest"] = quest
+        elif raw is None:
+            quests = [q for q in event_quests(event) if isinstance(q, dict)]
+            if quests:
+                quest = find_quest_id(event, event.get("text"))
+                if quest:
+                    action["quest"] = quest
     elif act == "emote":
         emote = str(data.get("emote", "")).lower()
         if emote not in EMOTES:
@@ -1146,6 +1251,24 @@ def typing_delay(say, rng, acting):
     if not say:
         return 0.0
     return min(2.0 if acting else 8.0, 0.8 + len(say) / rng.uniform(5.0, 7.0))
+
+
+def note_action_result(event):
+    act = str(event.get("act", "") or "")
+    if act not in QUEST_ACTS:
+        return
+    bot = str(event.get("bot", "") or "")
+    player = str(event.get("from", "") or "")
+    if not bot or not player:
+        return
+    detail = str(event.get("detail", "") or "").strip()
+    if not event.get("ok"):
+        detail = str(event.get("why", "") or "").strip() or detail
+    if not detail:
+        return
+    line = "(%s result: %s)" % (act, detail[:200])
+    with history_lock:
+        history[(bot, player)].append(line)
 
 
 def answer(event, api, actions_on, minds, opts):
@@ -1571,6 +1694,7 @@ def main():
                 elif kind == "action_result":
                     log("action %s for %s: %s" % (e.get("act"), e.get("bot"),
                         "done, " + e.get("detail", "") if e.get("ok") else "refused, " + e.get("why", "")))
+                    note_action_result(e)
                 elif kind == "start" and e.get("unclean_stop"):
                     log("server restarted after a crash; report:", e.get("last_crash", "none found"))
                 elif kind in ("stuck", "quest_fail", "spell_fail", "death_loop"):

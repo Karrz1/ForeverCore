@@ -28,6 +28,50 @@ namespace Playerbot::Bridge {
 // Escapes `s` for a JSON string value (quotes, backslash, control characters). UTF-8 passes through as it is.
 std::string JsonEscape(std::string const& s);
 
+// What the chat model gets about a bot's quest log: every quest's id, title, state and visible objective progress.
+struct QuestObjectiveFact
+{
+    int progress = 0;
+    int amount = 0;
+    std::string name;
+};
+
+struct QuestFact
+{
+    std::uint32_t id = 0;
+    std::string title;
+    std::uint32_t level = 0;
+    bool ready = false;   // state == 1: complete, ready to turn in
+    std::vector<QuestObjectiveFact> objectives;
+};
+
+// JSON array for "quests": all quests, at most 4 objectives each. Empty when there are no quests.
+std::string BuildQuestsJson(std::vector<QuestFact> const& quests);
+
+// Bounded prompt facts: ready quests first, at most 8 quests and 2 objectives each, plus a "+N more quests" summary.
+// Only the list itself (entries separated by "; "), with no "Your quests:" prefix or trailing period.
+std::string BuildQuestFactsText(std::vector<QuestFact> const& quests);
+
+// Quest id named in `text`: the longest title contained in it (case-insensitive), else an explicit "quest <id>" or
+// "hquest:<id>" that is in the log; 0 when none matches.
+std::uint32_t FindQuestIdInText(std::vector<QuestFact> const& quests, std::string const& text);
+
+// What a turn-in order should do and say. `handin_ids` are the adjacent ready quests to hand in; `lines` are truthful reply
+// lines; `refusal` means the order failed (a named quest that is missing or not complete, or no quest is ready for a generic
+// order); `arm_latch` means to walk to quest NPCs near us for 45 s.
+struct TurnInPlan
+{
+    std::vector<std::uint32_t> handin_ids;
+    std::vector<std::string> lines;
+    bool refusal = false;
+    bool arm_latch = false;
+};
+
+// Plans a turn-in from `quests`: `want` is an explicit quest id, else `needle` is a title or part of one (case-insensitive),
+// else the order is generic. `adjacent_ids` are quests the bot stands next to their quest giver for.
+TurnInPlan PlanTurnIn(std::vector<QuestFact> const& quests, std::uint32_t want, std::string const& needle,
+                      std::vector<std::uint32_t> const& adjacent_ids);
+
 struct Event
 {
     std::uint64_t id = 0;
@@ -45,6 +89,7 @@ struct Event
     bool          has_pos = false;
     std::uint32_t quest_id = 0;  // 0: no "quest" object
     std::string   quest_name;
+    std::vector<QuestFact> quests;   // chat_in and other bot events: the bot's whole log with real progress
     std::string   detail;        // what went wrong, in words
     // Extra string fields in the order given (chat_in: channel, from, text, prompt; spell_fail: spell, reason; start: last_crash ...).
     std::vector<std::pair<std::string, std::string>> fields;
@@ -94,6 +139,7 @@ struct Action
     std::string   target;        // follow / flee / go_to: speaker (default) or owner; attack: speaker_target (default)
     std::uint32_t ref = 0;       // a "ref" number from an event's "near" list
     std::uint32_t quest = 0;     // accept_quest / drop_quest / turn_in / share_quest
+    std::string   quest_name;    // a quest title when the reply names one instead of an id (turn_in / share_quest)
     std::string   emote;         // emote: the word ("wave")
     std::string   spell;         // cast: the spell's name as the chat_in's "spells" list gives it ("Fireball")
     bool          has_point = false;   // go_to: "x" and "y" (and maybe "z") given

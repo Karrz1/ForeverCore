@@ -33,7 +33,10 @@ The server only reads complete lines (ending in a newline), so your program can 
 ## Events
 
 Every bot event has: `id`, `t` (UTC time), `type`, `bot`, `guid`, `class`, `race`, `level`, `zone`, `area` (when it differs),
-`map`, `pos` `[x, y, z]`, and `quest` `{id, name}` (the quest it was asked about, or its first unfinished quest).
+`map`, `pos` `[x, y, z]`, `quest` `{id, name}` (the quest it was asked about, or its first unfinished quest), and `quests`
+(all quests in its log: `id`, `name`, `level`, `ready`, and `objectives` with `progress`, `amount`, `name`; up to 4
+objectives per quest). `quests` is the full quest state: `ready` is true only when the quest can be turned in, and each
+objective shows its real progress.
 
 | type | When | Extra fields |
 |---|---|---|
@@ -48,7 +51,7 @@ Every bot event has: `id`, `t` (UTC time), `type`, `bot`, `guid`, `class`, `race
 | `start` | server start | `unclean_stop` (1 = the last run did not shut down cleanly), `last_crash` (the newest file in `Crashes`), `last_crash_age_s` |
 | `stop` | clean shutdown, or the bridge turned off | `detail` |
 | `dropped` | events left out because more than `MaxEventsPerSec` came in one second | `count` |
-| `action_result` | after every action in a reply (only with actions on, see below) | `act`, `ok` (1 or 0), `why` (when refused), `detail` (what was done), `reply_to` |
+| `action_result` | after every action in a reply (only with actions on, see below) | `act`, `ok` (1 or 0), `why` (when refused), `detail` (what was done), `reply_to`, `from` (the player who asked, when the action answered a `chat_in`) |
 
 Example:
 
@@ -112,9 +115,9 @@ Off by default. Turn it on with `Playerbot.Bridge.Actions.Enable = 1` (the bridg
 | `stop_attack` / `flee` | stops fighting / runs to a player | `flee`: `target` like `follow`. |
 | `go_to` | walks somewhere | `ref` (a quest giver, NPC or object from `near`), `"target":"speaker"`, `place`, or `x`, `y` (and `z`). `place` names a place of the zone: a role (`inn`, `mailbox`, `flight master`, `vendor`, `repair`, `bank`, `trainer`, `stable`, `auction house`, `graveyard`), maybe with an area (`"inn at Goldshire"`), or an NPC's, object's or area's name (`"Goldshire"`); the nearest one within `MaxGoToYards` is used. Same map, at most `MaxGoToYards`, a walking path must exist. Never a teleport, flight or ship. |
 | `accept_quest` | takes a quest | `quest` (id). Only a quest someone close offers this bot right now (`near` lists them). |
-| `turn_in` | hands in finished quests | `quest` optional. |
+| `turn_in` | hands in finished quests | `quest` (id from `quests`, or a title) or `quest_name` (title; core accepts part of one) optional. A named quest that is missing or not complete is refused with its real progress; without one, hands in or walks to every ready quest. |
 | `drop_quest` | abandons a quest | `quest` (id), only one in its log. |
-| `share_quest` | shares quests with its group | `quest` optional. |
+| `share_quest` | shares quests with its group | `quest` (id from `quests`, or a title) or `quest_name` (title; core accepts part of one) optional. |
 | `unstuck` | nudges 5 yards forward | one per 2 minutes. |
 | `sit`, `stand`, `mount`, `dismount` | | `mount`: outdoors only. |
 | `emote` | plays an emote | `emote`: wave, hello, bye, bow, thank, cheer, laugh, dance, salute, point, yes, nod, no, cry, roar, flex, kneel, applaud, shy, talk, question, exclamation, rude, chicken, beg, shout, eat. One per 10 s. |

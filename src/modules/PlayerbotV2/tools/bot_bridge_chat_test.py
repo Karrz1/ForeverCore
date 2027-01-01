@@ -20,8 +20,8 @@ _spec.loader.exec_module(b)
 DEFAULT_RULE_HASHES = {
     (False, False): "96f19bdd4eced51068832136e0d92a9b2dc82f38d9f582edb8a693c96b0b4313",
     (False, True): "578ed9fb2b549bfe911ee2231cd7d06c73155b386335dd62209be78235e9a290",
-    (True, False): "4e6611454447b36c3b6bd7fd4b2f38101b72006298736104d52e498d178c97f1",
-    (True, True): "c5c206b26b5fb51adfaee0ebc6ca60cb1d640748a5fb9de91edce0b3062f62d1",
+    (True, False): "1988419a70b455792fa9a539fa2e8eed1bb2b9351385fbb22b945c7a286281d5",
+    (True, True): "9a8745013f883ec8ef1757b2195c36312ec3683ce30b11a9a0628e4b4f6f8edf",
 }
 
 
@@ -312,6 +312,86 @@ class BridgeChatTest(unittest.TestCase):
         restored = fresh.get("Adeata")["persona"]
         self.assertEqual(restored, old)
         self.assertEqual(b.effective_persona(restored), old)
+
+    def test_build_prompt_quests_show_progress_and_ready_state(self):
+        write_mind(self.minds_dir, "Alys", persona("proper", 0))
+        minds = b.Minds(self.minds_dir)
+        event = chat_event(
+            self.folder,
+            quest={"id": 46, "name": "Bounty on Murlocs"},
+            quests=[
+                {"id": 46, "name": "Bounty on Murlocs", "level": 18, "ready": False,
+                 "objectives": [{"progress": 6, "amount": 8, "name": "Torn Murloc Fin"}]},
+                {"id": 147, "name": "Manhunt", "level": 14, "ready": True, "objectives": []},
+            ],
+        )
+        _, user = b.build_prompt(event, False, minds, False)
+        self.assertIn("YOUR QUESTS", user)
+        self.assertIn("Manhunt (id 147): ready to turn in", user)
+        self.assertIn("Bounty on Murlocs (id 46): 6/8 Torn Murloc Fin, not ready", user)
+        self.assertLess(user.index("Manhunt (id 147)"), user.index("Bounty on Murlocs (id 46)"))
+        self.assertNotIn("Your quest:", user)
+        self.assertNotIn("One quest in your log is", user)
+
+    def test_build_prompt_legacy_single_quest_is_neutral(self):
+        write_mind(self.minds_dir, "Alys", persona("proper", 0))
+        minds = b.Minds(self.minds_dir)
+        event = chat_event(self.folder, quest={"id": 147, "name": "Manhunt"})
+        _, user = b.build_prompt(event, False, minds, False)
+        self.assertIn("One quest in your log is Manhunt.", user)
+        self.assertNotIn("Your quest:", user)
+
+    def test_build_prompt_quests_are_bounded(self):
+        write_mind(self.minds_dir, "Alys", persona("proper", 0))
+        minds = b.Minds(self.minds_dir)
+        quests = [{"id": i, "name": "Quest %d" % i, "ready": i == 10, "objectives": []} for i in range(1, 11)]
+        event = chat_event(self.folder, quests=quests)
+        _, user = b.build_prompt(event, False, minds, False)
+        self.assertIn("Quest 10 (id 10): ready to turn in", user)
+        self.assertIn("Quest 1 (id 1): in progress, not ready", user)
+        self.assertNotIn("Quest 9 (id 9)", user)
+        self.assertIn("(+2 more quests: 0 ready, 2 incomplete)", user)
+
+    def test_clean_action_resolves_and_validates_quests(self):
+        event = chat_event(
+            self.folder, can=["turn_in", "share_quest"], text="turn in Bounty on Murlocs",
+            quests=[{"id": 46, "name": "Bounty on Murlocs", "ready": False, "objectives": []},
+                    {"id": 147, "name": "Manhunt", "ready": True, "objectives": []}],
+        )
+        self.assertEqual(b.clean_action({"do": "turn_in", "quest_name": "Bounty on Murlocs"}, event),
+                         {"do": "turn_in", "quest": 46})
+        self.assertEqual(b.clean_action({"do": "turn_in", "quest": "Manhunt"}, event),
+                         {"do": "turn_in", "quest": 147})
+        self.assertEqual(b.clean_action({"do": "turn_in"}, event), {"do": "turn_in", "quest": 46})
+        self.assertEqual(b.clean_action({"do": "turn_in", "quest": 147}, event),
+                         {"do": "turn_in", "quest": 147})
+        self.assertEqual(b.clean_action({"do": "share_quest", "quest_name": "Manhunt"}, event),
+                         {"do": "share_quest", "quest": 147})
+        self.assertEqual(b.clean_action({"do": "turn_in"}, dict(event, text="turn in |Hquest:46:0|h[thing]|h")),
+                         {"do": "turn_in", "quest": 46})
+        why = []
+        self.assertEqual(b.clean_action({"do": "turn_in", "quest": 999}, event, why), {})
+        self.assertIn("no quest with id 999", why[-1])
+        why = []
+        self.assertEqual(b.clean_action({"do": "turn_in", "quest_name": "Missing"}, event, why), {})
+        self.assertIn("no quest named", why[-1])
+        bare = chat_event(self.folder, can=["turn_in"], text="turn in")
+        self.assertEqual(b.clean_action({"do": "turn_in"}, bare), {"do": "turn_in"})
+
+    def test_note_action_result_enters_next_prompt_for_quest_actions(self):
+        write_mind(self.minds_dir, "Alys", persona("proper", 0))
+        minds = b.Minds(self.minds_dir)
+        event = chat_event(self.folder)
+        b.note_action_result({"act": "turn_in", "bot": "Alys", "from": "Paladem", "ok": 0,
+                              "why": "Bounty on Murlocs is not complete yet, 6/8 Torn Murloc Fin."})
+        _, user = b.build_prompt(event, False, minds, False)
+        self.assertIn("(turn_in result: Bounty on Murlocs is not complete yet, 6/8 Torn Murloc Fin.)", user)
+        b.note_action_result({"act": "follow", "bot": "Alys", "from": "Paladem", "ok": 1, "detail": "following"})
+        b.note_action_result({"act": "turn_in", "bot": "Alys", "from": "SomeoneElse", "ok": 1,
+                              "detail": "Handing in: Manhunt"})
+        _, user = b.build_prompt(event, False, minds, False)
+        self.assertNotIn("(follow result:", user)
+        self.assertNotIn("SomeoneElse", user)
 
     def test_template_exists_with_empty_values(self):
         template = os.path.join(HERE, "bot_bridge_chat.txt")

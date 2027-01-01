@@ -114,7 +114,7 @@ std::vector<Match> MatchLog(BotSnapshot const& snap, std::string_view arg_raw, b
 // Objective noun for a log line: creature / item / object name.
 std::string ObjectiveName(QuestObjectiveEntry const& o)
 {
-    if (o.type == 0)
+    if (o.type == 0 || o.type == 3)
         if (CreatureTemplate const* c = sObjectMgr->GetCreatureTemplate(uint32(o.object_id)))
             return c->Name;
     if (o.type == 1)
@@ -124,6 +124,32 @@ std::string ObjectiveName(QuestObjectiveEntry const& o)
         if (GameObjectTemplate const* g = sObjectMgr->GetGameObjectTemplate(uint32(o.object_id)))
             return g->name;
     return "objective";
+}
+
+std::vector<Bridge::QuestFact> FactsFromSnapshot(BotSnapshot const& snap)
+{
+    std::vector<Bridge::QuestFact> out;
+    out.reserve(snap.quest_log.quests.size());
+    for (auto const& q : snap.quest_log.quests)
+    {
+        Bridge::QuestFact f;
+        f.id = q.quest_id;
+        f.title = CompanionQuest::QuestLabel(q.quest_id);
+        f.level = q.level;
+        f.ready = q.state == 1;
+        for (auto const& o : q.objectives)
+        {
+            if (o.amount <= 0 || (o.flags & (QUEST_OBJECTIVE_FLAG_HIDDEN | QUEST_OBJECTIVE_FLAG_PART_OF_PROGRESS_BAR)))
+                continue;
+            Bridge::QuestObjectiveFact of;
+            of.progress = std::clamp(o.progress, 0, o.amount);
+            of.amount = o.amount;
+            of.name = ObjectiveName(o);
+            f.objectives.push_back(std::move(of));
+        }
+        out.push_back(std::move(f));
+    }
+    return out;
 }
 
 struct Target
@@ -154,6 +180,12 @@ void LogOrder(Player* bot, char const* what, uint32 quest_id)
 }
 
 } // namespace
+
+std::vector<Bridge::QuestFact> LogFacts(Player* bot)
+{
+    auto snap = SnapOf(bot);
+    return snap ? FactsFromSnapshot(*snap) : std::vector<Bridge::QuestFact>{};
+}
 
 std::vector<std::string> List(Player* /*sender*/, Player* bot, std::string_view arg)
 {
@@ -308,47 +340,52 @@ std::vector<std::string> Drop(Player* /*sender*/, Player* bot, std::string_view 
     return out;
 }
 
-std::vector<std::string> TurnIn(Player* /*sender*/, Player* bot, std::string_view arg)
+TurnInResult TurnInResolved(Player* /*sender*/, Player* bot, uint32 want, std::string const& needle)
 {
-    std::vector<std::string> out;
+    TurnInResult result;
     auto snap = SnapOf(bot);
     Target t = TargetOf(bot);
     if (!snap || !t.q || !t.next)
     {
-        out.push_back("I can't turn in quests right now.");
-        return out;
+        result.lines.push_back("I can't turn in quests right now.");
+        result.refused = true;
+        return result;
     }
-    uint32 done = 0;
-    for (auto const& q : snap->quest_log.quests)
-        if (q.state == 1) ++done;
-    if (done == 0)
-    {
-        out.push_back("None of my quests is complete.");
-        return out;
-    }
-    std::string_view const a = Trim(arg);
-    uint32 const want = (a.empty() || a == "all" || a == "*") ? 0 : ExtractQuestId(a);
-    std::string const needle = (a.empty() || a == "all" || a == "*" || want) ? std::string{} : TitleNeedle(a);
-    BotIntentEmitter emit(t.q, t.id, 0, t.next);
-    uint32 handed = 0;
-    // The quest NPCs I stand beside: hand in now. The class scorer picks the reward (0xFF).
+    std::vector<uint32> adjacent;
+    adjacent.reserve(snap->quest_discovery.quest_turnins.size());
     for (auto const& tin : snap->quest_discovery.quest_turnins)
+        adjacent.push_back(tin.quest_id);
+    Bridge::TurnInPlan const plan = Bridge::PlanTurnIn(FactsFromSnapshot(*snap), want, needle, adjacent);
+    result.lines = plan.lines;
+    result.refused = plan.refusal;
+    if (!plan.handin_ids.empty())
     {
-        if (want && tin.quest_id != want) continue;
-        if (!needle.empty() && Lower(CompanionQuest::QuestLabel(tin.quest_id)).find(needle) == std::string::npos) continue;
-        emit.complete_quest(tin.giver, tin.quest_id, /*reward_choice*/ 0xFF);
-        LogOrder(bot, "turn_in", tin.quest_id);
-        out.push_back(fmt::format("Handing in: {}", CompanionQuest::QuestLabel(tin.quest_id)));
-        ++handed;
+        BotIntentEmitter emit(t.q, t.id, 0, t.next);
+        std::vector<uint32> emitted;
+        // The quest NPCs I stand beside: hand in now. The class scorer picks the reward (0xFF).
+        for (auto const& tin : snap->quest_discovery.quest_turnins)
+        {
+            if (std::find(plan.handin_ids.begin(), plan.handin_ids.end(), tin.quest_id) == plan.handin_ids.end())
+                continue;
+            if (std::find(emitted.begin(), emitted.end(), tin.quest_id) != emitted.end())
+                continue;
+            emitted.push_back(tin.quest_id);
+            emit.complete_quest(tin.giver, tin.quest_id, /*reward_choice*/ 0xFF);
+            LogOrder(bot, "turn_in", tin.quest_id);
+        }
     }
-    // Not beside the ender: walk to the NPCs near me for 45 s (idle:companion_quest_turnin).
-    if (want == 0 && needle.empty())
+    if (plan.arm_latch)
         CompanionQuest::ArmLatch(t.id, CompanionQuest::Latch::TurnInAll, GameTime::GetGameTimeMS(), kOrderWindowMs);
-    if (handed == 0)
-        out.push_back(want || !needle.empty()
-            ? "That quest isn't complete, or its NPC isn't next to me."
-            : fmt::format("{} quest(s) are done; I'll hand them in at the NPC near us.", done));
-    return out;
+    return result;
+}
+
+std::vector<std::string> TurnIn(Player* sender, Player* bot, std::string_view arg)
+{
+    std::string_view const a = Trim(arg);
+    bool const all = a.empty() || a == "all" || a == "*";
+    uint32 const want = all ? 0 : ExtractQuestId(a);
+    std::string const needle = (all || want) ? std::string{} : TitleNeedle(a);
+    return TurnInResolved(sender, bot, want, needle).lines;
 }
 
 std::vector<std::string> Share(Player* sender, Player* bot, std::string_view arg)

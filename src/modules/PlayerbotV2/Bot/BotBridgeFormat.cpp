@@ -88,6 +88,11 @@ std::string BuildEventLine(Event const& e)
             AddString(out, "name", e.quest_name);
         out += '}';
     }
+    if (!e.quests.empty())
+    {
+        out += ",\"quests\":";
+        out += BuildQuestsJson(e.quests);
+    }
     if (!e.detail.empty())
         AddString(out, "detail", e.detail);
     for (auto const& [k, v] : e.fields)
@@ -99,6 +104,307 @@ std::string BuildEventLine(Event const& e)
             out += ",\"" + JsonEscape(k) + "\":" + v;
     out += '}';
     return out;
+}
+
+namespace {
+
+std::string QuestLower(std::string_view s)
+{
+    std::string out(s);
+    for (char& c : out)
+        c = char(std::tolower(static_cast<unsigned char>(c)));
+    return out;
+}
+
+std::string QuestTrim(std::string_view s)
+{
+    while (!s.empty() && std::isspace(static_cast<unsigned char>(s.front()))) s.remove_prefix(1);
+    while (!s.empty() && std::isspace(static_cast<unsigned char>(s.back()))) s.remove_suffix(1);
+    return std::string(s);
+}
+
+// Quest and objective names in player-facing lines: no chat-link bars, quotes or control characters, single spaces.
+std::string QuestDisplaySafe(std::string_view s, std::size_t max_len = 80)
+{
+    std::string out;
+    out.reserve(s.size());
+    for (unsigned char c : s)
+    {
+        if (c < 0x20 || c == 0x7f || c == '|' || c == '"')
+        {
+            if (!out.empty() && out.back() != ' ') out += ' ';
+            continue;
+        }
+        if (c == ' ' && (out.empty() || out.back() == ' ')) continue;
+        out += char(c);
+    }
+    out = QuestTrim(out);
+    if (out.size() > max_len)
+    {
+        out.resize(max_len);
+        while (!out.empty() && (static_cast<unsigned char>(out.back()) & 0xC0) == 0x80)
+            out.pop_back();
+        if (!out.empty() && static_cast<unsigned char>(out.back()) >= 0xC0)
+            out.pop_back();
+        if (std::size_t const cut = out.find_last_of(' '); cut != std::string::npos && cut > 0)
+            out.resize(cut);
+        out = QuestTrim(out);
+    }
+    return out;
+}
+
+std::string QuestTitle(QuestFact const& q)
+{
+    std::string const title = QuestDisplaySafe(q.title);
+    return title.empty() ? ("quest " + std::to_string(q.id)) : title;
+}
+
+std::string QuestProgressLine(QuestFact const& q, std::size_t max_objectives)
+{
+    std::string out;
+    std::size_t shown = 0;
+    for (QuestObjectiveFact const& o : q.objectives)
+    {
+        if (o.amount <= 0) continue;
+        if (shown >= max_objectives) break;
+        if (!out.empty()) out += ", ";
+        out += std::to_string(std::min(o.progress, o.amount)) + "/" + std::to_string(o.amount);
+        std::string const name = QuestDisplaySafe(o.name);
+        if (!name.empty()) out += " " + name;
+        ++shown;
+    }
+    return out;
+}
+
+std::string QuestFactsEntry(QuestFact const& q)
+{
+    std::string out = QuestTitle(q) + " (id " + std::to_string(q.id) + "): ";
+    if (q.ready)
+        out += "ready to turn in";
+    else
+    {
+        std::string const progress = QuestProgressLine(q, 2);
+        out += progress.empty() ? "in progress, not ready" : progress + ", not ready";
+    }
+    return out;
+}
+
+} // namespace
+
+std::string BuildQuestsJson(std::vector<QuestFact> const& quests)
+{
+    if (quests.empty())
+        return {};
+    std::string out = "[";
+    for (std::size_t i = 0; i < quests.size(); ++i)
+    {
+        QuestFact const& q = quests[i];
+        if (i) out += ',';
+        out += "{\"id\":" + std::to_string(q.id);
+        out += ",\"name\":\"" + JsonEscape(q.title) + "\"";
+        out += ",\"level\":" + std::to_string(q.level);
+        out += ",\"ready\":";
+        out += q.ready ? "true" : "false";
+        out += ",\"objectives\":[";
+        std::size_t shown = 0;
+        for (QuestObjectiveFact const& o : q.objectives)
+        {
+            if (o.amount <= 0) continue;
+            if (shown >= 4) break;
+            if (shown) out += ',';
+            out += "{\"progress\":" + std::to_string(std::min(o.progress, o.amount));
+            out += ",\"amount\":" + std::to_string(o.amount);
+            out += ",\"name\":\"" + JsonEscape(o.name) + "\"}";
+            ++shown;
+        }
+        out += "]}";
+    }
+    out += ']';
+    return out;
+}
+
+std::string BuildQuestFactsText(std::vector<QuestFact> const& quests)
+{
+    if (quests.empty())
+        return {};
+    std::vector<QuestFact const*> ordered;
+    ordered.reserve(quests.size());
+    for (QuestFact const& q : quests)
+        if (q.ready) ordered.push_back(&q);
+    for (QuestFact const& q : quests)
+        if (!q.ready) ordered.push_back(&q);
+    std::string out;
+    std::size_t const shown = std::min<std::size_t>(ordered.size(), 8);
+    for (std::size_t i = 0; i < shown; ++i)
+    {
+        if (i) out += "; ";
+        out += QuestFactsEntry(*ordered[i]);
+    }
+    if (ordered.size() > shown)
+    {
+        std::uint32_t ready = 0, incomplete = 0;
+        for (std::size_t i = shown; i < ordered.size(); ++i)
+            if (ordered[i]->ready) ++ready; else ++incomplete;
+        if (!out.empty()) out += "; ";
+        out += "+" + std::to_string(ordered.size() - shown) + " more quests (" +
+               std::to_string(ready) + " ready, " + std::to_string(incomplete) + " incomplete)";
+    }
+    return out;
+}
+
+std::uint32_t FindQuestIdInText(std::vector<QuestFact> const& quests, std::string const& text)
+{
+    if (quests.empty() || text.empty())
+        return 0;
+    std::string const low = QuestLower(text);
+    std::size_t best_len = 0;
+    std::uint32_t best_id = 0;
+    for (QuestFact const& q : quests)
+    {
+        std::string const title = QuestLower(QuestTrim(q.title));
+        if (!title.empty() && title.size() > best_len && low.find(title) != std::string::npos)
+        {
+            best_len = title.size();
+            best_id = q.id;
+        }
+    }
+    if (best_id)
+        return best_id;
+    auto in_log = [&](std::uint32_t id)
+    {
+        return std::any_of(quests.begin(), quests.end(), [&](QuestFact const& q) { return q.id == id; });
+    };
+    for (std::size_t pos = low.find("quest"); pos != std::string::npos; pos = low.find("quest", pos + 5))
+    {
+        std::size_t i = pos + 5;
+        while (i < low.size() && (low[i] == ' ' || low[i] == '\t')) ++i;
+        std::size_t const start = i;
+        std::uint64_t v = 0;
+        while (i < low.size() && std::isdigit(static_cast<unsigned char>(low[i])) && i - start < 9)
+        {
+            v = v * 10 + std::uint64_t(low[i] - '0');
+            ++i;
+        }
+        if (i > start && in_log(std::uint32_t(v)))
+            return std::uint32_t(v);
+    }
+    for (std::size_t pos = low.find("hquest:"); pos != std::string::npos; pos = low.find("hquest:", pos + 7))
+    {
+        std::size_t i = pos + 7;
+        std::size_t const start = i;
+        std::uint64_t v = 0;
+        while (i < low.size() && std::isdigit(static_cast<unsigned char>(low[i])) && i - start < 9)
+        {
+            v = v * 10 + std::uint64_t(low[i] - '0');
+            ++i;
+        }
+        if (i > start && in_log(std::uint32_t(v)))
+            return std::uint32_t(v);
+    }
+    return 0;
+}
+
+TurnInPlan PlanTurnIn(std::vector<QuestFact> const& quests, std::uint32_t want, std::string const& needle_raw,
+                      std::vector<std::uint32_t> const& adjacent_ids)
+{
+    TurnInPlan plan;
+    auto adjacent = [&](std::uint32_t id)
+    {
+        return std::find(adjacent_ids.begin(), adjacent_ids.end(), id) != adjacent_ids.end();
+    };
+    std::string const needle = QuestLower(QuestTrim(needle_raw));
+    std::string const needle_show = QuestDisplaySafe(needle_raw);
+    std::vector<QuestFact const*> matches;
+    if (want)
+    {
+        for (QuestFact const& q : quests)
+            if (q.id == want) matches.push_back(&q);
+        if (matches.empty())
+        {
+            plan.refusal = true;
+            plan.lines.push_back("I have no quest with id " + std::to_string(want) + " in my log.");
+            return plan;
+        }
+    }
+    else if (!needle.empty())
+    {
+        for (QuestFact const& q : quests)
+        {
+            std::string const title = QuestLower(QuestTitle(q));
+            if (title.find(needle) != std::string::npos)
+                matches.push_back(&q);
+        }
+        if (matches.empty())
+        {
+            plan.refusal = true;
+            plan.lines.push_back("I have no quest matching " + (needle_show.empty() ? needle : needle_show) + ".");
+            return plan;
+        }
+    }
+    if (!matches.empty())
+    {
+        bool any_handin = false, any_ready_not_near = false, any_incomplete = false;
+        for (QuestFact const* q : matches)
+        {
+            std::string const title = QuestTitle(*q);
+            if (!q->ready)
+            {
+                any_incomplete = true;
+                std::string const progress = QuestProgressLine(*q, 2);
+                plan.lines.push_back(progress.empty() ? title + " is not complete yet."
+                                                      : title + " is not complete yet, " + progress + ".");
+            }
+            else if (adjacent(q->id))
+            {
+                plan.handin_ids.push_back(q->id);
+                any_handin = true;
+                plan.lines.push_back("Handing in: " + title);
+            }
+            else
+            {
+                any_ready_not_near = true;
+                plan.lines.push_back(title + " is ready to turn in, but its NPC is not next to me.");
+            }
+        }
+        plan.arm_latch = any_ready_not_near;
+        plan.refusal = !any_handin && !any_ready_not_near && any_incomplete;
+        return plan;
+    }
+    std::vector<QuestFact const*> ready;
+    for (QuestFact const& q : quests)
+        if (q.ready) ready.push_back(&q);
+    if (ready.empty())
+    {
+        plan.lines.push_back("None of my quests is complete.");
+        plan.refusal = true;
+        return plan;
+    }
+    std::vector<std::string> not_near;
+    for (QuestFact const* q : ready)
+    {
+        if (adjacent(q->id))
+        {
+            plan.handin_ids.push_back(q->id);
+            plan.lines.push_back("Handing in: " + QuestTitle(*q));
+        }
+        else
+            not_near.push_back(QuestTitle(*q));
+    }
+    if (!not_near.empty())
+    {
+        std::string names;
+        std::size_t const shown = std::min<std::size_t>(not_near.size(), 3);
+        for (std::size_t i = 0; i < shown; ++i)
+        {
+            if (i) names += ", ";
+            names += not_near[i];
+        }
+        if (not_near.size() > shown)
+            names += ", +" + std::to_string(not_near.size() - shown) + " more";
+        plan.lines.push_back(names + " ready to turn in, heading to the NPC near us.");
+    }
+    plan.arm_latch = !not_near.empty();
+    return plan;
 }
 
 namespace {
@@ -418,7 +724,16 @@ void ReadAction(FlatObject const& o, std::string const& word, Action& a, std::st
     if (auto it = o.find("ref"); it != o.end())
         a.ref = std::uint32_t(std::min<std::uint64_t>(ToU64(it->second), 0xFFFFFFFFu));
     if (auto it = o.find("quest"); it != o.end())
-        a.quest = std::uint32_t(std::min<std::uint64_t>(ToU64(it->second), 0xFFFFFFFFu));
+    {
+        bool const numeric = !it->second.empty() &&
+            std::all_of(it->second.begin(), it->second.end(), [](unsigned char c) { return std::isdigit(c) != 0; });
+        if (numeric)
+            a.quest = std::uint32_t(std::min<std::uint64_t>(ToU64(it->second), 0xFFFFFFFFu));
+        else if (!it->second.empty())
+            a.quest_name = it->second.substr(0, 80);
+    }
+    if (auto it = o.find("quest_name"); it != o.end() && !it->second.empty())
+        a.quest_name = it->second.substr(0, 80);
     if (auto it = o.find("emote"); it != o.end())
         a.emote = Lower(it->second);
     if (auto it = o.find("spell"); it != o.end())
@@ -982,6 +1297,15 @@ std::string LineAfterAction(Act a, bool ok, bool speaks_later, std::string const
         return {};
     if (why.find("turned off on this server") != std::string::npos)
         return "Sorry, I can't do that here.";
+    // Turn-in refusals from PlanTurnIn are player-facing even when a quest or objective name has a colon or parentheses.
+    if (a == Act::TurnIn && (why == "None of my quests is complete." || why.rfind("I have no quest with id ", 0) == 0 ||
+                             why.rfind("I have no quest matching ", 0) == 0 || why.find(" is not complete yet") != std::string::npos))
+    {
+        std::string out = "Sorry, " + why;
+        if (out.back() != '.' && out.back() != '!' && out.back() != '?')
+            out += '.';
+        return out;
+    }
     // Reasons written for the program, not for a player: config keys, refs, rate limits, a moment that passed.
     static constexpr std::string_view kForProgram[] = { "Playerbot.", "ref", "chat_in", "\"", "too old", "no such action",
         "too many", "too soon", "every ", "not ready", "not online", "no action", ": ", "(" };

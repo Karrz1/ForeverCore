@@ -64,6 +64,7 @@ struct ConversationContext
     std::string zone;                      // current area name; empty if unknown
     std::string activity;                  // "out questing", "running with a group", ... ; empty -> "just hanging around"
     std::string quest_title;               // a quest in the log, empty if none
+    std::string quest_facts;               // bounded quest log facts for chat prompts, empty if none
     std::string guild_name;                // empty if unguilded
     std::vector<std::string> professions;  // "mining", "tailoring"
     uint32_t level = 1;

@@ -694,4 +694,196 @@ TEST_CASE("BotBridge: what a bot is doing, in a player's words", "[BotBridge]")
     CHECK(ActivityFromRule("").empty());
 }
 
+TEST_CASE("BotBridge: quest facts list real progress and ready state", "[BotBridge]")
+{
+    QuestFact murlocs;
+    murlocs.id = 46;
+    murlocs.title = "Bounty on Murlocs";
+    murlocs.level = 18;
+    murlocs.ready = false;
+    murlocs.objectives.push_back({ 6, 8, "Torn Murloc Fin" });
+    QuestFact manhunt;
+    manhunt.id = 147;
+    manhunt.title = "Manhunt";
+    manhunt.level = 14;
+    manhunt.ready = true;
+
+    CHECK(BuildQuestFactsText({ murlocs, manhunt }) ==
+          "Manhunt (id 147): ready to turn in; Bounty on Murlocs (id 46): 6/8 Torn Murloc Fin, not ready");
+    CHECK(BuildQuestsJson({ murlocs, manhunt }) ==
+          "[{\"id\":46,\"name\":\"Bounty on Murlocs\",\"level\":18,\"ready\":false,\"objectives\":[{\"progress\":6,\"amount\":8,\"name\":\"Torn Murloc Fin\"}]},"
+          "{\"id\":147,\"name\":\"Manhunt\",\"level\":14,\"ready\":true,\"objectives\":[]}]");
+
+    std::vector<QuestFact> many;
+    for (int i = 1; i <= 10; ++i)
+    {
+        QuestFact q;
+        q.id = std::uint32_t(i);
+        q.title = "Quest " + std::to_string(i);
+        q.ready = i == 10;
+        many.push_back(q);
+    }
+    std::string const facts = BuildQuestFactsText(many);
+    CHECK(facts.rfind("Quest 10 (id 10): ready to turn in; Quest 1 (id 1): in progress, not ready;", 0) == 0);
+    CHECK(facts.find("+2 more quests (0 ready, 2 incomplete)") != std::string::npos);
+
+    Event e;
+    e.id = 5;
+    e.type = "chat_in";
+    e.bot = "Dimilio";
+    e.guid = 5594;
+    e.level = 13;
+    e.map = 0;
+    e.quest_id = 46;
+    e.quest_name = "Bounty on Murlocs";
+    e.quests = { murlocs, manhunt };
+    std::string const line = BuildEventLine(e);
+    CHECK(line.find("\"quest\":{\"id\":46,\"name\":\"Bounty on Murlocs\"},\"quests\":[") != std::string::npos);
+    FlatObject o;
+    std::string err;
+    REQUIRE(ParseFlatObject(line, o, err));
+    CHECK(o["type"] == "chat_in");
+}
+
+TEST_CASE("BotBridge: quest names in text resolve to log ids", "[BotBridge]")
+{
+    auto make = [](std::uint32_t id, char const* title, bool ready)
+    {
+        QuestFact q;
+        q.id = id;
+        q.title = title;
+        q.ready = ready;
+        return q;
+    };
+    std::vector<QuestFact> const facts = {
+        make(46, "Bounty on Murlocs", false), make(147, "Manhunt", true), make(148, "Manhunt II", true)
+    };
+    CHECK(FindQuestIdInText(facts, "is Bounty on Murlocs done?") == 46);
+    CHECK(FindQuestIdInText(facts, "|Hquest:46:0|h[Bounty on Murlocs]|h|r") == 46);
+    CHECK(FindQuestIdInText(facts, "turn in quest 147") == 147);
+    CHECK(FindQuestIdInText(facts, "Manhunt II please") == 148);
+    CHECK(FindQuestIdInText(facts, "quest 999") == 0);
+    CHECK(FindQuestIdInText(facts, "hello") == 0);
+}
+
+TEST_CASE("BotBridge: named turn-in checks the named quest and real progress", "[BotBridge]")
+{
+    QuestFact murlocs;
+    murlocs.id = 46;
+    murlocs.title = "Bounty on Murlocs";
+    murlocs.ready = false;
+    murlocs.objectives.push_back({ 6, 8, "Torn Murloc Fin" });
+    QuestFact manhunt;
+    manhunt.id = 147;
+    manhunt.title = "Manhunt";
+    manhunt.ready = true;
+    std::vector<QuestFact> const facts = { murlocs, manhunt };
+
+    TurnInPlan p = PlanTurnIn(facts, 46, {}, {});
+    CHECK(p.refusal);
+    CHECK(p.lines == std::vector<std::string>{ "Bounty on Murlocs is not complete yet, 6/8 Torn Murloc Fin." });
+    CHECK(p.handin_ids.empty());
+    CHECK_FALSE(p.arm_latch);
+
+    p = PlanTurnIn(facts, 147, {}, { 147 });
+    CHECK_FALSE(p.refusal);
+    CHECK(p.handin_ids == std::vector<std::uint32_t>{ 147 });
+    CHECK(p.lines == std::vector<std::string>{ "Handing in: Manhunt" });
+
+    p = PlanTurnIn(facts, 147, {}, {});
+    CHECK_FALSE(p.refusal);
+    CHECK(p.lines == std::vector<std::string>{ "Manhunt is ready to turn in, but its NPC is not next to me." });
+    CHECK(p.arm_latch);
+
+    p = PlanTurnIn(facts, 0, "bounty on murlocs", {});
+    CHECK(p.refusal);
+    CHECK(p.lines == std::vector<std::string>{ "Bounty on Murlocs is not complete yet, 6/8 Torn Murloc Fin." });
+
+    p = PlanTurnIn(facts, 0, "", {});
+    CHECK_FALSE(p.refusal);
+    CHECK(p.lines == std::vector<std::string>{ "Manhunt ready to turn in, heading to the NPC near us." });
+    CHECK(p.arm_latch);
+    CHECK(p.lines.front().find("6 quest(s)") == std::string::npos);
+
+    p = PlanTurnIn(facts, 0, "", { 147 });
+    CHECK_FALSE(p.refusal);
+    CHECK(p.handin_ids == std::vector<std::uint32_t>{ 147 });
+    CHECK(p.lines == std::vector<std::string>{ "Handing in: Manhunt" });
+    CHECK_FALSE(p.arm_latch);
+
+    p = PlanTurnIn({ murlocs }, 0, "", {});
+    CHECK(p.refusal);
+    CHECK(p.lines == std::vector<std::string>{ "None of my quests is complete." });
+    CHECK(p.handin_ids.empty());
+    CHECK_FALSE(p.arm_latch);
+    CHECK(LineAfterAction(Act::TurnIn, false, false, p.lines.front(), "turning it in") ==
+          "Sorry, None of my quests is complete.");
+
+    p = PlanTurnIn(facts, 999, {}, {});
+    CHECK(p.refusal);
+    CHECK(p.lines == std::vector<std::string>{ "I have no quest with id 999 in my log." });
+
+    p = PlanTurnIn(facts, 0, "missing quest", {});
+    CHECK(p.refusal);
+    CHECK(p.lines == std::vector<std::string>{ "I have no quest matching missing quest." });
+
+    QuestFact odd;
+    odd.id = 900;
+    odd.title = "Lost: The (Very) Fine Murloc";
+    odd.ready = false;
+    odd.objectives.push_back({ 2, 5, "Scale: Left (Torn)" });
+    p = PlanTurnIn({ odd }, 900, {}, {});
+    CHECK(p.refusal);
+    CHECK(p.lines == std::vector<std::string>{ "Lost: The (Very) Fine Murloc is not complete yet, 2/5 Scale: Left (Torn)." });
+    CHECK(LineAfterAction(Act::TurnIn, false, false, p.lines.front(), "turning it in") ==
+          "Sorry, Lost: The (Very) Fine Murloc is not complete yet, 2/5 Scale: Left (Torn).");
+
+    QuestFact dirty;
+    dirty.id = 901;
+    dirty.title = "Odd | \"Quest\"\tName";
+    dirty.ready = false;
+    dirty.objectives.push_back({ 0, 3, "Bad\nName" });
+    p = PlanTurnIn({ dirty }, 901, {}, {});
+    CHECK(p.refusal);
+    CHECK(p.lines == std::vector<std::string>{ "Odd Quest Name is not complete yet, 0/3 Bad Name." });
+
+    p = PlanTurnIn(facts, 0, "missing | \"quest\"\nname", {});
+    CHECK(p.refusal);
+    CHECK(p.lines == std::vector<std::string>{ "I have no quest matching missing quest name." });
+    CHECK(LineAfterAction(Act::TurnIn, false, false, p.lines.front(), "turning it in") ==
+          "Sorry, I have no quest matching missing quest name.");
+
+    QuestFact apostrophe;
+    apostrophe.id = 902;
+    apostrophe.title = "Mo'grosh Crystal";
+    apostrophe.ready = false;
+    apostrophe.objectives.push_back({ 1, 4, "Soldier's Bandage" });
+    p = PlanTurnIn({ apostrophe }, 0, "mo'grosh", {});
+    CHECK(p.refusal);
+    CHECK(p.lines == std::vector<std::string>{ "Mo'grosh Crystal is not complete yet, 1/4 Soldier's Bandage." });
+    CHECK(LineAfterAction(Act::TurnIn, false, false, p.lines.front(), "turning it in") ==
+          "Sorry, Mo'grosh Crystal is not complete yet, 1/4 Soldier's Bandage.");
+}
+
+TEST_CASE("BotBridge: a turn_in reply may name its quest", "[BotBridge]")
+{
+    Reply r;
+    std::string err;
+    REQUIRE(ParseReplyLine(R"({"reply_to":7,"say":"on it","do":"turn_in","quest_name":"Bounty on Murlocs"})", r, err));
+    CHECK(r.action.act == Act::TurnIn);
+    CHECK(r.action.quest == 0);
+    CHECK(r.action.quest_name == "Bounty on Murlocs");
+
+    REQUIRE(ParseReplyLine(R"({"reply_to":7,"say":"on it","do":"turn_in","quest":"Bounty on Murlocs"})", r, err));
+    CHECK(r.action.act == Act::TurnIn);
+    CHECK(r.action.quest == 0);
+    CHECK(r.action.quest_name == "Bounty on Murlocs");
+
+    REQUIRE(ParseReplyLine(R"({"reply_to":7,"do":"turn_in","quest":147})", r, err));
+    CHECK(r.action.quest == 147);
+    CHECK(r.action.quest_name.empty());
+    CHECK(LineAfterAction(Act::TurnIn, false, false, "Bounty on Murlocs is not complete yet, 6/8 Torn Murloc Fin.",
+                          "turning it in") == "Sorry, Bounty on Murlocs is not complete yet, 6/8 Torn Murloc Fin.");
+}
+
 #endif // TESTS_HAVE_PLAYERBOT_V2

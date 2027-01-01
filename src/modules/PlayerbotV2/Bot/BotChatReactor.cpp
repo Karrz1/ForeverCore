@@ -4,7 +4,9 @@
 
 #include "BotChatReactor.h"
 #include "BotChatModel.h"
+#include "BotBridgeFormat.h"
 #include "BotConversation.h"
+#include "Quest/QuestOrders.h"
 #include "TownLife.h"
 #include "../Api/BotLanguage.h"
 #include "../Fleet/GateDuels.h"
@@ -451,6 +453,7 @@ V2::ConversationContext MakeConvContext(Player* bot, BotAI* ai, Player* sender)
                 break;
             }
     }
+    ctx.quest_facts = Bridge::BuildQuestFactsText(QuestOrders::LogFacts(bot));
     ctx.guild_name = bot->GetGuildName();
     static constexpr std::pair<uint32, char const*> kProfessions[] = {
         { SKILL_ALCHEMY, "alchemy" }, { SKILL_BLACKSMITHING, "blacksmithing" }, { SKILL_ENCHANTING, "enchanting" },

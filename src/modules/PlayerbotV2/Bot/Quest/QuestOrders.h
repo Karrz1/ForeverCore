@@ -24,6 +24,9 @@
 
 #pragma once
 
+#include "Bot/BotBridgeFormat.h"
+
+#include <cstdint>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -32,6 +35,19 @@ class Player;
 
 namespace Playerbot {
 namespace QuestOrders {
+
+// The bot's current quest log as chat and turn-in facts, from its latest published snapshot.
+std::vector<Bridge::QuestFact> LogFacts(Player* bot);
+
+// Result of a turn-in order and whether it was refused (named quest missing or not complete).
+struct TurnInResult
+{
+    std::vector<std::string> lines;
+    bool refused = false;
+};
+
+// Turn in resolved quests: an explicit `want` id, else a title `needle`, else every ready quest.
+TurnInResult TurnInResolved(Player* sender, Player* bot, std::uint32_t want, std::string const& needle);
 
 std::vector<std::string> List(Player* sender, Player* bot, std::string_view arg = {});
 std::vector<std::string> AcceptAll(Player* sender, Player* bot, std::string_view arg = {});

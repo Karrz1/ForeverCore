@@ -247,7 +247,9 @@ std::string BuildFacts(Player* bot, V2::ConversationContext const& ctx, BotChatM
         p += " You are in " + ctx.zone + ".";
     if (!ctx.activity.empty())
         p += " Right now you are " + ctx.activity + ".";
-    if (!ctx.quest_title.empty())
+    if (!ctx.quest_facts.empty())
+        p += " Your quests: " + ctx.quest_facts + ".";
+    else if (!ctx.quest_title.empty())
         p += " One quest in your log is \"" + ctx.quest_title + "\".";
     if (!ctx.guild_name.empty())
         p += " Your guild is <" + ctx.guild_name + ">.";

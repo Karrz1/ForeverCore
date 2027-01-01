@@ -316,6 +316,7 @@ void FillBot(Event& e, Player* p, uint32 quest_id)
         if (Quest const* q = sObjectMgr->GetQuestTemplate(quest_id))
             e.quest_name = q->GetLogTitle();
     }
+    e.quests = QuestOrders::LogFacts(p);
 }
 
 void Write(Event& e)
@@ -737,7 +738,8 @@ std::string BuildNear(Player* p, uint32 now_ms)
     return BuildNearJson(items);
 }
 
-void WriteActionResult(BotId bot, std::string const& bot_name, uint64 reply_to, Act act, std::string const& why, std::string const& detail)
+void WriteActionResult(BotId bot, std::string const& bot_name, uint64 reply_to, Act act, std::string const& why, std::string const& detail,
+                       std::string const& from = std::string())
 {
     Event e;
     e.type = "action_result";
@@ -746,6 +748,8 @@ void WriteActionResult(BotId bot, std::string const& bot_name, uint64 reply_to, 
     else
         e.bot = bot_name;
     e.fields.emplace_back("act", ActName(act));
+    if (!from.empty())
+        e.fields.emplace_back("from", from);
     if (!why.empty())
         e.fields.emplace_back("why", why);
     if (!detail.empty())
@@ -1171,8 +1175,8 @@ std::string RunTrade(Player* bot, Player* speaker, std::string const& items, std
 // or the program acting by itself) the same intents are queued directly, with shorter holds.
 Petition* CharterOf(Player* player);
 
-std::string RunAction(ConfigReader::BridgeConfig const& cfg, Player* bot, Player* speaker, Action const& a, uint32 now_ms, std::string& detail,
-                      bool& speaks_later)
+std::string RunAction(ConfigReader::BridgeConfig const& cfg, Player* bot, Player* speaker, std::string const& ask_text, Action const& a,
+                      uint32 now_ms, std::string& detail, bool& speaks_later)
 {
     BotId const id = bot->GetGUID().GetCounter();
     BotAI* ai = Services::Registry().ai(id);
@@ -1401,10 +1405,23 @@ std::string RunAction(ConfigReader::BridgeConfig const& cfg, Player* bot, Player
         }
         case Act::TurnIn:
         {
-            std::vector<std::string> const lines = QuestOrders::TurnIn(speaker, bot, a.quest ? std::to_string(a.quest) : std::string());
-            detail = JoinLines(lines);
-            if (!lines.empty() && lines.front().rfind("I can't", 0) == 0)
-                return lines.front();
+            std::vector<QuestFact> const facts = QuestOrders::LogFacts(bot);
+            uint32 want = a.quest;
+            std::string needle;
+            if (!want && !a.quest_name.empty())
+            {
+                if (uint32 const id = FindQuestIdInText(facts, a.quest_name); id)
+                    want = id;
+                else
+                    needle = a.quest_name;
+            }
+            if (!want && needle.empty() && !ask_text.empty())
+                if (uint32 const id = FindQuestIdInText(facts, ask_text); id)
+                    want = id;
+            QuestOrders::TurnInResult const result = QuestOrders::TurnInResolved(speaker, bot, want, needle);
+            detail = JoinLines(result.lines);
+            if (result.refused)
+                return detail.empty() ? std::string("can't turn that in right now") : detail;
             return {};
         }
         case Act::DropQuest:
@@ -1413,10 +1430,27 @@ std::string RunAction(ConfigReader::BridgeConfig const& cfg, Player* bot, Player
             detail = JoinLines(QuestOrders::Drop(speaker, bot, std::to_string(a.quest)));
             return {};
         case Act::ShareQuest:
+        {
             if (!bot->GetGroup())
                 return "I'm not in a group";
-            detail = JoinLines(QuestOrders::Share(speaker, bot, a.quest ? std::to_string(a.quest) : std::string()));
+            std::vector<QuestFact> const facts = QuestOrders::LogFacts(bot);
+            uint32 want = a.quest;
+            std::string arg;
+            if (!want && !a.quest_name.empty())
+            {
+                if (uint32 const id = FindQuestIdInText(facts, a.quest_name); id)
+                    want = id;
+                else
+                    arg = a.quest_name;
+            }
+            if (!want && arg.empty() && !ask_text.empty())
+                if (uint32 const id = FindQuestIdInText(facts, ask_text); id)
+                    want = id;
+            if (want)
+                arg = std::to_string(want);
+            detail = JoinLines(QuestOrders::Share(speaker, bot, arg));
             return {};
+        }
         case Act::Unstuck:
             PushIntent(id, UnstuckIntent{ 5.0f });
             detail = "nudged 5 yards";
@@ -1645,11 +1679,12 @@ ActionOutcome HandleAction(ConfigReader::BridgeConfig const& cfg, BotId bot_id, 
                            Reply const& r, uint32 read_ms, uint32 now_ms)
 {
     Action const& a = r.action;
+    std::string const from = ask ? ask->sender : std::string();
     auto refuse = [&](std::string why)
     {
         g_act_gate.NoteRefused(bot_id, now_ms);
         TC_LOG_INFO("playerbot.v2", "[bridge] action {} for {} refused: {}", a.act == Act::None ? "?" : ActName(a.act), bot_name, why);
-        WriteActionResult(bot_id, bot_name, reply_to, a.act, why, {});
+        WriteActionResult(bot_id, bot_name, reply_to, a.act, why, {}, from);
         ActionOutcome out;
         out.why = std::move(why);
         return out;
@@ -1689,12 +1724,12 @@ ActionOutcome HandleAction(ConfigReader::BridgeConfig const& cfg, BotId bot_id, 
 
     std::string detail;
     ActionOutcome out;
-    std::string const why = RunAction(cfg, bot, speaker, a, now_ms, detail, out.speaks_later);
+    std::string const why = RunAction(cfg, bot, speaker, ask ? ask->text : std::string(), a, now_ms, detail, out.speaks_later);
     if (!why.empty())
         return refuse(why);
     TC_LOG_INFO("playerbot.v2", "[bridge] action {} for {}{}: {}", ActName(a.act), bot_name,
                 speaker ? " (asked by " + speaker->GetName() + ")" : std::string(), detail);
-    WriteActionResult(bot_id, bot_name, reply_to, a.act, {}, detail);
+    WriteActionResult(bot_id, bot_name, reply_to, a.act, {}, detail, from);
     out.ok = true;
     return out;
 }
