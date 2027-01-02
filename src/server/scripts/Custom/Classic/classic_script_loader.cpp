@@ -216,6 +216,7 @@ void AddSC_classic_npc_j_eevee();
 void AddSC_classic_go_scripts();
 void AddSC_classic_forever_quest_mechanics();
 void AddSC_classic_legacy_of_valor();
+void AddSC_classic_cozy_sleeping_bag();
 void AddSC_classic_rogue_dead_drop();
 void AddSC_classic_forever_powering_the_pylons();
 void AddSC_classic_spell_scripts();
@@ -443,6 +444,7 @@ void AddClassicScripts()
     AddSC_classic_go_scripts();
     AddSC_classic_forever_quest_mechanics();
     AddSC_classic_legacy_of_valor();
+    AddSC_classic_cozy_sleeping_bag();
     AddSC_classic_rogue_dead_drop();
     AddSC_classic_forever_powering_the_pylons();
     AddSC_classic_spell_scripts();
