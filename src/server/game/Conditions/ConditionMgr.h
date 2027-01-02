@@ -352,6 +352,9 @@ class TC_GAME_API ConditionMgr
         ConditionContainer const* GetConditionsForAreaTrigger(uint32 areaTriggerId, bool isServerSide) const;
         bool IsObjectMeetingTrainerSpellConditions(uint32 trainerId, uint32 spellId, Player* player) const;
         bool IsObjectMeetingVisibilityByObjectIdConditions(WorldObject const* obj, WorldObject const* seer) const;
+        // Same object-id visibility conditions looked up by template (type id, entry) without a spawned object, for console
+        // diagnostics. The seer is condition target 0; these rows do not inspect the object itself.
+        bool IsObjectMeetingVisibilityByObjectEntryConditions(uint32 typeId, uint32 entry, WorldObject const* seer) const;
 
         static uint32 GetPlayerConditionLfgValue(Player const* player, PlayerConditionLfgStatus status);
         static bool IsPlayerMeetingCondition(Player const* player, uint32 conditionId);

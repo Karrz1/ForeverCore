@@ -1337,6 +1337,21 @@ bool ConditionMgr::IsObjectMeetingVisibilityByObjectIdConditions(WorldObject con
     return true;
 }
 
+bool ConditionMgr::IsObjectMeetingVisibilityByObjectEntryConditions(uint32 typeId, uint32 entry, WorldObject const* seer) const
+{
+    if (entry < MinVisibilityEntry)
+        return true;
+
+    auto itr = ConditionStore[CONDITION_SOURCE_TYPE_OBJECT_ID_VISIBILITY].find({ typeId, int32(entry), 0 });
+    if (itr != ConditionStore[CONDITION_SOURCE_TYPE_OBJECT_ID_VISIBILITY].end())
+    {
+        TC_LOG_DEBUG("condition", "IsObjectMeetingVisibilityByObjectEntryConditions: found conditions for objectType {} entry {}", typeId, entry);
+        // No spawned object exists for a template check; the seer fills both targets so no condition can dereference null.
+        return IsObjectMeetToConditions(seer, seer, *itr->second);
+    }
+    return true;
+}
+
 ConditionMgr* ConditionMgr::instance()
 {
     static ConditionMgr instance;

@@ -835,6 +835,8 @@ public:
             { "equipprobe",    HandleEquipProbe,    rbac::RBAC_PERM_COMMAND_GM, Console::Yes },
             { "pairprobe",     HandlePairProbe,     rbac::RBAC_PERM_COMMAND_GM, Console::Yes },
             { "gearpick",      HandleGearPick,      rbac::RBAC_PERM_COMMAND_GM, Console::Yes },
+            { "visprobe",      HandleVisProbe,      rbac::RBAC_PERM_COMMAND_GM, Console::Yes },
+            { "visentry",      HandleVisEntry,      rbac::RBAC_PERM_COMMAND_GM, Console::Yes },
             { "rageprobe",     HandleRageProbe,     rbac::RBAC_PERM_COMMAND_GM, Console::Yes },
             { "visualprobe",   HandleVisualProbe,   rbac::RBAC_PERM_COMMAND_GM, Console::Yes },
             { "campprobe",     HandleCampProbe,     rbac::RBAC_PERM_COMMAND_GM, Console::Yes },
@@ -6517,6 +6519,56 @@ public:
             "off hand %u score %d; auto-equip %s", p->GetName().c_str(), uint32(cls), uint32(spec), uint32(level), itemId,
             proto->GetName(DEFAULT_LOCALE), uint32(proto->GetInventoryType()), score(itemId, EQUIPMENT_SLOT_MAINHAND), mhEntry,
             score(mhEntry, EQUIPMENT_SLOT_MAINHAND), ohEntry, score(ohEntry, EQUIPMENT_SLOT_OFFHAND), takes ? "TAKES it" : "keeps the pair");
+        return true;
+    }
+
+    // `.playerbot visprobe <player> <gameobject entry>`: nearest spawn of `entry` within 800 yards on the player's map,
+    // and whether the object-visibility conditions and CanSeeOrDetect let that player see it.
+    static bool HandleVisProbe(ChatHandler* handler, std::string name, uint32 entry)
+    {
+        Player* p = normalizePlayerName(name) ? ObjectAccessor::FindPlayerByName(name) : nullptr;
+        if (!p || !p->IsInWorld())
+        {
+            handler->SendSysMessage("visprobe: no such player in the world");
+            handler->SetSentErrorMessage(true);
+            return false;
+        }
+        GameObject* go = p->FindNearestGameObject(entry, 800.0f);
+        if (!go)
+        {
+            handler->PSendSysMessage("visprobe: %s race %u team %u: no gameobject %u within 800 y", p->GetName().c_str(),
+                                     uint32(p->GetRace()), uint32(p->GetTeam()), entry);
+            handler->SetSentErrorMessage(true);
+            return false;
+        }
+        bool const cond = sConditionMgr->IsObjectMeetingVisibilityByObjectIdConditions(go, p);
+        bool const sees = p->CanSeeOrDetect(go);
+        std::string const guid = go->GetGUID().ToString();
+        float const dist = p->GetDistance(go);
+        handler->PSendSysMessage("visprobe: %s race %u team %u entry %u guid %s dist %.1f: condition %s, CanSeeOrDetect %s",
+                                 p->GetName().c_str(), uint32(p->GetRace()), uint32(p->GetTeam()), entry, guid.c_str(), dist,
+                                 cond ? "PASS" : "FAIL", sees ? "VISIBLE" : "HIDDEN");
+        TC_LOG_INFO("playerbot.v2", "[visprobe] player={} race={} team={} entry={} guid={} dist={:.1f} condition={} can_see={}",
+                    p->GetName(), uint32(p->GetRace()), uint32(p->GetTeam()), entry, guid, dist, cond, sees);
+        return true;
+    }
+
+    // `.playerbot visentry <player> <gameobject entry>`: evaluate the gameobject template's object-visibility conditions for
+    // `player` without needing a nearby spawn or the object loaded. Reads the same rows as visprobe's condition check.
+    static bool HandleVisEntry(ChatHandler* handler, std::string name, uint32 entry)
+    {
+        Player* p = normalizePlayerName(name) ? ObjectAccessor::FindPlayerByName(name) : nullptr;
+        if (!p || !p->IsInWorld())
+        {
+            handler->SendSysMessage("visentry: no such player in the world");
+            handler->SetSentErrorMessage(true);
+            return false;
+        }
+        bool const cond = sConditionMgr->IsObjectMeetingVisibilityByObjectEntryConditions(TYPEID_GAMEOBJECT, entry, p);
+        handler->PSendSysMessage("visentry: %s race %u team %u gameobject entry %u: condition %s", p->GetName().c_str(),
+                                 uint32(p->GetRace()), uint32(p->GetTeam()), entry, cond ? "PASS" : "FAIL");
+        TC_LOG_INFO("playerbot.v2", "[visentry] player={} race={} team={} entry={} condition={}", p->GetName(),
+                    uint32(p->GetRace()), uint32(p->GetTeam()), entry, cond);
         return true;
     }
 
