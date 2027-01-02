@@ -515,14 +515,20 @@ class classic_talent_warl_improved_shadow_bolt : public AuraScript
     }
 };
 
-// 980, 1014, 6217, 11711, 11712, 11713 - Curse of Agony: the damage per tick ramps up in three stages of four ticks, half, full and one and a
-// half of the listed tick (the total over the 12 ticks stays the listed damage). Behaviour from vMaNGOS (GPL-2.0), Aura::HandlePeriodicDamage:
-// fdamage += (-1 + (tick - 1) / 4) * (base / 2). The tick amount itself still comes from the client spell data. The stages follow the time since
-// it landed, a third of the duration each, and a tick on a third's end takes the lower stage: Wrack's extra ticks do not hurry them
-// (wowsims/forever, MIT, docs/evidence EV-0085: 1,938 of 1,938 ticks, counting by tick number misses 174).
+// 980, 1014, 6217, 11711, 11712, 11713 - Curse of Agony: the damage per tick ramps up in three stages of four ticks. Only the spell's own base
+// damage ramps, half, full and one and a half of it; the bonus from spell power is the same on every tick. Rule from vMaNGOS (GPL-2.0),
+// Aura::HandlePeriodicDamage: fdamage += (-1 + (tick - 1) / 4) * (base / 2). On live (build 71619) the aura of rank 1 is sent with 6 points,
+// then 3, 6 and 9 in the three stages, and with 95 spell power the ticks deal 17, 20 and 23. The stages follow the time since it landed, a third
+// of the duration each, and a tick on a third's end takes the lower stage: Wrack's extra ticks do not hurry them (wowsims/forever, MIT,
+// docs/evidence EV-0085: 1,938 of 1,938 ticks, counting by tick number misses 174).
 class classic_spell_warl_curse_of_agony : public AuraScript
 {
-    void CalculateDamage(AuraEffect const* aurEff, Unit const* /*victim*/, int32& /*damage*/, int32& /*flatMod*/, float& pctMod) const
+    void StoreBaseDamage(AuraEffect const* /*aurEff*/, SpellEffectValue& amount, bool& /*canBeRecalculated*/)
+    {
+        _baseDamage = amount;
+    }
+
+    void HandleTickUpdate(AuraEffect* aurEff)
     {
         int32 const third = GetMaxDuration() / 3;
         int32 const period = aurEff->GetPeriod();
@@ -534,13 +540,18 @@ class classic_spell_warl_curse_of_agony : public AuraScript
             int32 const tickTime = elapsed - elapsed % period;
             stage = std::clamp((tickTime - 1) / third, 0, 2);
         }
-        pctMod *= 0.5f + 0.5f * float(stage);
+
+        // not marked as fixed: a recast of the curse calculates the base damage again
+        aurEff->ChangeAmount(_baseDamage * float(stage + 1) / 2.0f, false);
     }
 
     void Register() override
     {
-        DoEffectCalcDamageAndHealing += AuraEffectCalcDamageFn(classic_spell_warl_curse_of_agony::CalculateDamage, EFFECT_0, SPELL_AURA_PERIODIC_DAMAGE);
+        DoEffectCalcAmount += AuraEffectCalcAmountFn(classic_spell_warl_curse_of_agony::StoreBaseDamage, EFFECT_0, SPELL_AURA_PERIODIC_DAMAGE);
+        OnEffectUpdatePeriodic += AuraEffectUpdatePeriodicFn(classic_spell_warl_curse_of_agony::HandleTickUpdate, EFFECT_0, SPELL_AURA_PERIODIC_DAMAGE);
     }
+
+    SpellEffectValue _baseDamage = 0;
 };
 
 // 18094 - Nightfall: "Gives your Corruption, Drain Soul, Drain Life, and Wrack spells a $m1% chance to cause you to enter a Shadow Trance after
