@@ -122,6 +122,9 @@ void WorldSession::SendFeatureSystemStatusGlueScreen()
     features.MaximumExpansionLevel = sWorld->getIntConfig(CONFIG_EXPANSION);
     features.ContentSetID = int32(sRealmList->GetCurrentRealmContentSet()); // Classic 1.60: season of this realm's ruleset
 
+    // The client only saves the character order when this matches Realmless in SMSG_ENUM_CHARACTERS_RESULT (HandleCharEnum)
+    features.CharacterSelectListModeRealmless = true;
+
     features.EuropaTicketSystemStatus.emplace();
     features.EuropaTicketSystemStatus->ThrottleState.MaxTries = 10;
     features.EuropaTicketSystemStatus->ThrottleState.PerMilliseconds = 60000;
