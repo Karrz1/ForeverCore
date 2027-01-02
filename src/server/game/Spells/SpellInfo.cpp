@@ -580,6 +580,23 @@ int32 SpellEffectInfo::CalcValueAsInt(WorldObject const* caster /*= nullptr*/, S
     return int32(CalcValue(caster, basePoints, target, variance, castItemId, itemLevel));
 }
 
+// Classic 1.60 (WoW Forever): spells whose points per level count from the spell's BaseLevel (0), not from its higher SpellLevel. Live may do so
+// for every spell, but only these were measured (wowsims/forever, MIT, docs/evidence EV-0257, EV-0270, EV-0353).
+static bool CountsLevelsFromBaseLevel(uint32 spellId)
+{
+    switch (spellId)
+    {
+        case 8873:   // Flame Breath, Arcanite Dragonling
+        case 9658:   // Flame Buffet, Arcanite Dragonling
+        case 20153:  // Immolation, Infernal
+        case 350025: // Frostbolt, Frost Oil
+        case 350026: // Shadow Bolt, Shadow Oil
+            return true;
+        default:
+            return false;
+    }
+}
+
 SpellEffectValue SpellEffectInfo::CalcValue(WorldObject const* caster /*= nullptr*/, SpellEffectValue const* bp /*= nullptr*/, Unit const* target /*= nullptr*/, float* variance /*= nullptr*/, uint32 castItemId /*= 0*/, int32 itemLevel /*= -1*/) const
 {
     SpellEffectValue basePoints = CalcBaseValue(caster, target, castItemId, itemLevel);
@@ -662,7 +679,7 @@ SpellEffectValue SpellEffectInfo::CalcValue(WorldObject const* caster /*= nullpt
                 level = int32(_spellInfo->MaxLevel);
 
             // if base level is greater than spell level, reduce by base level (eg. pilgrims foods)
-            level -= int32(std::max(_spellInfo->BaseLevel, _spellInfo->SpellLevel));
+            level -= int32(CountsLevelsFromBaseLevel(_spellInfo->Id) ? _spellInfo->BaseLevel : std::max(_spellInfo->BaseLevel, _spellInfo->SpellLevel));
             level = std::max(level, 0);
             value += level * basePointsPerLevel;
         }
