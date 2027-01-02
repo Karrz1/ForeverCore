@@ -6227,7 +6227,8 @@ void AuraEffect::HandlePeriodicEnergizeAuraTick(Unit* target, Unit* caster) cons
         return;
 
     // ignore negative values (can be result apply spellmods to aura damage
-    int32 amount = std::max(GetAmountAsInt(), 0);
+    // Classic 1.60: each tick rounds by its fraction, like a heal tick (live, 1261483: an amount of 0.3 gives 0 or 1 mana)
+    int32 amount = ClassicRounding::RoundByFraction(GetAmount(), rand_norm());
 
     SpellPeriodicAuraLogInfo pInfo(this, amount, amount, 0, 0, 0, 0.0f, false);
 

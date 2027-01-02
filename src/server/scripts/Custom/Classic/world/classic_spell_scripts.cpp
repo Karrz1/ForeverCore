@@ -1062,6 +1062,8 @@ class classic_spell_profession_certification : public SpellScript
 // on the killer, 10 sec of health (aura 8) and mana (aura 24) every 2 sec. Sniff of a level 1-10 dwarf shaman (5/5, aura amount 5):
 // applied after 72 of 73 kills (the other one was before the talent), ticks of 1% of max health / mana (0.84 health, 0.96 mana per
 // tick at 84 / 96), so the talent amount is the total percent restored over the 5 ticks.
+// The aura keeps the fraction and each tick rounds by it: a level 1-6 druid with 1/5 (own sniff of the live realm, build 71619) had
+// 0.706 health and 0.2 mana at 353 / 100, and its ticks gave 0 or 1 (0.44 mana: 1 on about a third of them).
 class classic_player_thrill_of_adventure : public PlayerScript
 {
 public:
@@ -1083,8 +1085,8 @@ public:
 
         int32 ticks = std::max(1, regen->GetMaxDuration() / int32(regen->GetEffect(EFFECT_0).ApplyAuraPeriod));
         float pctPerTick = float(talent->GetAmount()) / ticks;
-        int32 health = std::max(1, int32(CalculatePct(float(killer->GetMaxHealth()), pctPerTick) + 0.5f));
-        int32 mana = killer->GetMaxPower(POWER_MANA) ? std::max(1, int32(CalculatePct(float(killer->GetMaxPower(POWER_MANA)), pctPerTick) + 0.5f)) : 0;
+        SpellEffectValue health = CalculatePct(SpellEffectValue(killer->GetMaxHealth()), pctPerTick);
+        SpellEffectValue mana = CalculatePct(SpellEffectValue(killer->GetMaxPower(POWER_MANA)), pctPerTick);
 
         CastSpellExtraArgs args(TRIGGERED_FULL_MASK);
         args.AddSpellMod(SPELLVALUE_BASE_POINT0, health);
