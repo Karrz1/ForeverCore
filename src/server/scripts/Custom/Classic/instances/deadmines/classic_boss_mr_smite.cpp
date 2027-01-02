@@ -80,6 +80,7 @@ struct classic_boss_mr_smite : public ScriptedAI
     void Reset() override
     {
         Initialize();
+        me->SetCanDualWield(false);
         me->LoadEquipment(me->GetOriginalEquipmentId(), true);
     }
 
@@ -162,6 +163,7 @@ struct classic_boss_mr_smite : public ScriptedAI
             me->SetVirtualItem(BASE_ATTACK, EQUIP_ID_SMITE_HAMMER);
             me->SetVirtualItem(OFF_ATTACK, 0);
             me->SetVirtualItem(RANGED_ATTACK, 0);
+            me->SetCanDualWield(false);
             DoCastSelf(SPELL_SMITE_HAMMER);
         }
         else
@@ -170,6 +172,7 @@ struct classic_boss_mr_smite : public ScriptedAI
             me->SetVirtualItem(BASE_ATTACK, EQUIP_ID_SMITE_AXE);
             me->SetVirtualItem(OFF_ATTACK, EQUIP_ID_SMITE_AXE);
             me->SetVirtualItem(RANGED_ATTACK, 0);
+            me->SetCanDualWield(true);  // he swings both axes on live (own sniff of the live realm, build 71619)
         }
 
         me->SetStandState(UNIT_STAND_STATE_STAND);
