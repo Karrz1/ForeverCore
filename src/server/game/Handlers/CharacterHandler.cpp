@@ -1576,7 +1576,10 @@ void WorldSession::HandlePlayerLogin(LoginQueryHolder const& holder)
     // status sent after LOGIN_VERIFY_WORLD some players got the Housing and Adventure Guide buttons anyway (bot repo issue #18).
     SendFeatureSystemStatus();
 
-    SendAccountDataTimes(ObjectGuid::Empty, GLOBAL_CACHE_MASK);
+    // No global account data times here: every AccountDataTimes packet makes the client reload its caches, and the
+    // reload appends the edit mode layouts instead of replacing them — a second send at login doubled every custom
+    // layout on each login. The session start send (InitializeSessionCallback) and the login send below cover the
+    // global types already.
     SendTutorialsData();
 
     pCurrChar->GetMotionMaster()->Initialize();
