@@ -49,6 +49,7 @@
 #include "Guild.h"
 #include "InstanceScript.h"
 #include "Item.h"
+#include "ItemPackets.h"
 #include "Language.h"
 #include "Log.h"
 #include "Loot.h"
@@ -1383,6 +1384,33 @@ void Spell::EffectHealthLeech()
     }
 }
 
+// Classic 1.60: live describes a profession craft to the client in the item push itself. Every tradeskill craft in our build 71619
+// captures (leatherworking, first aid, camping) carries this block with the same values, only the item changes; Conjure Water, which is
+// not a tradeskill, does not carry it.
+static void SendCraftedItem(Player* player, Item* item, uint32 quantity)
+{
+    WorldPackets::Item::ItemPushResult packet;
+    packet.PlayerGUID = player->GetGUID();
+    packet.Slot = item->GetBagSlot();
+    packet.SlotInBag = item->GetCount() == quantity ? item->GetSlot() : -1;
+    packet.Item.Initialize(item);
+    packet.ProxyItemID = item->GetTemplate()->QuestLogItemId;
+    packet.Quantity = quantity;
+    packet.QuantityInInventory = player->GetItemCount(item->GetEntry());
+    packet.ItemGUID = item->GetGUID();
+    packet.Pushed = true;
+    packet.Created = true;
+    packet.ChatNotifyType = static_cast<WorldPackets::Item::ItemPushResult::DisplayType>(3);
+
+    WorldPackets::Crafting::CraftingData& craftingData = packet.CraftingData.emplace();
+    craftingData.ModSkillGain = 1.0f;
+    craftingData.ItemGUID = item->GetGUID();
+    craftingData.Quantity = quantity;
+    craftingData.NewItem.Initialize(item);
+
+    player->SendDirectMessage(packet.Write());
+}
+
 void Spell::DoCreateItem(uint32 itemId, ItemContext context /*= ItemContext::NONE*/, std::vector<int32> const* bonusListIDs /*= nullptr*/)
 {
     if (!unitTarget || unitTarget->GetTypeId() != TYPEID_PLAYER)
@@ -1484,7 +1512,10 @@ void Spell::DoCreateItem(uint32 itemId, ItemContext context /*= ItemContext::NON
                 pItem->SetCreator(player->GetGUID());
 
             // send info to the client
-            player->SendNewItem(pItem, num_to_add, true, true);
+            if (m_spellInfo->HasAttribute(SPELL_ATTR0_IS_TRADESKILL))
+                SendCraftedItem(player, pItem, num_to_add);
+            else
+                player->SendNewItem(pItem, num_to_add, true, true);
 
             if (pItem->GetQuality() > ITEM_QUALITY_EPIC || (pItem->GetQuality() == ITEM_QUALITY_EPIC && pItem->GetItemLevel(player) >= MinNewsItemLevel))
                 if (Guild* guild = player->GetGuild())
