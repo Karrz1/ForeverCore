@@ -699,6 +699,12 @@ WorldPacket const* GenerateRandomCharacterNameResult::Write()
     return &_worldPacket;
 }
 
+void UseSDModels::Read()
+{
+    _worldPacket >> UsageLocation;
+    _worldPacket >> Bits<1>(Enabled);
+}
+
 ReorderCharacters::ReorderCharacters(WorldPacket&& packet) : ClientPacket(CMSG_REORDER_CHARACTERS, std::move(packet))
 {
 }

@@ -269,6 +269,7 @@ namespace WorldPackets
         class GenerateRandomCharacterName;
         class GetUndeleteCharacterCooldownStatus;
         class ReorderCharacters;
+        class UseSDModels;
         class UndeleteCharacter;
         class PlayerLogin;
         class LogoutRequest;
@@ -916,6 +917,10 @@ enum AccountDataType
 
 #define NUM_ACCOUNT_DATA_TYPES        20
 
+// Row type in table account_data for the account's choice of standard ("1") or HD ("0") character models. The client keeps it on the
+// server without account data messages, so it isn't one of the types above.
+inline constexpr uint8 SERVER_USE_SD_MODELS = 64;
+
 #define ALL_ACCOUNT_DATA_CACHE_MASK 0x000FFFFFu
 #define GLOBAL_CACHE_MASK           0x000BA515u
 #define PER_CHARACTER_CACHE_MASK    0x00045AEAu
@@ -1331,6 +1336,7 @@ class TC_GAME_API WorldSession
         void HandleCharRaceOrFactionChangeOpcode(WorldPackets::Character::CharRaceOrFactionChange& packet);
         void HandleCharRaceOrFactionChangeCallback(std::shared_ptr<WorldPackets::Character::CharRaceOrFactionChangeInfo> factionChangeInfo, PreparedQueryResult result);
         void HandleRandomizeCharNameOpcode(WorldPackets::Character::GenerateRandomCharacterName& packet);
+        void HandleUseSDModels(WorldPackets::Character::UseSDModels& useSDModels);
         void HandleReorderCharacters(WorldPackets::Character::ReorderCharacters& reorderChars);
         void HandleOpeningCinematic(WorldPackets::Misc::OpeningCinematic& packet);
         void HandleGetUndeleteCooldownStatus(WorldPackets::Character::GetUndeleteCharacterCooldownStatus& /*getCooldown*/);
@@ -2150,6 +2156,7 @@ class TC_GAME_API WorldSession
         Minutes _timezoneOffset;
         std::atomic<uint32> m_latency;
         AccountData _accountData[NUM_ACCOUNT_DATA_TYPES];
+        bool _useSDModels = false;
         std::array<uint32, MAX_ACCOUNT_TUTORIAL_VALUES> _tutorials;
         uint8 _tutorialsChanged;
 
