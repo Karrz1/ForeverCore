@@ -54,6 +54,7 @@
 #include "SpellHistory.h"
 #include "SpellInfo.h"
 #include "SpellMgr.h"
+#include "SpellPackets.h"
 #include "SpellScript.h"
 #include "TemporarySummon.h"
 #include "ThreatManager.h"
@@ -224,6 +225,69 @@ class classic_spell_dru_not_from_shadowmeld : public SpellScript
     void Register() override
     {
         OnCheckCast += SpellCheckCastFn(classic_spell_dru_not_from_shadowmeld::CheckCast);
+    }
+};
+
+// 20580 - Shadowmeld. Tooltip: "Using this ability in combat discourages enemies from attacking you, but increases the cooldown to 2 min."
+// The client data only has the normal 10 sec. Own sniff of the live realm, build 71619: each of 7 casts in combat came with
+// SMSG_SPELL_COOLDOWN 20580 = 120000, neither of 2 casts out of combat did.
+// The cooldown of this spell waits for the aura to end (cooldown on event), so the 2 min are set after the cast, once the aura put it on
+// hold, and the client is told the rest again when the aura ends: the cooldown event sent there would start its own 10 sec.
+class classic_spell_shadowmeld : public SpellScript
+{
+    static constexpr Milliseconds COMBAT_COOLDOWN = 2min;
+
+    void RememberCombat()
+    {
+        // before the effects: the threat drop can end the combat
+        _inCombat = GetCaster()->IsInCombat();
+    }
+
+    void HandleAfterCast()
+    {
+        Player* player = GetCaster()->ToPlayer();
+        if (!player || !_inCombat || GetSpell()->IsIgnoringCooldowns())
+            return;
+
+        SpellHistory* history = player->GetSpellHistory();
+        history->StartCooldown(GetSpellInfo(), 0, nullptr, false, COMBAT_COOLDOWN);
+
+        // the category too, or the shorter category cooldown started when the aura ends would replace this one
+        SpellHistory::TimePoint const end = time_point_cast<SpellHistory::Duration>(GameTime::GetTime<SpellHistory::Clock>()) + COMBAT_COOLDOWN;
+        history->AddCooldown(GetSpellInfo()->Id, 0, end, GetSpellInfo()->GetCategory(), end);
+    }
+
+    void Register() override
+    {
+        BeforeCast += SpellCastFn(classic_spell_shadowmeld::RememberCombat);
+        AfterCast += SpellCastFn(classic_spell_shadowmeld::HandleAfterCast);
+    }
+
+    bool _inCombat = false;
+};
+
+class classic_spell_shadowmeld_aura : public AuraScript
+{
+    void HandleRemove(AuraEffect const* /*aurEff*/, AuraEffectHandleModes /*mode*/)
+    {
+        Player* player = GetTarget()->ToPlayer();
+        if (!player)
+            return;
+
+        Milliseconds const remaining = player->GetSpellHistory()->GetRemainingCooldown(GetSpellInfo());
+        if (remaining <= Milliseconds(GetSpellInfo()->CategoryRecoveryTime))
+            return;
+
+        WorldPackets::Spells::SpellCooldown spellCooldown;
+        spellCooldown.Caster = player->GetGUID();
+        spellCooldown.Flags = SPELL_COOLDOWN_FLAG_NONE;
+        spellCooldown.SpellCooldowns.emplace_back(GetSpellInfo()->Id, uint32(remaining.count()));
+        player->SendDirectMessage(spellCooldown.Write());
+    }
+
+    void Register() override
+    {
+        AfterEffectRemove += AuraEffectRemoveFn(classic_spell_shadowmeld_aura::HandleRemove, EFFECT_0, SPELL_AURA_MOD_STEALTH, AURA_EFFECT_HANDLE_REAL);
     }
 };
 
@@ -4377,6 +4441,7 @@ void AddSC_classic_spell_scripts()
     RegisterSpellScript(classic_spell_item_revelation);
     RegisterSpellScript(classic_spell_warr_gore_drinker);
     RegisterSpellScript(classic_spell_dru_not_from_shadowmeld);
+    RegisterSpellAndAuraScriptPair(classic_spell_shadowmeld, classic_spell_shadowmeld_aura);
     RegisterSpellScript(classic_spell_warr_gore_drinker_enrage);
     RegisterSpellScript(classic_spell_undead_touch_of_the_grave);
     RegisterSpellScript(classic_spell_tauren_cultivation);

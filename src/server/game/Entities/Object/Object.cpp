@@ -1054,6 +1054,13 @@ bool WorldObject::CanDetectStealthOf(WorldObject const* obj, bool checkAlert) co
             if (distance < 1.5f)
                 return true;
 
+            // Shadowmeld (20580) does not hide a player from a creature that already fights them: it only lowers their threat.
+            // Without this the creature lost its target and went home (own sniff of the live realm, build 71619: 7 of 7 casts in combat,
+            // the creature went on attacking and the first hit that landed ended Shadowmeld).
+            static constexpr uint32 SPELL_SHADOWMELD = 20580;
+            if (target->HasAura(SPELL_SHADOWMELD) && creature->IsEngagedBy(target))
+                return true;
+
             for (uint32 i = 0; i < TOTAL_STEALTH_TYPES; ++i)
             {
                 if (!(obj->m_stealth.GetFlags() & (1 << i)))
