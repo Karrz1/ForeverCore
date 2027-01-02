@@ -21,6 +21,7 @@
 #include "HttpService.h"
 #include "Login.pb.h"
 #include "LoginHttpSession.h"
+#include <unordered_set>
 
 namespace Battlenet
 {
@@ -51,6 +52,8 @@ public:
     using HttpRequestContext = Trinity::Net::Http::RequestContext;
     using HttpSessionState = Trinity::Net::Http::SessionState;
 
+    static constexpr std::string_view PUBLIC_REALM_METADATA_PATH = "/bnetserver/realmMetadata/";
+
     LoginRESTService() : HttpService("login"), _port(0), _firstLocalAddressIndex(0), _loginTicketDuration(0) { }
 
     static LoginRESTService& Instance();
@@ -68,6 +71,7 @@ private:
     RequestHandlerResult HandleGetForm(std::shared_ptr<LoginHttpSession> session, HttpRequestContext& context) const;
     static RequestHandlerResult HandleGetGameAccounts(std::shared_ptr<LoginHttpSession> session, HttpRequestContext& context);
     RequestHandlerResult HandleGetPortal(std::shared_ptr<LoginHttpSession> session, HttpRequestContext& context) const;
+    static RequestHandlerResult HandleGetPublicRealmMetadata(HttpRequestContext& context, std::unordered_set<uint32> const& allowedRealmIds);
 
     RequestHandlerResult HandlePostLogin(std::shared_ptr<LoginHttpSession> session, HttpRequestContext& context) const;
     RequestHandlerResult HandleAuthenticatorCode(std::shared_ptr<LoginHttpSession> session, HttpRequestContext& context, std::string const& code) const;

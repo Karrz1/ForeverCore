@@ -97,6 +97,24 @@ LoginREST.DefaultAccountDomain = "local"
 Realm.AlsoAcceptBuilds = ""
 
 #
+#    LoginREST.PublicRealmMetadata.Enable
+#        Description: Enable the public read-only realm metadata API.
+#        Default:     0 - Disabled
+#                     1 - Enabled
+
+LoginREST.PublicRealmMetadata.Enable = 0
+
+#
+#    LoginREST.PublicRealmMetadata.AllowedRealmIds
+#        Description: Comma-separated realm IDs approved for public disclosure.
+#                     Hidden and security-restricted realms remain excluded.
+#        Default:     "" - No realms exposed
+#        Example:     "70"
+
+LoginREST.PublicRealmMetadata.AllowedRealmIds = ""
+
+
+#
 #
 #    BindIP
 #        Description: Bind auth server to IP/hostname

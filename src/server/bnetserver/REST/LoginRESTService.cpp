@@ -16,6 +16,10 @@
  */
 
 #include "LoginRESTService.h"
+#include "RealmList.h"
+#include <charconv>
+#include <chrono>
+#include <mutex>
 #include "Base32.h"
 #include "Base64.h"
 #include "Common.h"
@@ -109,6 +113,75 @@ bool LoginRESTService::StartNetwork(Trinity::Asio::IoContext& ioContext, std::st
     {
         return HandleGetPortal(std::move(session), context);
     });
+
+    // Optional public realm metadata endpoint (HTTPS only).
+    if (sConfigMgr->GetIntDefault("LoginREST.PublicRealmMetadata.Enable", 0) == 1)
+    {
+        std::string const configured = sConfigMgr->GetStringDefault(
+            "LoginREST.PublicRealmMetadata.AllowedRealmIds", "");
+
+        std::unordered_set<uint32> allowedRealmIds;
+        bool valid = !configured.empty() && configured.size() <= 512;
+
+        if (valid)
+        {
+            std::string_view remaining(configured);
+            while (true)
+            {
+                std::size_t const separator = remaining.find(',');
+                std::string_view const token = remaining.substr(0, separator);
+                uint32 id = 0;
+
+                if (token.empty())
+                {
+                    valid = false;
+                    break;
+                }
+
+                auto const [end, error] = std::from_chars(
+                    token.data(), token.data() + token.size(), id);
+
+                if (error != std::errc{} || end != token.data() + token.size() || id == 0)
+                {
+                    valid = false;
+                    break;
+                }
+
+                allowedRealmIds.insert(id);
+
+                if (allowedRealmIds.size() > 64)
+                {
+                    valid = false;
+                    break;
+                }
+
+                if (separator == std::string_view::npos)
+                    break;
+
+                remaining.remove_prefix(separator + 1);
+            }
+        }
+
+        if (SslContext::UsesDevWildcardCertificate())
+        {
+            TC_LOG_ERROR("server.http.login",
+                "Public realm metadata disabled: HTTPS is required.");
+        }
+        else if (!valid || allowedRealmIds.empty())
+        {
+            TC_LOG_ERROR("server.http.login",
+                "Public realm metadata disabled: missing or invalid realm allowlist.");
+        }
+        else
+        {
+            RegisterHandler(boost::beast::http::verb::get, PUBLIC_REALM_METADATA_PATH,
+                [allowedRealmIds = std::move(allowedRealmIds)](
+                    std::shared_ptr<LoginHttpSession>, HttpRequestContext& context)
+                {
+                    return HandleGetPublicRealmMetadata(context, allowedRealmIds);
+                }, RequestHandlerFlag::DoNotLogRequestContent);
+        }
+    }
 
     RegisterHandler(boost::beast::http::verb::post, "/bnetserver/login/"sv, [this](std::shared_ptr<LoginHttpSession> session, HttpRequestContext& context)
     {
@@ -271,6 +344,130 @@ LoginRESTService::RequestHandlerResult LoginRESTService::HandleGetGameAccounts(s
     }));
 
     return RequestHandlerResult::Async;
+}
+
+LoginRESTService::RequestHandlerResult LoginRESTService::HandleGetPublicRealmMetadata(
+    HttpRequestContext& context, std::unordered_set<uint32> const& allowedRealmIds)
+{
+    using namespace boost::beast::http;
+
+    auto respond = [&](status code, std::string body)
+    {
+        context.response.result(code);
+        context.response.set(field::content_type, "application/json;charset=utf-8");
+        context.response.set(field::cache_control, "no-store");
+        context.response.body() = std::move(body);
+        return RequestHandlerResult::Handled;
+    };
+
+    // The shared dispatcher also routes HEAD to GET handlers.
+    if (context.request.method() != verb::get)
+    {
+        context.response.set(field::allow, "GET");
+        return respond(status::method_not_allowed, {});
+    }
+
+    static std::mutex rateMutex;
+    static auto windowStart = std::chrono::steady_clock::now();
+    static uint32 requestCount = 0;
+
+    {
+        std::scoped_lock lock(rateMutex);
+        auto const now = std::chrono::steady_clock::now();
+
+        if (now - windowStart >= std::chrono::seconds(1))
+        {
+            windowStart = now;
+            requestCount = 0;
+        }
+
+        if (requestCount >= 60)
+        {
+            context.response.set(field::retry_after, "1");
+            return respond(status::too_many_requests,
+                R"({"error":"rate_limit_exceeded"})");
+        }
+
+        ++requestCount;
+    }
+
+    // This endpoint accepts no query parameters or request payload.
+    if (!context.request.body().empty() ||
+        Trinity::Net::Http::ToStdStringView(context.request.target()).find('?') != std::string_view::npos)
+    {
+        return respond(status::bad_request,
+            R"({"error":"unexpected_request_data"})");
+    }
+
+    auto escapeJson = [](std::string_view value)
+    {
+        std::string escaped;
+        constexpr char hex[] = "0123456789abcdef";
+
+        for (unsigned char c : value)
+        {
+            if (c == '"' || c == '\\')
+            {
+                escaped += '\\';
+                escaped += static_cast<char>(c);
+            }
+            else if (c < 0x20)
+            {
+                escaped += "\\u00";
+                escaped += hex[c >> 4];
+                escaped += hex[c & 0x0F];
+            }
+            else
+                escaped += static_cast<char>(c);
+        }
+
+        return escaped;
+    };
+
+    auto const realms = sRealmList->GetPublicRealmMetadata(allowedRealmIds);
+
+    std::string body = R"({"schema_version":1,"realms":[)";
+    bool firstRealm = true;
+
+    for (PublicRealmMetadata const& realm : realms)
+    {
+        if (realm.Name.size() > 128 || realm.AcceptedBuilds.size() > 256)
+            return respond(status::service_unavailable,
+                R"({"error":"metadata_limit_exceeded"})");
+
+        if (!firstRealm)
+            body += ',';
+
+        firstRealm = false;
+
+        body += R"({"realm_id":)" + std::to_string(realm.RealmId);
+        body += R"(,"name":")" + escapeJson(realm.Name) + '"';
+        body += R"(,"primary_build":)" + std::to_string(realm.Build);
+        body += R"(,"online":)";
+        body += (realm.Online ? "true" : "false");
+        body += R"(,"accepts_any_build":)";
+        body += (realm.AcceptsAnyBuild ? "true" : "false");
+        body += R"(,"accepted_builds":[)";
+
+        bool firstBuild = true;
+        for (uint32 build : realm.AcceptedBuilds)
+        {
+            if (!firstBuild)
+                body += ',';
+
+            firstBuild = false;
+            body += std::to_string(build);
+        }
+
+        body += "]}";
+
+        if (body.size() > 16382)
+            return respond(status::service_unavailable,
+                R"({"error":"metadata_limit_exceeded"})");
+    }
+
+    body += "]}";
+    return respond(status::ok, std::move(body));
 }
 
 LoginRESTService::RequestHandlerResult LoginRESTService::HandleGetPortal(std::shared_ptr<LoginHttpSession> session, HttpRequestContext& context) const

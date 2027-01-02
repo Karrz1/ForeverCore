@@ -284,6 +284,57 @@ static bool RealmAcceptsBuild(Realm const& realm, uint32 clientBuild)
     return std::ranges::find(AlsoAcceptedBuilds(), clientBuild) != AlsoAcceptedBuilds().end();
 }
 
+std::vector<PublicRealmMetadata> RealmList::GetPublicRealmMetadata(std::unordered_set<uint32> const& allowedRealmIds) const
+{
+    std::vector<PublicRealmMetadata> result;
+
+    if (allowedRealmIds.empty())
+        return result;
+
+    std::shared_lock lock(_realmsMutex);
+
+    for (auto const& [_, realm] : _realms)
+    {
+        if (!allowedRealmIds.contains(realm->Id.Realm))
+            continue;
+
+        if (realm->AllowedSecurityLevel != SEC_PLAYER)
+            continue;
+
+        if (AsUnderlyingType(realm->Flags) & AsUnderlyingType(RealmFlags::Hidden))
+            continue;
+
+        if (realm->PopulationLevel == RealmPopulationState::Locked)
+            continue;
+
+        PublicRealmMetadata metadata;
+        metadata.RealmId = realm->Id.Realm;
+        metadata.Name = realm->Name;
+        metadata.Build = realm->Build;
+        metadata.Online = realm->PopulationLevel != RealmPopulationState::Offline;
+        metadata.AcceptsAnyBuild = realm->Build == 0;
+
+        if (!metadata.AcceptsAnyBuild)
+        {
+            if (ClientBuild::GetBuildInfo(realm->Build))
+                metadata.AcceptedBuilds.push_back(realm->Build);
+
+            for (uint32 build : AlsoAcceptedBuilds())
+                if (build != 0 && ClientBuild::GetBuildInfo(build))
+                    metadata.AcceptedBuilds.push_back(build);
+
+            std::ranges::sort(metadata.AcceptedBuilds);
+            metadata.AcceptedBuilds.erase(
+                std::unique(metadata.AcceptedBuilds.begin(), metadata.AcceptedBuilds.end()),
+                metadata.AcceptedBuilds.end());
+        }
+
+        result.push_back(std::move(metadata));
+    }
+
+    return result;
+}
+
 void RealmList::FillRealmEntry(Realm const& realm, uint32 clientBuild, AccountTypes accountSecurityLevel, JSON::RealmList::RealmEntry* realmEntry) const
 {
     realmEntry->set_wowrealmaddress(realm.Id.GetAddress());
