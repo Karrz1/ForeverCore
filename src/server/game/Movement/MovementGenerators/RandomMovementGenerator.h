@@ -47,6 +47,9 @@ class RandomMovementGenerator : public MovementGeneratorMedium<T, RandomMovement
         void UnitSpeedChanged() override { RandomMovementGenerator<T>::AddFlag(MOVEMENTGENERATOR_FLAG_SPEED_UPDATE_PENDING); }
 
     private:
+        friend struct RandomMovementFactory;
+        bool _shortWander = false;
+
         void SetRandomLocation(T*);
 
         std::unique_ptr<PathGenerator> _path;
