@@ -38,6 +38,7 @@
 #include "Log.h"
 #include "LootMgr.h"
 #include "Map.h"
+#include "Weather.h"
 #include "ObjectAccessor.h"
 #include "ObjectMgr.h"
 #include "Pet.h"
@@ -3277,7 +3278,7 @@ bool ConditionMgr::IsPlayerMeetingCondition(Player const* player, PlayerConditio
     }
 
     if (condition->WeatherID)
-        if (player->GetMap()->GetZoneWeather(player->GetZoneId()) != WeatherState(condition->WeatherID))
+        if (ToLegacyWeatherState(player->GetMap()->GetZoneWeather(player->GetZoneId())) != WeatherState(condition->WeatherID))
             return false;
 
     if (condition->Achievement[0])

@@ -1821,7 +1821,7 @@ private:
         else
             TC_LOG_ERROR("scripts", "Scourge Invasion: could not summon the Herald of the Lich King in {}", zone.Name);
 
-        map->SetZoneWeather(zone.ZoneId, WEATHER_STATE_THUNDERS, 0.25f);
+        map->SetZoneWeather(zone.ZoneId, WEATHER_STATE_THUNDERS, 0.25f, WEATHER_LIGHTNING_STORM_THUNDER_HEAVY);
         TC_LOG_INFO("scripts", "Scourge Invasion: {} {}, {} necropolises", resume ? "resuming the attack on" : "attacking", zone.Name, GetWs(zone.WsRemaining));
     }
 

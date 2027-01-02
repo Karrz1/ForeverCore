@@ -36,6 +36,7 @@
 #include "Log.h"
 #include "Map.h"
 #include "MapManager.h"
+#include "Weather.h"
 #include "MapUtils.h"
 #include "ObjectMgr.h"
 #include "PhasingHandler.h"
@@ -2365,7 +2366,7 @@ bool CriteriaHandler::ModifierSatisfied(ModifierTreeEntry const* modifier, uint6
                 return false;
             break;
         case ModifierTreeType::Weather: // 115
-            if (referencePlayer->GetMap()->GetZoneWeather(referencePlayer->GetZoneId()) != WeatherState(reqValue))
+            if (ToLegacyWeatherState(referencePlayer->GetMap()->GetZoneWeather(referencePlayer->GetZoneId())) != WeatherState(reqValue))
                 return false;
             break;
         case ModifierTreeType::PlayerFaction: // 116

@@ -413,6 +413,33 @@ MapUpdateInterval = 10
 ChangeWeatherInterval = 600000
 
 #
+#    Weather.Overhaul
+#        Description: Use the zone-driven weather overhaul instead of legacy weather.
+#                     Profiles in SQL choose bounded weather episodes: rain and
+#                     thunderstorms, dry lightning, fog and mountain mist, sandstorms,
+#                     snow and blizzards, thundersnow, ashfall, and forest or coastal
+#                     ambience. Lightning is an independent overlay. Tick pace follows
+#                     Forever.DayCycle.Speed, capped by Weather.Overhaul.MaxTickSpeedup.
+#                     Needs ActivateWeather = 1 and a populated custom SQL table
+#                     game_weather_overhaul. In overhaul mode only zones with an
+#                     enabled = 1 row receive default weather; missing, invalid, or
+#                     disabled rows stay clear.
+#        Default:     1 - (Overhaul)
+#                     0 - (Legacy weather, unchanged)
+
+Weather.Overhaul = 1
+
+#
+#    Weather.Overhaul.MaxTickSpeedup
+#        Description: Upper bound for how much Forever.DayCycle.Speed shortens weather
+#                     overhaul ticks. Tick interval is clamp(120000 / min(dayCycleSpeed,
+#                     maxTickSpeedup), 15000, 120000) milliseconds. Read at server start.
+#        Default:     4 - (30 second ticks at speed 4 and above, including live x12)
+#        Range:       1 - 8 (8 reaches the 15 second floor at speed 8 and above)
+
+Weather.Overhaul.MaxTickSpeedup = 4
+
+#
 #    PlayerSaveInterval
 #        Description: Time (in milliseconds) for player save interval.
 #        Default:     90000 - (90 seconds)

@@ -80,7 +80,7 @@
 GridState* si_GridStates[MAX_GRID_STATE];
 
 ZoneDynamicInfo::ZoneDynamicInfo() : MusicId(0), DefaultWeather(nullptr), WeatherId(WEATHER_STATE_FINE),
-    Intensity(0.0f) { }
+    Intensity(0.0f), LightningStormId(0) { }
 
 RespawnInfo::~RespawnInfo() = default;
 
@@ -4530,7 +4530,10 @@ void Map::SendZoneWeather(uint32 zoneId, Player* player) const
     {
         auto itr = _zoneDynamicInfo.find(zoneId);
         if (itr == _zoneDynamicInfo.end())
+        {
+            player->SendLightningStormUpdate(0);
             return;
+        }
 
         SendZoneWeather(itr->second, player);
     }
@@ -4538,10 +4541,11 @@ void Map::SendZoneWeather(uint32 zoneId, Player* player) const
 
 void Map::SendZoneWeather(ZoneDynamicInfo const& zoneDynamicInfo, Player* player) const
 {
-    if (WeatherState weatherId = zoneDynamicInfo.WeatherId)
+    if (IsZoneWeatherOverrideActive(uint32(zoneDynamicInfo.WeatherId), zoneDynamicInfo.LightningStormId))
     {
-        WorldPackets::Misc::Weather weather(weatherId, zoneDynamicInfo.Intensity);
+        WorldPackets::Misc::Weather weather(zoneDynamicInfo.WeatherId, zoneDynamicInfo.Intensity);
         player->SendDirectMessage(weather.Write());
+        player->SendLightningStormUpdate(GetZoneWeatherStormForClient(sWorld->getBoolConfig(CONFIG_WEATHER_OVERHAUL), zoneDynamicInfo.LightningStormId));
     }
     else if (zoneDynamicInfo.DefaultWeather)
     {
@@ -4569,15 +4573,23 @@ void Map::SetZoneMusic(uint32 zoneId, uint32 musicId)
 
 Weather* Map::GetOrGenerateZoneDefaultWeather(uint32 zoneId)
 {
+    bool const overhaul = sWorld->getBoolConfig(CONFIG_WEATHER_OVERHAUL);
     WeatherData const* weatherData = WeatherMgr::GetWeatherData(zoneId);
-    if (!weatherData)
+    WeatherOverhaulData const* overhaulData = overhaul ? WeatherMgr::GetOverhaulData(zoneId) : nullptr;
+    if (overhaul)
+    {
+        if (!overhaulData || !overhaulData->Enabled || !overhaulData->HasSeasonChances)
+            return nullptr;
+    }
+    else if (!weatherData)
         return nullptr;
 
     ZoneDynamicInfo& info = _zoneDynamicInfo[zoneId];
     if (!info.DefaultWeather)
     {
-        info.DefaultWeather = std::make_unique<Weather>(this, zoneId, weatherData);
-        info.DefaultWeather->ReGenerate();
+        info.DefaultWeather = std::make_unique<Weather>(this, zoneId, weatherData, overhaulData);
+        if (!overhaul)
+            info.DefaultWeather->ReGenerate();
         info.DefaultWeather->UpdateWeather();
     }
 
@@ -4599,11 +4611,12 @@ WeatherState Map::GetZoneWeather(uint32 zoneId) const
     return WEATHER_STATE_FINE;
 }
 
-void Map::SetZoneWeather(uint32 zoneId, WeatherState weatherId, float intensity)
+void Map::SetZoneWeather(uint32 zoneId, WeatherState weatherId, float intensity, uint32 lightningStormId)
 {
     ZoneDynamicInfo& info = _zoneDynamicInfo[zoneId];
     info.WeatherId = weatherId;
     info.Intensity = intensity;
+    info.LightningStormId = lightningStormId;
 
     Map::PlayerList const& players = GetPlayers();
     if (!players.empty())
@@ -4614,7 +4627,10 @@ void Map::SetZoneWeather(uint32 zoneId, WeatherState weatherId, float intensity)
         for (Map::PlayerList::const_iterator itr = players.begin(); itr != players.end(); ++itr)
             if (Player* player = itr->GetSource())
                 if (player->GetZoneId() == zoneId && !player->HasAuraType(SPELL_AURA_FORCE_WEATHER))
+                {
                     player->SendDirectMessage(weather.GetRawPacket());
+                    player->SendLightningStormUpdate(GetZoneWeatherStormForClient(sWorld->getBoolConfig(CONFIG_WEATHER_OVERHAUL), lightningStormId));
+                }
     }
 }
 

@@ -689,6 +689,7 @@ void World::LoadConfigSettings(bool reload)
         { .Name = "SkillChance.Prospecting"sv, .DefaultValue = false, .Index = CONFIG_SKILL_PROSPECTING },
         { .Name = "SkillChance.Milling"sv, .DefaultValue = false, .Index = CONFIG_SKILL_MILLING },
         { .Name = "ActivateWeather"sv, .DefaultValue = true, .Index = CONFIG_WEATHER },
+        { .Name = "Weather.Overhaul"sv, .DefaultValue = true, .Index = CONFIG_WEATHER_OVERHAUL, .Reloadable = false },
         { .Name = "Event.Announce"sv, .DefaultValue = false, .Index = CONFIG_EVENT_ANNOUNCE },
         { .Name = "Quests.EnableQuestTracker"sv, .DefaultValue = false, .Index = CONFIG_QUEST_ENABLE_QUEST_TRACKER },
         { .Name = "Quests.IgnoreRaid"sv, .DefaultValue = false, .Index = CONFIG_QUEST_IGNORE_RAID },
@@ -994,6 +995,7 @@ void World::LoadConfigSettings(bool reload)
         { .Name = "Classic.EnemyDamage.AlteracValleyPct"sv, .DefaultValue = 35, .Index = CONFIG_CLASSIC_ENEMY_DAMAGE_ALTERAC_VALLEY_PCT, .Max = 200 },
         { .Name = "Classic.EnemyDamage.HighDungeonPct"sv, .DefaultValue = 10, .Index = CONFIG_CLASSIC_ENEMY_DAMAGE_HIGH_DUNGEON_PCT, .Max = 200 },
         { .Name = "Forever.DayCycle.Speed"sv, .DefaultValue = 1, .Index = CONFIG_FOREVER_DAY_CYCLE_SPEED, .Min = DayCycle::MinSpeed, .Max = DayCycle::MaxSpeed, .Reloadable = false },
+        { .Name = "Weather.Overhaul.MaxTickSpeedup"sv, .DefaultValue = 4, .Index = CONFIG_WEATHER_OVERHAUL_MAX_TICK_SPEEDUP, .Min = 1, .Max = 8, .Reloadable = false },
     } };
 
     static constexpr ConfigOptionLoadDefinitionArray<uint64, INT64_CONFIG_VALUE_COUNT> int64s =

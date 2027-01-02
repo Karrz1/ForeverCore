@@ -326,11 +326,17 @@ void ResurrectResponse::Read()
 
 WorldPacket const* Weather::Write()
 {
-    _worldPacket << uint32(GetClientWeatherId(WeatherID));
+    _worldPacket << uint32(Raw ? RawWeatherId : GetClientWeatherId(WeatherID));
     _worldPacket << float(Intensity);
     _worldPacket << Bits<1>(Abrupt);
     _worldPacket.FlushBits();
 
+    return &_worldPacket;
+}
+
+WorldPacket const* StartLightningStorm::Write()
+{
+    _worldPacket << uint32(LightningStormId);
     return &_worldPacket;
 }
 
