@@ -4194,7 +4194,7 @@ void Unit::_ApplyAuraEffect(Aura* aura, uint8 effIndex)
 
 // handles effects of aura application
 // should be done after registering aura in lists
-void LossOfControl::SendAuraUpdate(AuraApplication const* aurApp, uint32 effMask)
+void LossOfControl::SendAuraUpdate(AuraApplication* aurApp, uint32 effMask)
 {
     Unit* target = aurApp->GetTarget();
     // the alert hangs on the aura's slot (the client clears it when that slot's aura goes), so a hidden aura (no slot) gets none
@@ -4223,7 +4223,15 @@ void LossOfControl::SendAuraUpdate(AuraApplication const* aurApp, uint32 effMask
     }
 
     if (!update.Infos.empty())
+    {
+        // the alert references the aura slot; send the pending aura update first so the client knows the aura, icon and time
+        if (aurApp->IsNeedClientUpdate() && aurApp->GetRemoveMode() == AURA_REMOVE_NONE)
+        {
+            aurApp->ClientUpdate(false);
+            target->RemoveVisibleAuraUpdate(aurApp);
+        }
         target->SendMessageToSet(update.Write(), true);
+    }
 }
 
 void Unit::_ApplyAura(AuraApplication* aurApp, uint32 effMask)
