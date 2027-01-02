@@ -43,6 +43,16 @@ struct RealmJoinResult
     std::vector<uint8> JoinSecret;
 };
 
+struct PublicRealmMetadata
+{
+    uint32 RealmId = 0;
+    std::string Name;
+    uint32 Build = 0;
+    std::vector<uint32> AcceptedBuilds;
+    bool Online = false;
+    bool AcceptsAnyBuild = false;
+};
+
 /// Storage object for the list of realms on the server
 class TC_SHARED_API RealmList
 {
@@ -65,6 +75,8 @@ public:
     Battlenet::RealmHandle GetCurrentRealmId() const;
     void SetCurrentRealmId(Battlenet::RealmHandle const& id);
     std::shared_ptr<Realm const> GetCurrentRealm() const;
+
+    std::vector<PublicRealmMetadata> GetPublicRealmMetadata(std::unordered_set<uint32> const& allowedRealmIds) const;
 
     std::vector<std::string> GetSubRegions() const;
     Optional<Battlenet::RealmHandle> GetFirstRealmId() const;

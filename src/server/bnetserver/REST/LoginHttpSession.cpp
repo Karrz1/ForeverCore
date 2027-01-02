@@ -102,6 +102,13 @@ public:
 protected:
     std::shared_ptr<Trinity::Net::Http::SessionState> ObtainSessionState(Trinity::Net::Http::RequestContext& context) const override
     {
+        // Public realm metadata does not require authentication session state.
+        std::string_view path = Trinity::Net::Http::ToStdStringView(context.request.target());
+        path = path.substr(0, path.find('?'));
+
+        if (path == Battlenet::LoginRESTService::PUBLIC_REALM_METADATA_PATH)
+            return nullptr;
+
         return ::ObtainSessionState(context, this->GetRemoteIpAddress());
     }
 
