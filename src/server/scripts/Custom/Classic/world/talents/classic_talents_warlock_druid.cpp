@@ -2753,6 +2753,7 @@ struct classic_npc_warl_infernal : public ScriptedAI
     static constexpr uint32 SPELL_INFERNO               = 1122;
     static constexpr uint32 SPELL_SUBJUGATE_INFERNAL    = 20882;
     static constexpr uint32 SPELL_INFERNO_EFFECT        = 22703;
+    static constexpr uint32 SPELL_INFERNO_DAMAGE        = 22699;    // the warlock's own hit
     static constexpr uint32 SPELL_INFERNO_ROOT          = 22707;
 
     explicit classic_npc_warl_infernal(Creature* creature) : ScriptedAI(creature) { }
@@ -2770,6 +2771,10 @@ struct classic_npc_warl_infernal : public ScriptedAI
         warlock->CastSpell(me, SPELL_SUBJUGATE_INFERNAL, true);
         me->CastSpell(me, SPELL_INFERNO_ROOT, true);
         me->CastSpell(me, SPELL_INFERNO_EFFECT, true);
+
+        // "causing $22699s1 Fire damage": the warlock's hit beside the Infernal's own 200, with the warlock's spell power and critical hits
+        // (wowsims/forever, MIT, docs/evidence EV-0353)
+        warlock->CastSpell(me->GetPosition(), SPELL_INFERNO_DAMAGE, true);
     }
 };
 
