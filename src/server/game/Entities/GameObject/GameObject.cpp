@@ -2862,7 +2862,7 @@ void GameObject::Use(Unit* user, bool ignoreCastInProgress /*= false*/)
             return;
     }
 
-    switch (GetGoType())
+    switch (GetGOInfo()->MeetingStoneSummoning ? GAMEOBJECT_TYPE_MEETINGSTONE : GetGoType())
     {
         case GAMEOBJECT_TYPE_DOOR:                          //0
         case GAMEOBJECT_TYPE_BUTTON:                        //1
@@ -3472,13 +3472,17 @@ void GameObject::Use(Unit* user, bool ignoreCastInProgress /*= false*/)
                 if (targetPlayer->GetLevel() < targetLevels->MaxLevel)
                     return;
 
-            // Classic 1.60 (WoW Forever): meeting stones don't summon; Blizzard ruled summoning stones out ("easy quick access to
-            // teleports shrink the world"). A warlock's Ritual of Summoning is the only summon. The Wrath summoning spell 59782 is not
-            // in the Forever client either.
-            if (info->entry != 194097)
-                return;
+            // Classic 1.60 (WoW Forever): meeting stones don't summon by default; Blizzard ruled summoning stones out ("easy quick access to
+            // teleports shrink the world"). A warlock's Ritual of Summoning is the only summon by default.
+            // The Wrath summoning spell 59782 is not in the Forever client either.
 
-            spellId = 61994;                                // Ritual of Summoning
+            // Preserve the existing special-case summoning behavior.
+            if (info->entry == 194097)
+                spellId = 61994;                            // Ritual of Summoning
+            else if (info->MeetingStoneSummoning)
+                spellId = 23598;                            // Meeting Stone Summon
+            else
+                return;
 
             break;
         }

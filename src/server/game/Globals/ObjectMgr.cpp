@@ -8344,6 +8344,24 @@ void ObjectMgr::LoadGameObjectTemplate()
         }
     } while (result->NextRow());
 
+    if (sWorld->getBoolConfig(CONFIG_FOREVER_MEETING_STONE_SUMMONING))
+    {
+        for (auto& [entry, go] : _gameObjectTemplateStore)
+        {
+            if (go.type != GAMEOBJECT_TYPE_MEETINGSTONE || entry == 194097 || go.ScriptId || !go.AIName.empty())
+                continue;
+
+            uint32 interactionRadius = go.meetingStone.InteractRadiusOverride;
+
+            memset(go.raw.data, 0, sizeof(go.raw.data));
+            go.type = GAMEOBJECT_TYPE_SPELLCASTER;
+            go.spellCaster.spell = 23598;
+            go.spellCaster.charges = 0;
+            go.spellCaster.InteractRadiusOverride = interactionRadius;
+            go.MeetingStoneSummoning = true;
+        }
+    }
+
     TC_LOG_INFO("server.loading", ">> Loaded {} game object templates in {} ms", _gameObjectTemplateStore.size(), GetMSTimeDiffToNow(oldMSTime));
 }
 
