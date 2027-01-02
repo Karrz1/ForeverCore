@@ -21,8 +21,10 @@
 // item, that item's client spell (a dummy, a send-event, an aura on a nearby creature). Spawns and spell rows:
 // sql/custom/world/2026_11_29_43_world_forever_quest_mechanics.sql. INFERRED throughout: a sniff should replace it.
 //
-//   92015 Area Denial Skunks (Johun "Punchy" Dillas, Mount Hyjal): "gently expel" 6 skunks. Talking to a skunk shoos it
-//         off: it runs away from the player and is gone for two minutes. Credit 249845.
+//   92015 Area Denial Skunks (Johun "Punchy" Dillas, Mount Hyjal): NOT inferred, this one follows a sniff of build 71619.
+//         A Skunk Trap (653443) casts Critter-A-Way (1294946): every skunk (249746) within 8 yards gives the credit 249845
+//         and runs off. A skunk with a player close to it sprays (1255938) and runs off without credit. Spawns and
+//         quest rows: sql/custom/world/2026_12_30_20_world_forever_johun_skunks_and_fox_hole.sql.
 //   92328 Siegecraft (Kaylaena Springwhisper): "give those gears on both sides a strong turn, and connect the battery
 //         cables". A Glaive Thrower stands beside her; its two gossip lines give the gear (267917) and cable (251340)
 //         credits.
@@ -70,46 +72,93 @@ bool OnQuest(Player const* player, uint32 questId)
 }
 
 /*######
-## 92015 Area Denial Skunks: Skunk 249476
+## 92015 Area Denial Skunks: Skunk 249746, Skunk Trap 653443
 ######*/
 
 enum AreaDenialSkunks
 {
-    QUEST_AREA_DENIAL_SKUNKS    = 92015,
-    NPC_SKUNK_REPELLED_CREDIT   = 249845
+    NPC_AREA_DENIAL_SKUNK       = 249746,
+    NPC_SKUNK_REPELLED_CREDIT   = 249845,
+
+    SPELL_SKUNK_SPRAY           = 1255938,
+
+    SAY_SKUNK_SPRAY             = 0
 };
 
 struct classic_npc_forever_area_denial_skunk : public ScriptedAI
 {
-    classic_npc_forever_area_denial_skunk(Creature* creature) : ScriptedAI(creature), _shooed(false) { }
+    classic_npc_forever_area_denial_skunk(Creature* creature) : ScriptedAI(creature), _fled(false) { }
 
     void JustAppeared() override
     {
-        _shooed = false;
+        ScriptedAI::JustAppeared();
+        _fled = false;
     }
 
-    bool OnGossipHello(Player* player) override
+    // a critter: it never fights back
+    void AttackStart(Unit* /*target*/) override { }
+
+    // in the sniff the skunks sprayed with a player 2 to 4 yards away, also after the quest was turned in
+    void MoveInLineOfSight(Unit* who) override
     {
-        CloseGossipMenuFor(player);
-        if (_shooed || !OnQuest(player, QUEST_AREA_DENIAL_SKUNKS))
-            return true;
+        Player* player = who->ToPlayer();
+        if (_fled || !player || !player->IsAlive() || player->IsGameMaster() || !me->IsWithinDist(player, SprayRange, true, false, false))
+            return;
 
-        _shooed = true;
-        player->KilledMonsterCredit(NPC_SKUNK_REPELLED_CREDIT, me->GetGUID());
+        Talk(SAY_SKUNK_SPRAY);
+        DoCastSelf(SPELL_SKUNK_SPRAY, true);
+        RunOff(player);
+    }
 
-        // away from the player, out of the camp
-        float angle = player->GetAbsoluteAngle(me);
-        Position away = me->GetPosition();
-        me->MovePosition(away, 20.0f, angle - me->GetOrientation());
-        me->SetWalk(false);
-        me->GetMotionMaster()->Clear();
-        me->GetMotionMaster()->MovePoint(1, away);
-        me->DespawnOrUnsummon(4s, 120s);
-        return true;
+    // a Skunk Trap went off nearby
+    void SetGUID(ObjectGuid const& guid, int32 /*id*/) override
+    {
+        Player* player = ObjectAccessor::GetPlayer(*me, guid);
+        if (_fled || !player)
+            return;
+
+        // live gives it with Credit Granter (1257129), a kill credit for the players around the skunk
+        player->RewardPlayerAndGroupAtEvent(NPC_SKUNK_REPELLED_CREDIT, me);
+        RunOff(player);
     }
 
 private:
-    bool _shooed;
+    static constexpr float SprayRange = 4.0f;
+
+    void RunOff(Unit const* from)
+    {
+        _fled = true;
+
+        Position away = me->GetFirstCollisionPosition(30.0f, me->GetRelativeAngle(from) + float(M_PI));
+        me->SetWalk(false);
+        me->GetMotionMaster()->Clear();
+        me->GetMotionMaster()->MovePoint(1, away);
+        me->DespawnOrUnsummon(10s);
+    }
+
+    bool _fled;
+};
+
+// 1294946 - Critter-A-Way
+class classic_spell_forever_critter_a_way : public SpellScript
+{
+    void HandleAfterCast()
+    {
+        Player* player = GetCaster()->ToPlayer();
+        if (!player)
+            return;
+
+        std::vector<Creature*> skunks;
+        player->GetCreatureListWithEntryInGrid(skunks, NPC_AREA_DENIAL_SKUNK, 8.0f);
+        for (Creature* skunk : skunks)
+            if (skunk->IsAlive() && skunk->IsAIEnabled())
+                skunk->AI()->SetGUID(player->GetGUID(), 0);
+    }
+
+    void Register() override
+    {
+        AfterCast += SpellCastFn(classic_spell_forever_critter_a_way::HandleAfterCast);
+    }
 };
 
 /*######
@@ -626,6 +675,7 @@ private:
 void AddSC_classic_forever_quest_mechanics()
 {
     RegisterCreatureAI(classic_npc_forever_area_denial_skunk);
+    RegisterSpellScript(classic_spell_forever_critter_a_way);
     RegisterCreatureAI(classic_npc_forever_siegecraft_glaive_thrower);
     new classic_event_forever_battle_memories();
     RegisterSpellScript(classic_spell_forever_toss_enchanted_seeds);
