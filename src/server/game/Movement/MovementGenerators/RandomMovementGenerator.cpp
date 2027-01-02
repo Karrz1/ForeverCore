@@ -83,6 +83,14 @@ bool RandomMovementGenerator<T>::DoInitialize(T* owner)
 
     _reference = owner->GetPosition();
 
+    if (_shortWander)
+    {
+        _wanderSteps = 1;
+        _timer.Reset(urand(5000, 15000));
+        _path = nullptr;
+        return true;
+    }
+
     // Retail seems to let a creature walk 2 up to 10 splines before triggering a pause
     _wanderSteps = urand(2, 10);
 
@@ -182,8 +190,9 @@ void RandomMovementGenerator<T>::SetRandomLocation(T* owner)
 
     int32 splineDuration = init.Launch();
 
-    --_wanderSteps;
-    if (_wanderSteps) // Creature has yet to do steps before pausing
+    if (_shortWander)
+        _timer.Reset(splineDuration + urand(10000, 30000));
+    else if (--_wanderSteps)
         _timer.Reset(splineDuration);
     else
     {
@@ -281,7 +290,12 @@ MovementGenerator* RandomMovementFactory::Create(Unit* object) const
             break;
     }
 
-    return new RandomMovementGenerator<Creature>(object->ToCreature()->GetWanderDistance(), {}, {}, speedSelectionMode);
+    // Only default spawn movement. Scripted MoveRandom calls keep their own timing.
+    float const radius = owner->GetWanderDistance();
+    auto* generator = new RandomMovementGenerator<Creature>(radius, {}, {}, speedSelectionMode);
+    uint32 const mapId = owner->GetMapId();
+    generator->_shortWander = (mapId == 0 || mapId == 1) && radius > 0.0f && radius <= 2.0f;
+    return generator;
 }
 
 template class RandomMovementGenerator<Creature>;
