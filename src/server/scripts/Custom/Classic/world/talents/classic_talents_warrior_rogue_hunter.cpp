@@ -660,6 +660,10 @@ class classic_spell_warr_sweeping_strikes : public AuraScript
                 warrior->CastSpell(other, SPELL_WARRIOR_SWEEPING_STRIKES_NORMALIZED, args);
                 return;
             case SPELL_WARRIOR_EXECUTE_DAMAGE:
+                // a second target that Execute could be used on takes the Execute's own hit, any other the strike (wowsims/forever, MIT,
+                // docs/evidence EV-0213: the copied hit on 51 of 51 at or below 20% health, the strike on 89 of 89 above)
+                if (!other->HealthAbovePct(20))
+                    break;
                 warrior->CastSpell(other, SPELL_WARRIOR_SWEEPING_STRIKES_NORMALIZED, args);
                 return;
             case SPELL_WARRIOR_WHIRLWIND_OFF_HAND:
