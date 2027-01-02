@@ -294,7 +294,9 @@ MovementGenerator* RandomMovementFactory::Create(Unit* object) const
     float const radius = owner->GetWanderDistance();
     auto* generator = new RandomMovementGenerator<Creature>(radius, {}, {}, speedSelectionMode);
     uint32 const mapId = owner->GetMapId();
-    generator->_shortWander = (mapId == 0 || mapId == 1) && radius > 0.0f && radius <= 2.0f;
+    // Keep the original idle timing for Lost Horse before its escort (quest 94992).
+    constexpr uint32 LostHorseEntry = 259254;
+    generator->_shortWander = (mapId == 0 || mapId == 1) && radius > 0.0f && radius <= 2.0f && owner->GetEntry() != LostHorseEntry;
     return generator;
 }
 
