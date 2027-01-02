@@ -610,7 +610,7 @@ WorldPackets::BattlePay::Purchase MakeShopPurchase(uint64 purchaseId, ShopProduc
     purchase.BasePrice = ShopPriceFixedPoint(product.Price);
     purchase.UserPrice = ShopPriceFixedPoint(product.Price);
     purchase.TimeCreated = timeCreated;
-    purchase.WalletName = Trinity::StringFormat("Shop points: {}", points);
+    purchase.WalletName = Trinity::StringFormat("{} (Balance: {})", product.Price, points);
     return purchase;
 }
 
